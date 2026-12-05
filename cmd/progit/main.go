@@ -34,7 +34,7 @@ import (
 	"progit.io/progit/internal/ui"
 )
 
-var Version = "2.0.0-LTS"
+var Version = "2.0.1-LTS"
 
 func main() {
 	maybeReapPID1()

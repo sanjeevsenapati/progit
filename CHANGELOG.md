@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.1-LTS] - 2026-12-05
+
+### Maintenance & Documentation Patch Release
+ProGit `2.0.1-LTS` is the first patch release on the `2.0-LTS` maintenance track, updating cross-platform release artifacts and documentation assets.
+
+### Changed & Added
+- **Documentation & Visual Portal Enhancements**:
+  - Enriched `README.md`, `docs/USER_GUIDE.md`, and the documentation portal (`index.html`, `docs/index.html`) with authentic UI screenshots across the Developer Toolbox and all 15 Features Guide subsections.
+  - Updated Open Graph / Twitter social preview banners (`progit-og.png`, `progit-og.jpg`, `progit-og.svg`) with cache-busted metadata and custom domain configuration (`CNAME`, `.nojekyll`).
+- **Multi-Platform Release Packaging**:
+  - Updated version metadata to `2.0.1-LTS` across CLI, API, metrics, container build files (`Dockerfile`, `Containerfile`), and frontend package manifests.
+
+---
+
 ## [2.0.0-LTS] - 2026-11-20
 
 ### Major Release Milestone: Long-Term Support (LTS), Security Hardening & Performance Optimizations

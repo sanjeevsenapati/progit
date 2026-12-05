@@ -33,7 +33,7 @@ import (
 
 var (
 	startTime = time.Now()
-	Version   = "2.0.0-LTS"
+	Version   = "2.0.1-LTS"
 )
 
 type ipRateLimiter struct {
