@@ -3,6 +3,7 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"progit.io/progit/internal/auth"
 	"progit.io/progit/internal/config"
@@ -3771,6 +3773,253 @@ func TestTreeOnlyAndLargeNestedBlobAPI(t *testing.T) {
 	}
 	if int64(len(blobResp.Content)) > git.DefaultBlobPreviewBytes {
 		t.Errorf("expected bounded blob content <= %d, got %d", git.DefaultBlobPreviewBytes, len(blobResp.Content))
+	}
+}
+
+func TestRecentPushesHiddenAfterPRMerge(t *testing.T) {
+	router, cleanup := setupTestRouter(t)
+	defer cleanup()
+
+	doJSON := func(method, target, token string, payload any) *httptest.ResponseRecorder {
+		var body io.Reader
+		if payload != nil {
+			b, _ := json.Marshal(payload)
+			body = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, target, body)
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	owner, err := database.CreateUser("rp_owner", "rp_owner@example.com", "hash", "RP Owner", false)
+	if err != nil {
+		t.Fatalf("create owner: %v", err)
+	}
+	tok := "pgt_rp_owner_tok"
+	_, _ = database.CreateAccessToken(owner.ID, "tok", tok, "repo,user")
+
+	if rec := doJSON("POST", "/api/v1/repos", tok, map[string]any{
+		"name":           "rp-repo",
+		"auto_init":      true,
+		"default_branch": "main",
+	}); rec.Code != http.StatusCreated {
+		t.Fatalf("create repo: got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	repoDir := filepath.Join(router.cfg.Repository.Root, owner.Username, "rp-repo.git")
+
+	getRecentBranches := func() []string {
+		rec := doJSON("GET", "/api/v1/repos/rp_owner/rp-repo/recent-pushes", tok, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("recent-pushes got %d: %s", rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			RecentPushes []struct {
+				Branch string `json:"branch"`
+			} `json:"recent_pushes"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal recent-pushes: %v", err)
+		}
+		out := make([]string, 0, len(resp.RecentPushes))
+		for _, r := range resp.RecentPushes {
+			out = append(out, r.Branch)
+		}
+		return out
+	}
+
+	// 1. Create a branch RTSP-PT with a new commit -> appears in recent-pushes
+	if _, _, err := git.SaveFile(repoDir, "main", "rtsp.txt", "stream=1\n", owner.Username, owner.Email, "Add rtsp", "RTSP-PT"); err != nil {
+		t.Fatalf("SaveFile RTSP-PT: %v", err)
+	}
+	recents := getRecentBranches()
+	if len(recents) != 1 || recents[0] != "RTSP-PT" {
+		t.Fatalf("expected [RTSP-PT] in recent-pushes, got %v", recents)
+	}
+
+	// 2. Open PR for RTSP-PT -> hidden while open
+	recPR := doJSON("POST", "/api/v1/repos/rp_owner/rp-repo/pulls", tok, map[string]any{
+		"title":       "Merge RTSP-PT",
+		"head_branch": "RTSP-PT",
+		"base_branch": "main",
+	})
+	if recPR.Code != http.StatusCreated {
+		t.Fatalf("create PR: got %d: %s", recPR.Code, recPR.Body.String())
+	}
+	var pr1 struct {
+		ID    int64 `json:"id"`
+		Issue struct {
+			IndexNumber int64 `json:"index_number"`
+		} `json:"issue"`
+	}
+	_ = json.Unmarshal(recPR.Body.Bytes(), &pr1)
+	if recents := getRecentBranches(); len(recents) != 0 {
+		t.Fatalf("expected empty recent-pushes while PR open, got %v", recents)
+	}
+
+	// 3. Merge PR (regular merge) -> MUST remain hidden after merge
+	if recMerge := doJSON("POST", fmt.Sprintf("/api/v1/repos/rp_owner/rp-repo/pulls/%d/merge", pr1.Issue.IndexNumber), tok, map[string]any{
+		"merge_style": "merge",
+	}); recMerge.Code != http.StatusOK {
+		t.Fatalf("merge PR: got %d: %s", recMerge.Code, recMerge.Body.String())
+	}
+	if recents := getRecentBranches(); len(recents) != 0 {
+		t.Fatalf("expected empty recent-pushes after PR merge, got %v", recents)
+	}
+
+	// 4. Create a second branch and squash-merge it -> MUST also remain hidden after squash merge
+	if _, _, err := git.SaveFile(repoDir, "main", "squash.txt", "sq=1\n", owner.Username, owner.Email, "Add squash", "feat-squash"); err != nil {
+		t.Fatalf("SaveFile feat-squash: %v", err)
+	}
+	recPR2 := doJSON("POST", "/api/v1/repos/rp_owner/rp-repo/pulls", tok, map[string]any{
+		"title":       "Squash feat",
+		"head_branch": "feat-squash",
+		"base_branch": "main",
+	})
+	if recPR2.Code != http.StatusCreated {
+		t.Fatalf("create PR2: got %d: %s", recPR2.Code, recPR2.Body.String())
+	}
+	var pr2 struct {
+		Issue struct {
+			IndexNumber int64 `json:"index_number"`
+		} `json:"issue"`
+	}
+	_ = json.Unmarshal(recPR2.Body.Bytes(), &pr2)
+	if recMerge2 := doJSON("POST", fmt.Sprintf("/api/v1/repos/rp_owner/rp-repo/pulls/%d/merge", pr2.Issue.IndexNumber), tok, map[string]any{
+		"merge_style": "squash",
+	}); recMerge2.Code != http.StatusOK {
+		t.Fatalf("squash merge PR2: got %d: %s", recMerge2.Code, recMerge2.Body.String())
+	}
+	if recents := getRecentBranches(); len(recents) != 0 {
+		t.Fatalf("expected empty recent-pushes after squash merge, got %v", recents)
+	}
+}
+
+func TestRawStreamingETagAndGzipMiddleware(t *testing.T) {
+	router, cleanup := setupTestRouter(t)
+	defer cleanup()
+
+	owner, err := database.CreateUser("raw_owner", "raw_owner@example.com", "hash", "Raw Owner", false)
+	if err != nil {
+		t.Fatalf("create owner: %v", err)
+	}
+	tok := "pgt_raw_owner_tok"
+	if _, err := database.CreateAccessToken(owner.ID, "tok", tok, "repo,user"); err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+
+	createBody, _ := json.Marshal(map[string]any{
+		"name":           "raw-repo",
+		"description":    strings.Repeat("long description payload ", 60),
+		"auto_init":      true,
+		"default_branch": "main",
+	})
+	reqRepo := httptest.NewRequest("POST", "/api/v1/repos", bytes.NewReader(createBody))
+	reqRepo.Header.Set("Content-Type", "application/json")
+	reqRepo.Header.Set("Authorization", "Bearer "+tok)
+	recRepo := httptest.NewRecorder()
+	router.ServeHTTP(recRepo, reqRepo)
+	if recRepo.Code != http.StatusCreated {
+		t.Fatalf("create repo: %d %s", recRepo.Code, recRepo.Body.String())
+	}
+
+	repoDir := filepath.Join(router.cfg.Repository.Root, owner.Username, "raw-repo.git")
+	content := strings.Repeat("streamed-blob-line\n", 100)
+	if _, _, err := git.SaveFile(repoDir, "main", "docs/large.txt", content, owner.Username, owner.Email, "Add large.txt", ""); err != nil {
+		t.Fatalf("SaveFile: %v", err)
+	}
+
+	// 1. /raw streams content without gzip and provides an ETag that yields 304 Not Modified
+	reqRaw := httptest.NewRequest("GET", "/api/v1/repos/raw_owner/raw-repo/raw?ref=main&path=docs/large.txt", nil)
+	reqRaw.Header.Set("Authorization", "Bearer "+tok)
+	reqRaw.Header.Set("Accept-Encoding", "gzip")
+	rrRaw := httptest.NewRecorder()
+	router.ServeHTTP(rrRaw, reqRaw)
+
+	if rrRaw.Code != http.StatusOK {
+		t.Fatalf("GET raw: %d %s", rrRaw.Code, rrRaw.Body.String())
+	}
+	if rrRaw.Header().Get("Content-Encoding") == "gzip" {
+		t.Fatalf("expected /raw endpoint not to be gzipped")
+	}
+	if rrRaw.Body.String() != content {
+		t.Fatalf("streamed raw body mismatch")
+	}
+	etag := rrRaw.Header().Get("ETag")
+	if etag == "" {
+		t.Fatalf("expected non-empty ETag on raw response")
+	}
+
+	req304 := httptest.NewRequest("GET", "/api/v1/repos/raw_owner/raw-repo/raw?ref=main&path=docs/large.txt", nil)
+	req304.Header.Set("Authorization", "Bearer "+tok)
+	req304.Header.Set("If-None-Match", etag)
+	rr304 := httptest.NewRecorder()
+	router.ServeHTTP(rr304, req304)
+	if rr304.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 Not Modified for matching ETag, got %d", rr304.Code)
+	}
+
+	// 2. Large JSON response (> 1024B) should be gzipped when Accept-Encoding: gzip
+	reqList := httptest.NewRequest("GET", "/api/v1/repos/raw_owner/raw-repo", nil)
+	reqList.Header.Set("Authorization", "Bearer "+tok)
+	reqList.Header.Set("Accept-Encoding", "gzip")
+	rrList := httptest.NewRecorder()
+	router.ServeHTTP(rrList, reqList)
+	if rrList.Code != http.StatusOK {
+		t.Fatalf("GET repo: %d", rrList.Code)
+	}
+	if rrList.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected Content-Encoding: gzip for large JSON payload (raw=%q)", rrList.Body.String())
+	}
+	gzr, err := gzip.NewReader(bytes.NewReader(rrList.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	plain, err := io.ReadAll(gzr)
+	_ = gzr.Close()
+	if err != nil || !strings.Contains(string(plain), "raw-repo") {
+		t.Fatalf("decompressed JSON invalid: err=%v body=%q", err, string(plain))
+	}
+
+	// 3. Small JSON response (<= 1024B) should skip gzip
+	reqHealth := httptest.NewRequest("GET", "/api/health", nil)
+	reqHealth.Header.Set("Accept-Encoding", "gzip")
+	rrHealth := httptest.NewRecorder()
+	router.ServeHTTP(rrHealth, reqHealth)
+	if rrHealth.Code != http.StatusOK {
+		t.Fatalf("GET health: %d", rrHealth.Code)
+	}
+	if rrHealth.Header().Get("Content-Encoding") == "gzip" {
+		t.Fatalf("expected small health response not to be gzipped")
+	}
+}
+
+func TestIPRateLimiterPruning(t *testing.T) {
+	rl := newIPRateLimiter(5, 50*time.Millisecond)
+	old := time.Now().Add(-200 * time.Millisecond)
+	rl.mu.Lock()
+	for i := 0; i < 150; i++ {
+		rl.attempts[fmt.Sprintf("10.0.0.%d", i)] = []time.Time{old}
+	}
+	rl.lastPrune = old
+	rl.mu.Unlock()
+
+	if !rl.allow("10.1.1.1") {
+		t.Fatalf("expected fresh IP to be allowed")
+	}
+
+	rl.mu.Lock()
+	remaining := len(rl.attempts)
+	rl.mu.Unlock()
+	if remaining != 1 {
+		t.Fatalf("expected expired IPs to be pruned leaving 1 active entry, got %d", remaining)
 	}
 }
 

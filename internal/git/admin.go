@@ -128,6 +128,32 @@ func InspectRepositoryGit(repoPath string) (*RepoGitTelemetry, error) {
 	return t, nil
 }
 
+// InspectRepositoryObjectCounts returns loose and packfile counts quickly without walking repository disk sizes.
+func InspectRepositoryObjectCounts(repoPath string) (looseObjects, packFiles int, err error) {
+	out, err := RunGitWithTimeout(15*time.Second, repoPath, "count-objects", "-v")
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		parts := strings.SplitN(line, ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		key := strings.TrimSpace(parts[0])
+		val, convErr := strconv.Atoi(strings.TrimSpace(parts[1]))
+		if convErr != nil {
+			continue
+		}
+		switch key {
+		case "count":
+			looseObjects = val
+		case "packs":
+			packFiles = val
+		}
+	}
+	return looseObjects, packFiles, nil
+}
+
 // RunGitMaintenance executes an administrative Git maintenance command on a bare repository.
 func RunGitMaintenance(repoPath, operation string) (string, error) {
 	if _, err := os.Stat(repoPath); err != nil {

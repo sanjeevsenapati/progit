@@ -212,6 +212,13 @@ func serveInfoRefs(w http.ResponseWriter, r *http.Request, repoPath, service str
 func serveRPC(w http.ResponseWriter, r *http.Request, repoPath, service string, authUser *database.User, repo *database.Repository) {
 	defer r.Body.Close()
 
+	release, err := acquireGitSem(r.Context(), gitRPCSem)
+	if err != nil {
+		http.Error(w, "Server busy or request canceled", http.StatusServiceUnavailable)
+		return
+	}
+	defer release()
+
 	var reqBody io.Reader = r.Body
 	if r.Header.Get("Content-Encoding") == "gzip" {
 		gzReader, err := gzip.NewReader(r.Body)

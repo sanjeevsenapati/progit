@@ -54,6 +54,7 @@ func Init(cfg *config.Config) error {
 		"PRAGMA mmap_size = 268435456;", // 256MB direct memory-mapping bypasses userspace buffer copying
 		"PRAGMA cache_size = -64000;",   // 64MB dedicated B-Tree page cache
 		"PRAGMA temp_store = MEMORY;",   // In-memory temp tables and sorting
+		"PRAGMA wal_autocheckpoint = 1000;",
 	}
 	for _, p := range perfPragmas {
 		_, _ = db.Exec(p)
@@ -821,6 +822,27 @@ func CreateAccessToken(userID int64, name, rawToken, scopes string) (*AccessToke
 	}, nil
 }
 
+const tokenLastUsedUpdateInterval = 5 * time.Minute
+
+var (
+	tokenLastUsedMu   sync.Mutex
+	tokenLastUsedSeen = make(map[string]int64)
+)
+
+func shouldTouchAccessTokenLastUsed(tokenHash string, nowUnix int64) bool {
+	tokenLastUsedMu.Lock()
+	defer tokenLastUsedMu.Unlock()
+
+	if last, ok := tokenLastUsedSeen[tokenHash]; ok && nowUnix-last < int64(tokenLastUsedUpdateInterval.Seconds()) {
+		return false
+	}
+	if len(tokenLastUsedSeen) >= 4096 {
+		clear(tokenLastUsedSeen)
+	}
+	tokenLastUsedSeen[tokenHash] = nowUnix
+	return true
+}
+
 func GetUserByAccessToken(rawToken string) (*User, error) {
 	tokenHash := HashToken(rawToken)
 	var userID int64
@@ -831,7 +853,9 @@ func GetUserByAccessToken(rawToken string) (*User, error) {
 		return nil, err
 	}
 
-	_, _ = DB.Exec(`UPDATE access_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE token_hash = ?`, tokenHash)
+	if shouldTouchAccessTokenLastUsed(tokenHash, time.Now().Unix()) {
+		_, _ = DB.Exec(`UPDATE access_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE token_hash = ?`, tokenHash)
+	}
 	return GetUserByID(userID)
 }
 
@@ -2154,6 +2178,32 @@ func HasOpenPullForBranch(repoID int64, headBranch string) (bool, error) {
 		WHERE pr.head_repo_id = ? AND pr.head_branch = ? AND i.is_closed = 0 AND pr.is_merged = 0
 	`, repoID, headBranch).Scan(&count)
 	return count > 0, err
+}
+
+// HasMergedPullCoveringCommit reports whether the latest merged PR for headBranch was merged
+// at or after commitTime (so squash/rebase merges don't keep showing stale recent-push banners).
+func HasMergedPullCoveringCommit(repoID int64, headBranch string, commitTime time.Time) (bool, error) {
+	if DB == nil {
+		return false, nil
+	}
+	var mergedAt sql.NullTime
+	err := DB.QueryRow(`
+		SELECT merged_at
+		FROM pull_requests
+		WHERE head_repo_id = ? AND head_branch = ? AND is_merged = 1 AND merged_at IS NOT NULL
+		ORDER BY id DESC
+		LIMIT 1
+	`, repoID, headBranch).Scan(&mergedAt)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !mergedAt.Valid {
+		return false, nil
+	}
+	return !mergedAt.Time.Before(commitTime), nil
 }
 
 // Pull Request Reviews

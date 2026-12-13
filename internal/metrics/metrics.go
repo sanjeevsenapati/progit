@@ -62,6 +62,70 @@ func SetStatProvider(provider func() (int64, int64)) {
 	statProvider = provider
 }
 
+const maxTrackedRouteGroups = 500
+
+// normalizeRouteGroup collapses dynamic path segments (owners, repo names, SHAs, branches, file paths)
+// into low-cardinality route buckets so metrics memory stays bounded under multi-user traffic.
+func normalizeRouteGroup(path string) string {
+	if path == "" {
+		return ""
+	}
+	if strings.HasPrefix(path, "/api/v1/repos/") {
+		rest := strings.TrimPrefix(path, "/api/v1/repos/")
+		parts := strings.Split(rest, "/")
+		if len(parts) >= 3 && parts[2] != "" {
+			return "/api/v1/repos/:owner/:repo/" + parts[2]
+		}
+		if len(parts) >= 2 {
+			return "/api/v1/repos/:owner/:repo"
+		}
+		return "/api/v1/repos/:owner"
+	}
+	if strings.HasPrefix(path, "/api/v1/users/") {
+		return "/api/v1/users/:user"
+	}
+	if strings.HasPrefix(path, "/api/v1/orgs/") {
+		return "/api/v1/orgs/:org"
+	}
+	if strings.HasPrefix(path, "/pages/") {
+		return "/pages/*"
+	}
+	if strings.HasSuffix(path, ".git") || strings.Contains(path, ".git/") {
+		return "/:git-smart-http"
+	}
+	if strings.HasPrefix(path, "/assets/") {
+		return "/assets/*"
+	}
+	if !strings.HasPrefix(path, "/api/") && path != "/metrics" && path != "/healthz" {
+		return "/ui/*"
+	}
+	return path
+}
+
+func recordRouteCount(method, routeGroup string) {
+	key := method + " " + normalizeRouteGroup(routeGroup)
+	pathMu.RLock()
+	counter, exists := pathCounts[key]
+	pathMu.RUnlock()
+
+	if !exists {
+		pathMu.Lock()
+		counter, exists = pathCounts[key]
+		if !exists {
+			if len(pathCounts) >= maxTrackedRouteGroups {
+				key = "OTHER"
+				counter, exists = pathCounts[key]
+			}
+			if !exists {
+				counter = &atomic.Uint64{}
+				pathCounts[key] = counter
+			}
+		}
+		pathMu.Unlock()
+	}
+	counter.Add(1)
+}
+
 // RecordHTTPRequest records an incoming HTTP request completion.
 func RecordHTTPRequest(method, routeGroup string, statusCode int, duration time.Duration) {
 	httpRequestsTotal.Add(1)
@@ -79,21 +143,7 @@ func RecordHTTPRequest(method, routeGroup string, statusCode int, duration time.
 	}
 
 	if routeGroup != "" {
-		key := fmt.Sprintf("%s %s", method, routeGroup)
-		pathMu.RLock()
-		counter, exists := pathCounts[key]
-		pathMu.RUnlock()
-
-		if !exists {
-			pathMu.Lock()
-			counter, exists = pathCounts[key]
-			if !exists {
-				counter = &atomic.Uint64{}
-				pathCounts[key] = counter
-			}
-			pathMu.Unlock()
-		}
-		counter.Add(1)
+		recordRouteCount(method, routeGroup)
 	}
 }
 

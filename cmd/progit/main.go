@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -188,7 +189,13 @@ func runWeb(args []string) {
 			certFile := cfg.Server.CertFile
 			keyFile := cfg.Server.KeyFile
 			log.Printf("[ProGit] Loading HTTPS TLS certificate (cert: %s, key: %s)...", certFile, keyFile)
-			tlsCert, err := https.LoadOrGenerateCert(certFile, keyFile, cfg.Server.Domain, cfg.Server.GenerateLocalCert)
+			var extraHosts []string
+			if u, parseErr := url.Parse(cfg.Server.RootURL); parseErr == nil {
+				if h := strings.TrimSpace(u.Hostname()); h != "" && !strings.EqualFold(h, cfg.Server.Domain) {
+					extraHosts = append(extraHosts, h)
+				}
+			}
+			tlsCert, err := https.LoadOrGenerateCert(certFile, keyFile, cfg.Server.Domain, cfg.Server.GenerateLocalCert, extraHosts...)
 			if err != nil {
 				log.Fatalf("[ProGit] Failed to initialize HTTPS certificate: %v", err)
 			}
@@ -205,6 +212,7 @@ func runWeb(args []string) {
 			Addr:         httpsListenAddr,
 			Handler:      rootHandler,
 			TLSConfig:    tlsConfig,
+			ErrorLog:     https.NewFilteredHTTPErrorLogger(os.Stderr),
 			ReadTimeout:  10 * time.Minute,
 			WriteTimeout: 10 * time.Minute,
 		}

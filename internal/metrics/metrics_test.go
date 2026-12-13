@@ -55,3 +55,26 @@ func TestMetricsTrackingAndExposition(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteNormalizationAndCardinalityCap(t *testing.T) {
+	if got := normalizeRouteGroup("/api/v1/repos/alice/big-repo/raw/main/dir/file.go"); got != "/api/v1/repos/:owner/:repo/raw" {
+		t.Fatalf("unexpected repo raw normalization: %q", got)
+	}
+	if got := normalizeRouteGroup("/alice/repo.git/info/refs"); got != "/:git-smart-http" {
+		t.Fatalf("unexpected smart http normalization: %q", got)
+	}
+	if got := normalizeRouteGroup("/assets/index-abc123.js"); got != "/assets/*" {
+		t.Fatalf("unexpected assets normalization: %q", got)
+	}
+
+	for i := 0; i < maxTrackedRouteGroups+100; i++ {
+		RecordHTTPRequest("GET", "/api/v1/custom/unique-"+string(rune('a'+(i%26)))+"/"+time.Duration(i).String(), 200, time.Millisecond)
+	}
+
+	pathMu.RLock()
+	count := len(pathCounts)
+	pathMu.RUnlock()
+	if count > maxTrackedRouteGroups+1 {
+		t.Fatalf("pathCounts grew past cap (%d > %d)", count, maxTrackedRouteGroups+1)
+	}
+}

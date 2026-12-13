@@ -9,6 +9,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -154,10 +156,45 @@ func LoadOrGenerateCert(certPath, keyPath, domain string, autoGenerate bool, ext
 					hasDomain := false
 					if targetDomain == "" || strings.ToLower(parsedCert.Subject.CommonName) == targetDomain {
 						hasDomain = true
+					} else if targetIP := net.ParseIP(targetDomain); targetIP != nil {
+						for _, ip := range parsedCert.IPAddresses {
+							if ip.Equal(targetIP) {
+								hasDomain = true
+								break
+							}
+						}
 					} else {
 						for _, dns := range parsedCert.DNSNames {
 							if strings.ToLower(dns) == targetDomain {
 								hasDomain = true
+								break
+							}
+						}
+					}
+					if hasDomain {
+						for _, extra := range extraHosts {
+							eh := strings.ToLower(strings.TrimSpace(extra))
+							if eh == "" {
+								continue
+							}
+							foundExtra := false
+							if eip := net.ParseIP(eh); eip != nil {
+								for _, ip := range parsedCert.IPAddresses {
+									if ip.Equal(eip) {
+										foundExtra = true
+										break
+									}
+								}
+							} else {
+								for _, dns := range parsedCert.DNSNames {
+									if strings.ToLower(dns) == eh {
+										foundExtra = true
+										break
+									}
+								}
+							}
+							if !foundExtra {
+								hasDomain = false
 								break
 							}
 						}
@@ -283,6 +320,34 @@ func HTTPToHTTPSRedirectHandler(httpsPort int, fallbackDomain string, rootURLs .
 
 		http.Redirect(w, r, target, http.StatusMovedPermanently)
 	})
+}
+
+type filteredTLSLogWriter struct {
+	out io.Writer
+}
+
+func (w filteredTLSLogWriter) Write(p []byte) (int, error) {
+	msg := string(p)
+	if strings.Contains(msg, "http: TLS handshake error") &&
+		(strings.Contains(msg, "remote error: tls: unknown certificate") ||
+			strings.Contains(msg, "remote error: tls: bad certificate") ||
+			strings.Contains(msg, "remote error: tls: unrecognized name") ||
+			strings.Contains(msg, "tls: client offered only unsupported versions") ||
+			strings.HasSuffix(strings.TrimSpace(msg), ": EOF") ||
+			strings.Contains(msg, "connection reset by peer")) {
+		return len(p), nil
+	}
+	return w.out.Write(p)
+}
+
+// NewFilteredHTTPErrorLogger returns an http.Server ErrorLog that suppresses noisy
+// client-aborted TLS handshake alerts (such as self-signed cert rejections) while
+// preserving real server and TLS errors.
+func NewFilteredHTTPErrorLogger(out io.Writer) *log.Logger {
+	if out == nil {
+		out = os.Stderr
+	}
+	return log.New(filteredTLSLogWriter{out: out}, "", log.LstdFlags)
 }
 
 func fileExists(p string) bool {
