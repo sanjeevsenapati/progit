@@ -1,6 +1,6 @@
 # ProGit Kubernetes Deployment Guide
 
-This guide details how to deploy, manage, and scale ProGit (v1.8.0) on Kubernetes clusters (EKS, GKE, AKS, k3s, OpenShift, KinD, Minikube) as well as locally using Podman's native `podman kube play` capability.
+This guide details how to deploy, manage, and scale ProGit (v2.0.1-LTS) on Kubernetes clusters (EKS, GKE, AKS, k3s, OpenShift, KinD, Minikube) as well as locally using Podman's native `podman kube play` capability.
 
 ProGit is packaged as a lightweight, single-binary sovereign Git collaboration platform. In Kubernetes, it runs securely as a rootless pod (UID:GID 1000:1000) with dedicated Persistent Volume Claims for bare repository storage and high-speed SQLite database engine (WAL mode).
 
@@ -65,7 +65,7 @@ deploy/k8s/
 | `PersistentVolumeClaim` | `progit-data-pvc` | 10Gi+ persistent volume mounted at `/data` (`/data/db`, `/data/repositories`, `/data/config`) |
 | `ConfigMap` | `progit-config` | Application name, domain, default branch, listening ports, and system paths |
 | `Secret` | `progit-secrets` | Administrative seed credentials and sovereign application secret key |
-| `Deployment` | `progit` | 1-replica sovereign controller running `localhost/progit:1.8.0` or `ghcr.io/sanjeevsenapati/progit:1.8.0` |
+| `Deployment` | `progit` | 1-replica sovereign controller running `localhost/progit:2.0.1-LTS` or `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS` |
 | `Service` | `progit-service` | ClusterIP service routing ports 3000 (HTTP), 3443 (HTTPS), and 2222 (SSH) |
 | `Ingress` | `progit-ingress` | Ingress routing for `progit.local` with large Git push buffer optimizations |
 
@@ -269,7 +269,7 @@ kubectl cp $(kubectl get pod -l app.kubernetes.io/name=progit -o jsonpath='{.ite
 
 | Requirement | Recommendation | Validated |
 | :--- | :--- | :---: |
-| Container Image | `localhost/progit:1.8.0` or `ghcr.io/sanjeevsenapati/progit:1.8.0` | [✓] |
+| Container Image | `localhost/progit:2.0.1-LTS` or `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS` | [✓] |
 | Storage Mode | Persistent Volume Claim (`ReadWriteOnce`, 10Gi+) | [✓] |
 | Deployment Strategy | `Recreate` (strictly prevents concurrent SQLite writers) | [✓] |
 | Security Context | `runAsUser: 1000`, `fsGroup: 1000` (rootless) | [✓] |
