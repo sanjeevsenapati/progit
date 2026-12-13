@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"progit.io/progit/internal/auth"
 	"progit.io/progit/internal/config"
 	"progit.io/progit/internal/database"
 	"progit.io/progit/internal/git"
@@ -71,11 +72,17 @@ func RunOnce(cfg *config.Config) (*Report, error) {
 		report.DBOptimized = true
 	}
 
-	// 3. Scan repositories and run adaptive GC & commit-graph generation
+	// 2b. Prune expired sessions from SQLite and in-memory cache
+	if err := database.CleanExpiredDBSessions(); err != nil {
+		report.Errors = append(report.Errors, fmt.Sprintf("session cleanup error: %v", err))
+	}
+	auth.PruneExpiredSessions()
+
+	// 3. Scan repositories with a bounded 2-worker pool using lightweight object counts
 	repoRoot := cfg.Repository.Root
+	var repoPaths []string
 	if _, err := os.Stat(repoRoot); err == nil {
-		entries, err := os.ReadDir(repoRoot)
-		if err == nil {
+		if entries, err := os.ReadDir(repoRoot); err == nil {
 			for _, userDir := range entries {
 				if !userDir.IsDir() {
 					continue
@@ -86,31 +93,71 @@ func RunOnce(cfg *config.Config) (*Report, error) {
 					continue
 				}
 				for _, r := range repos {
-					if !r.IsDir() || !strings.HasSuffix(r.Name(), ".git") {
-						continue
+					if r.IsDir() && strings.HasSuffix(r.Name(), ".git") {
+						repoPaths = append(repoPaths, filepath.Join(userPath, r.Name()))
 					}
-					repoPath := filepath.Join(userPath, r.Name())
-					report.ReposChecked++
+				}
+			}
+		}
+	}
 
-					telemetry, err := git.InspectRepositoryGit(repoPath)
+	if len(repoPaths) > 0 {
+		const maintenanceWorkers = 2
+		jobs := make(chan string, len(repoPaths))
+		for _, p := range repoPaths {
+			jobs <- p
+		}
+		close(jobs)
+
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		workers := maintenanceWorkers
+		if len(repoPaths) < workers {
+			workers = len(repoPaths)
+		}
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for repoPath := range jobs {
+					if runnerCtx != nil {
+						select {
+						case <-runnerCtx.Done():
+							return
+						default:
+						}
+					}
+
+					looseObjects, packFiles, err := git.InspectRepositoryObjectCounts(repoPath)
 					if err != nil {
+						mu.Lock()
+						report.ReposChecked++
+						mu.Unlock()
 						continue
 					}
 
+					optimized := false
 					// Optimize if loose objects > 200 or pack files > 10
-					shouldOptimize := telemetry.LooseObjects > 200 || telemetry.PackFiles > 10
-					if shouldOptimize {
+					if looseObjects > 200 || packFiles > 10 {
 						if err := git.AutoGC(repoPath); err == nil {
-							report.ReposOptimized++
+							optimized = true
 							metrics.RecordGitOperation("gc")
 						}
 					} else {
 						// Lightweight commit-graph refresh
 						_ = git.WriteCommitGraph(repoPath)
 					}
+
+					mu.Lock()
+					report.ReposChecked++
+					if optimized {
+						report.ReposOptimized++
+					}
+					mu.Unlock()
 				}
-			}
+			}()
 		}
+		wg.Wait()
 	}
 
 	report.DurationMs = time.Since(start).Milliseconds()

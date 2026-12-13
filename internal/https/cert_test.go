@@ -1,6 +1,7 @@
 package https
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -205,6 +207,23 @@ func TestCertRegenerationOnDomainChange(t *testing.T) {
 	}
 	if !hasProgitLocal {
 		t.Errorf("expected DNSNames to contain progit.local after regeneration, got %v", x509Cert.DNSNames)
+	}
+}
+
+func TestFilteredHTTPErrorLogger(t *testing.T) {
+	var buf bytes.Buffer
+	logger := NewFilteredHTTPErrorLogger(&buf)
+
+	logger.Println("http: TLS handshake error from 172.31.48.46:53241: remote error: tls: unknown certificate")
+	logger.Println("http: TLS handshake error from 172.31.48.46:53242: EOF")
+	logger.Println("http: panic serving 127.0.0.1:1234: unexpected internal failure")
+
+	out := buf.String()
+	if strings.Contains(out, "unknown certificate") || strings.Contains(out, ": EOF") {
+		t.Fatalf("expected benign client TLS handshake errors to be filtered, got %q", out)
+	}
+	if !strings.Contains(out, "unexpected internal failure") {
+		t.Fatalf("expected real server errors to be preserved, got %q", out)
 	}
 }
 

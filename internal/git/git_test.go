@@ -3,6 +3,7 @@ package git
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -681,6 +682,106 @@ func TestGetBlobWithLimitNestedLargeFile(t *testing.T) {
 
 	if _, err := GetBlame(repoPath, "main", nestedPath); err == nil {
 		t.Errorf("expected GetBlame to reject huge file > DefaultMaxBlameBytes")
+	}
+}
+
+func TestGetBranchDiffThreeDotAndConflicts(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "progit-branch-diff-test-*")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	repoPath := filepath.Join(tempDir, "diff.git")
+	if err := InitRepositoryWithReadme(repoPath, "diff-repo", "Branch diff test", "main", "Tester", "tester@example.com"); err != nil {
+		t.Fatalf("init repo: %v", err)
+	}
+
+	// Create feature branch PROD with a file containing spaces in path
+	if _, _, err := SaveFile(repoPath, "main", "docs/prod file.txt", "prod v1\n", "Tester", "tester@example.com", "Add prod file", "PROD"); err != nil {
+		t.Fatalf("SaveFile PROD: %v", err)
+	}
+
+	// Simulate squash/cherry-pick on main (same content added to main in a separate commit, plus an unrelated main commit)
+	if _, _, err := SaveFile(repoPath, "main", "docs/prod file.txt", "prod v1\n", "Tester", "tester@example.com", "Cherry-pick prod file", ""); err != nil {
+		t.Fatalf("SaveFile main copy: %v", err)
+	}
+	if _, _, err := SaveFile(repoPath, "main", "main_only.txt", "only on main\n", "Tester", "tester@example.com", "Add main_only.txt", ""); err != nil {
+		t.Fatalf("SaveFile main_only: %v", err)
+	}
+
+	res, err := GetBranchDiff(repoPath, "main", "PROD")
+	if err != nil {
+		t.Fatalf("GetBranchDiff failed: %v", err)
+	}
+	if len(res.Commits) != 1 {
+		t.Fatalf("expected 1 commit in main..PROD, got %d", len(res.Commits))
+	}
+	// Three-dot diff must show PROD's change (docs/prod file.txt) and NOT main_only.txt
+	if len(res.Files) != 1 || res.Files[0].NewPath != "docs/prod file.txt" {
+		t.Fatalf("expected only [docs/prod file.txt] in three-dot diff, got %+v", res.Files)
+	}
+
+	// Now create a conflicting change on branch conflict-br
+	if _, _, err := SaveFile(repoPath, "main", "README.md", "conflicting line on branch\n", "Tester", "tester@example.com", "Conflict on branch", "conflict-br"); err != nil {
+		t.Fatalf("SaveFile conflict-br: %v", err)
+	}
+	if _, _, err := SaveFile(repoPath, "main", "README.md", "conflicting line on main\n", "Tester", "tester@example.com", "Conflict on main", ""); err != nil {
+		t.Fatalf("SaveFile main conflict: %v", err)
+	}
+	conflictRes, err := GetBranchDiff(repoPath, "main", "conflict-br")
+	if err != nil {
+		t.Fatalf("GetBranchDiff conflict failed: %v", err)
+	}
+	if conflictRes.Mergeable {
+		t.Errorf("expected Mergeable=false when both branches modify README.md differently")
+	}
+}
+
+func TestStreamRawAndBoundedDiff(t *testing.T) {
+	tempDir := t.TempDir()
+	repoPath := filepath.Join(tempDir, "stream.git")
+	if err := InitRepositoryWithReadme(repoPath, "stream-repo", "Initial\n", "main", "Tester", "tester@example.com"); err != nil {
+		t.Fatalf("InitRepositoryWithReadme: %v", err)
+	}
+
+	payload := "hello streaming blob\nline 2\n"
+	sha, _, err := SaveFile(repoPath, "main", "nested/hello.txt", payload, "Tester", "tester@example.com", "Add hello", "")
+	if err != nil {
+		t.Fatalf("SaveFile: %v", err)
+	}
+
+	blobSHA, err := ResolveBlobSHA(repoPath, sha, "nested/hello.txt")
+	if err != nil || len(blobSHA) < 40 {
+		t.Fatalf("ResolveBlobSHA failed: sha=%q err=%v", blobSHA, err)
+	}
+
+	var streamed bytes.Buffer
+	if err := StreamRaw(context.Background(), repoPath, "main", "nested/hello.txt", &streamed); err != nil {
+		t.Fatalf("StreamRaw failed: %v", err)
+	}
+	if streamed.String() != payload {
+		t.Fatalf("StreamRaw mismatch: got %q, want %q", streamed.String(), payload)
+	}
+
+	// Oversized file patch (> DefaultMaxFilePatchBytes) must be truncated cleanly instead of OOMing
+	bigContent := strings.Repeat("A", DefaultMaxFilePatchBytes+32*1024) + "\n"
+	bigSHA, _, err := SaveFile(repoPath, "main", "big.txt", bigContent, "Tester", "tester@example.com", "Add big file", "")
+	if err != nil {
+		t.Fatalf("SaveFile big.txt: %v", err)
+	}
+	diff, err := GetCommitDiff(repoPath, bigSHA)
+	if err != nil {
+		t.Fatalf("GetCommitDiff big file: %v", err)
+	}
+	if len(diff.Files) != 1 {
+		t.Fatalf("expected 1 FileDiff, got %d", len(diff.Files))
+	}
+	if diff.Files[0].NewPath != "big.txt" {
+		t.Fatalf("expected big.txt, got %q", diff.Files[0].NewPath)
+	}
+	if !strings.Contains(diff.Files[0].Patch, "truncated for performance") {
+		t.Errorf("expected patch truncation marker for oversized patch, got length %d", len(diff.Files[0].Patch))
 	}
 }
 

@@ -118,6 +118,21 @@ func CountActiveSessions() int {
 	return count
 }
 
+// PruneExpiredSessions removes expired in-memory sessions and returns the count removed.
+func PruneExpiredSessions() int {
+	sessionsMu.Lock()
+	defer sessionsMu.Unlock()
+	now := time.Now()
+	removed := 0
+	for token, s := range sessions {
+		if !now.Before(s.ExpiresAt) {
+			delete(sessions, token)
+			removed++
+		}
+	}
+	return removed
+}
+
 // AuthenticateRequest extracts the user from Session Cookie or Bearer Token.
 func AuthenticateRequest(r *http.Request) *database.User {
 	// 1. Try Bearer token (PAT or session token)

@@ -223,7 +223,7 @@ export const App: React.FC = () => {
       }
 
       if (subAction === 'compare') {
-        return <CompareBranches owner={owner} repo={repo} />;
+        return <CompareBranches key={currentPath + currentSearch} owner={owner} repo={repo} />;
       }
 
       if (subAction === 'projects') {

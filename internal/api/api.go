@@ -1,8 +1,8 @@
 package api
 
 import (
+	"compress/gzip"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -37,17 +37,19 @@ var (
 )
 
 type ipRateLimiter struct {
-	mu       sync.Mutex
-	attempts map[string][]time.Time
-	limit    int
-	window   time.Duration
+	mu        sync.Mutex
+	attempts  map[string][]time.Time
+	limit     int
+	window    time.Duration
+	lastPrune time.Time
 }
 
 func newIPRateLimiter(limit int, window time.Duration) *ipRateLimiter {
 	return &ipRateLimiter{
-		attempts: make(map[string][]time.Time),
-		limit:    limit,
-		window:   window,
+		attempts:  make(map[string][]time.Time),
+		limit:     limit,
+		window:    window,
+		lastPrune: time.Now(),
 	}
 }
 
@@ -58,6 +60,15 @@ func (rl *ipRateLimiter) allow(ip string) bool {
 	now := time.Now()
 	cutoff := now.Add(-rl.window)
 
+	if len(rl.attempts) > 128 && now.Sub(rl.lastPrune) >= rl.window {
+		for k, times := range rl.attempts {
+			if len(times) == 0 || !times[len(times)-1].After(cutoff) {
+				delete(rl.attempts, k)
+			}
+		}
+		rl.lastPrune = now
+	}
+
 	var valid []time.Time
 	for _, t := range rl.attempts[ip] {
 		if t.After(cutoff) {
@@ -66,7 +77,11 @@ func (rl *ipRateLimiter) allow(ip string) bool {
 	}
 
 	if len(valid) >= rl.limit {
-		rl.attempts[ip] = valid
+		if len(valid) == 0 {
+			delete(rl.attempts, ip)
+		} else {
+			rl.attempts[ip] = valid
+		}
 		return false
 	}
 
@@ -119,9 +134,24 @@ func NewRouter(cfg *config.Config) *Router {
 		rCount, _ := database.CountRepositories()
 		return int64(uCount), int64(rCount)
 	})
+	var (
+		diskCacheMu      sync.Mutex
+		diskCachedUsed   int64
+		diskCacheExpires time.Time
+	)
 	metrics.SetDiskProvider(func() (int64, int64) {
-		used, _ := git.DirSizeBytes(cfg.Repository.Root)
-		return used, 0
+		diskCacheMu.Lock()
+		defer diskCacheMu.Unlock()
+		now := time.Now()
+		if now.Before(diskCacheExpires) {
+			return diskCachedUsed, 0
+		}
+		used, err := git.DirSizeBytes(cfg.Repository.Root)
+		if err == nil {
+			diskCachedUsed = used
+			diskCacheExpires = now.Add(60 * time.Second)
+		}
+		return diskCachedUsed, 0
 	})
 
 	r.registerRoutes()
@@ -141,6 +171,164 @@ func (rec *statusRecorder) WriteHeader(code int) {
 func (rec *statusRecorder) Flush() {
 	if flusher, ok := rec.ResponseWriter.(http.Flusher); ok {
 		flusher.Flush()
+	}
+}
+
+const gzipMinSizeBytes = 1024
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		return gzip.NewWriter(io.Discard)
+	},
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	statusCode  int
+	wroteHeader bool
+	decided     bool
+	useGzip     bool
+	buf         []byte
+	gz          *gzip.Writer
+}
+
+func shouldSkipGzipPath(req *http.Request) bool {
+	if req.Method == http.MethodHead || req.Header.Get("Upgrade") != "" {
+		return true
+	}
+	if !strings.Contains(req.Header.Get("Accept-Encoding"), "gzip") {
+		return true
+	}
+	p := req.URL.Path
+	if strings.HasSuffix(p, ".git") || strings.Contains(p, ".git/") || strings.HasPrefix(p, "/pages/") {
+		return true
+	}
+	if strings.HasSuffix(p, "/raw") || strings.Contains(p, "/raw/") || strings.Contains(p, "/archive/") || strings.Contains(p, "/releases/") {
+		return true
+	}
+	return false
+}
+
+func isCompressibleContentType(ct string) bool {
+	if ct == "" {
+		return true
+	}
+	lower := strings.ToLower(ct)
+	if strings.Contains(lower, "text/event-stream") ||
+		strings.HasPrefix(lower, "image/") ||
+		strings.HasPrefix(lower, "video/") ||
+		strings.HasPrefix(lower, "audio/") ||
+		strings.Contains(lower, "application/octet-stream") ||
+		strings.Contains(lower, "application/zip") ||
+		strings.Contains(lower, "application/gzip") {
+		return false
+	}
+	return true
+}
+
+func newGzipResponseWriter(w http.ResponseWriter, req *http.Request) *gzipResponseWriter {
+	if shouldSkipGzipPath(req) {
+		return nil
+	}
+	w.Header().Add("Vary", "Accept-Encoding")
+	return &gzipResponseWriter{
+		ResponseWriter: w,
+		statusCode:     http.StatusOK,
+	}
+}
+
+func (g *gzipResponseWriter) WriteHeader(code int) {
+	if g.decided {
+		g.ResponseWriter.WriteHeader(code)
+		return
+	}
+	g.statusCode = code
+	g.wroteHeader = true
+	if code == http.StatusNoContent || code == http.StatusNotModified || (code >= 100 && code < 200) ||
+		g.Header().Get("Content-Encoding") != "" || !isCompressibleContentType(g.Header().Get("Content-Type")) {
+		g.decided = true
+		g.useGzip = false
+		g.ResponseWriter.WriteHeader(code)
+	}
+}
+
+func (g *gzipResponseWriter) decide(compress bool) error {
+	if g.decided {
+		return nil
+	}
+	g.decided = true
+	g.useGzip = compress
+	if compress {
+		g.Header().Set("Content-Encoding", "gzip")
+		g.Header().Del("Content-Length")
+		g.ResponseWriter.WriteHeader(g.statusCode)
+		gz := gzipWriterPool.Get().(*gzip.Writer)
+		gz.Reset(g.ResponseWriter)
+		g.gz = gz
+		if len(g.buf) > 0 {
+			_, err := g.gz.Write(g.buf)
+			g.buf = nil
+			return err
+		}
+		return nil
+	}
+	g.ResponseWriter.WriteHeader(g.statusCode)
+	if len(g.buf) > 0 {
+		_, err := g.ResponseWriter.Write(g.buf)
+		g.buf = nil
+		return err
+	}
+	return nil
+}
+
+func (g *gzipResponseWriter) Write(p []byte) (int, error) {
+	if g.decided {
+		if g.useGzip {
+			return g.gz.Write(p)
+		}
+		return g.ResponseWriter.Write(p)
+	}
+	if g.Header().Get("Content-Encoding") != "" || !isCompressibleContentType(g.Header().Get("Content-Type")) {
+		if err := g.decide(false); err != nil {
+			return 0, err
+		}
+		return g.ResponseWriter.Write(p)
+	}
+	g.buf = append(g.buf, p...)
+	if len(g.buf) <= gzipMinSizeBytes {
+		return len(p), nil
+	}
+	if err := g.decide(true); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (g *gzipResponseWriter) Flush() {
+	if !g.decided {
+		_ = g.decide(false)
+	} else if g.useGzip && g.gz != nil {
+		_ = g.gz.Flush()
+	}
+	if flusher, ok := g.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (g *gzipResponseWriter) Close() {
+	if !g.decided {
+		if len(g.buf) > 0 {
+			_ = g.decide(false)
+		} else {
+			g.decided = true
+			g.ResponseWriter.WriteHeader(g.statusCode)
+		}
+	}
+	if g.useGzip && g.gz != nil {
+		_ = g.gz.Close()
+		g.gz.Reset(io.Discard)
+		gzipWriterPool.Put(g.gz)
+		g.gz = nil
 	}
 }
 
@@ -210,7 +398,14 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 	start := time.Now()
 	rec := &statusRecorder{ResponseWriter: w, statusCode: http.StatusOK}
-	r.mux.ServeHTTP(rec, req)
+	func() {
+		if gzw := newGzipResponseWriter(rec, req); gzw != nil {
+			defer gzw.Close()
+			r.mux.ServeHTTP(gzw, req)
+			return
+		}
+		r.mux.ServeHTTP(rec, req)
+	}()
 	metrics.RecordHTTPRequest(req.Method, req.URL.Path, rec.statusCode, time.Since(start))
 }
 
@@ -2194,14 +2389,13 @@ func (r *Router) handleGetRaw(w http.ResponseWriter, req *http.Request) {
 	filePath := req.URL.Query().Get("path")
 
 	repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")
-	bytes, err := git.GetRaw(repoDir, ref, filePath)
-	if err != nil {
+	blobSHA, err := git.ResolveBlobSHA(repoDir, ref, filePath)
+	if err != nil || blobSHA == "" {
 		jsonError(w, http.StatusNotFound, "File not found")
 		return
 	}
 
-	h := sha256.Sum256(bytes)
-	etag := fmt.Sprintf(`"%x"`, h)
+	etag := fmt.Sprintf(`"%s"`, blobSHA)
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "public, max-age=86400, stale-while-revalidate=3600")
 	if match := req.Header.Get("If-None-Match"); match == etag {
@@ -2210,8 +2404,10 @@ func (r *Router) handleGetRaw(w http.ResponseWriter, req *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(bytes)
+	if err := git.StreamRaw(req.Context(), repoDir, ref, filePath, w); err != nil {
+		log.Printf("raw blob stream failed (%s %s:%s): %v", repoDir, ref, filePath, err)
+		return
+	}
 }
 
 func (r *Router) handleDownloadArchive(w http.ResponseWriter, req *http.Request) {
@@ -7509,7 +7705,18 @@ func (r *Router) handleGetRecentPushes(w http.ResponseWriter, req *http.Request)
 	}
 
 	repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")
-	branches, _ := git.GetBranches(repoDir)
+	baseBranch := repo.DefaultBranch
+	if baseBranch == "" {
+		baseBranch = git.GetDefaultBranch(repoDir)
+	}
+	if baseBranch == "" {
+		baseBranch = "main"
+	}
+
+	tips, err := git.GetBranchTips(repoDir)
+	if err != nil {
+		tips = nil
+	}
 
 	type RecentPush struct {
 		Branch    string `json:"branch"`
@@ -7520,26 +7727,38 @@ func (r *Router) handleGetRecentPushes(w http.ResponseWriter, req *http.Request)
 
 	var recents []RecentPush
 	now := time.Now()
-	for _, b := range branches {
-		if b == repo.DefaultBranch {
+	for _, tip := range tips {
+		if tip.Name == baseBranch {
 			continue
 		}
-		commits, err := git.GetCommits(repoDir, b, 1, 0)
-		if err == nil && len(commits) > 0 {
-			c := commits[0]
-			diff := now.Sub(c.Timestamp)
-			if diff >= 0 && diff < 3*time.Hour {
-				hasOpenPR, _ := database.HasOpenPullForBranch(repo.ID, b)
-				if !hasOpenPR {
-					recents = append(recents, RecentPush{
-						Branch:    b,
-						TimeAgo:   formatTimeAgo(c.Timestamp),
-						CommitSHA: c.ShortSHA,
-						CommitMsg: c.Message,
-					})
-				}
-			}
+		diff := now.Sub(tip.Timestamp)
+		if diff >= 3*time.Hour {
+			break
 		}
+		if diff < 0 {
+			continue
+		}
+
+		// Skip branches with an open PR or already-merged PR covering this commit
+		if hasOpenPR, _ := database.HasOpenPullForBranch(repo.ID, tip.Name); hasOpenPR {
+			continue
+		}
+		if hasMergedPR, _ := database.HasMergedPullCoveringCommit(repo.ID, tip.Name, tip.Timestamp); hasMergedPR {
+			continue
+		}
+
+		// Skip branches that have 0 unmerged commits ahead of the default branch
+		ahead, err := git.CountCommitsBetween(repoDir, baseBranch, tip.Name)
+		if err == nil && ahead <= 0 {
+			continue
+		}
+
+		recents = append(recents, RecentPush{
+			Branch:    tip.Name,
+			TimeAgo:   formatTimeAgo(tip.Timestamp),
+			CommitSHA: tip.ShortSHA,
+			CommitMsg: tip.Subject,
+		})
 	}
 	if recents == nil {
 		recents = []RecentPush{}

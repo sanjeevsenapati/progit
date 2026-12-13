@@ -16,6 +16,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Split root tree loading from parallel ancestor folder expansion in `FileExplorerSidebar.tsx`, fixed aborted-load cleanup for `loadingFolders`, and paginated directory entries in chunks (`100` in sidebar, `200` in `RepoCode.tsx`).
   - Added chunked line rendering (`1,000` lines/page), `MAX_HIGHLIGHT_CHARS` / `MAX_HIGHLIGHT_LINE_CHARS` syntax-highlighting guards, binary/truncated file handling, and online-edit protection in `FileView.tsx`, `FileEditor.tsx`, `codeEditor.ts`, and `MarkdownViewer.tsx`.
   - Added parallel `getTree` + `getRepo` loading, `AbortController` cancellation, parent directory `..` navigation, and URL segment encode/decode handling in `App.tsx`, `RepoCode.tsx`, and `FileView.tsx`.
+- **Pull Requests, Branch Comparison & Bare-Repo Diffs**:
+  - Updated `HasMergedPullCoveringCommit` and `handleGetRecentPushes` so branches covered by already-merged or squash-merged PRs stay hidden from the "recent pushes" banner.
+  - Updated `CompareBranches.tsx` and `App.tsx` to honor `?base=&head=` query parameters, sync selector state, and disable "Create pull request" when there are zero changed files.
+  - Fixed `GetBranchDiff` in `internal/git/git.go` to use bare-repository-safe three-dot `git diff-tree -p -r -M` and `git merge-tree --write-tree` conflict detection, and fixed quoted path parsing in `parseDiffOutput`.
+- **HTTPS Self-Signed SAN & TLS Log Noise**:
+  - Added `NewFilteredHTTPErrorLogger` in `internal/https/cert.go` and wired it into `server.ErrorLog` (`cmd/progit/main.go`) to suppress benign client-rejected TLS handshake alerts (`tls: unknown certificate`, `bad certificate`, `unrecognized name`, client `EOF`) while preserving real server errors.
+  - Extended `LoadOrGenerateCert` and `cmd/progit/main.go` to include `ROOT_URL` hostname/IP SANs in auto-generated certificates.
+
+### Performance
+- **Multi-User Concurrency, Memory, CPU & Disk Utilization**:
+  - Bounded concurrent Git subprocesses (`gitCmdSem`) and Git Smart-HTTP clone/push RPCs (`gitRPCSem`) in `internal/git/git.go` and `internal/git/http.go`.
+  - Added `PRAGMA wal_autocheckpoint = 1000` and 5-minute throttled `last_used_at` updates in `GetUserByAccessToken` (`internal/database/db.go`) to remove SQLite write-lock contention under concurrent API load.
+  - Switched `handleGetRaw` (`internal/api/api.go`) to O(1) `ResolveBlobSHA` ETag (`304 Not Modified`) and `StreamRaw` streaming; switched `GetCommitDiff`/`GetBranchDiff` to bounded `streamAndParseDiff` (256 KB per-file / 4 MB total caps).
+  - Added `sync.Pool`-backed GZIP response compression (`> 1024` bytes for compressible endpoints), `ipRateLimiter` expired-IP pruning, 60s cached `DirSizeBytes` disk telemetry, route-normalized bounded metrics (`internal/metrics/metrics.go`), periodic DB/memory session pruning (`PruneExpiredSessions`), cached embedded UI asset serving (`internal/ui/ui.go`), and a 2-worker `InspectRepositoryObjectCounts` maintenance loop (`internal/maintenance/maintenance.go`).
 
 ---
 

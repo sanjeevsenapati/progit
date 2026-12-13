@@ -1,6 +1,7 @@
 package git
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -13,11 +14,34 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
+
+var (
+	gitCmdSem = make(chan struct{}, maxGitConcurrency(16, 4))
+	gitRPCSem = make(chan struct{}, maxGitConcurrency(6, 2))
+)
+
+func maxGitConcurrency(minSlots, multiplier int) int {
+	n := runtime.NumCPU() * multiplier
+	if n < minSlots {
+		return minSlots
+	}
+	return n
+}
+
+func acquireGitSem(ctx context.Context, sem chan struct{}) (func(), error) {
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
 
 type Commit struct {
 	SHA       string    `json:"sha"`
@@ -85,6 +109,12 @@ func RunGit(dir string, args ...string) ([]byte, error) {
 func RunGitWithTimeout(timeout time.Duration, dir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+
+	release, err := acquireGitSem(ctx, gitCmdSem)
+	if err != nil {
+		return nil, fmt.Errorf("git %s canceled waiting for worker slot: %w", strings.Join(args, " "), err)
+	}
+	defer release()
 
 	fullArgs := make([]string, 0, len(args)+4)
 	fullArgs = append(fullArgs, "-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false")
@@ -645,6 +675,65 @@ func CountCommits(repoPath, ref string) int {
 	return cnt
 }
 
+// CountCommitsBetween returns the number of commits in headRef that are not reachable from baseRef.
+func CountCommitsBetween(repoPath, baseRef, headRef string) (int, error) {
+	if baseRef == "" || headRef == "" || strings.HasPrefix(baseRef, "-") || strings.HasPrefix(headRef, "-") {
+		return 0, fmt.Errorf("invalid ref")
+	}
+	revRange := fmt.Sprintf("%s..%s", baseRef, headRef)
+	out, err := RunGit(repoPath, "rev-list", "--count", "--end-of-options", revRange)
+	if err != nil {
+		return 0, err
+	}
+	cnt, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0, err
+	}
+	return cnt, nil
+}
+
+type BranchTip struct {
+	Name      string
+	SHA       string
+	ShortSHA  string
+	Subject   string
+	Timestamp time.Time
+}
+
+// GetBranchTips lists all local branches ordered by newest committer timestamp first.
+func GetBranchTips(repoPath string) ([]BranchTip, error) {
+	format := "%(refname:short)%09%(objectname)%09%(committerdate:unix)%09%(contents:subject)"
+	out, err := RunGit(repoPath, "for-each-ref", "--sort=-committerdate", fmt.Sprintf("--format=%s", format), "refs/heads")
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	tips := make([]BranchTip, 0, len(lines))
+	for _, l := range lines {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		parts := strings.SplitN(l, "\t", 4)
+		if len(parts) < 4 {
+			continue
+		}
+		sha := parts[1]
+		shortSHA := sha
+		if len(shortSHA) > 7 {
+			shortSHA = shortSHA[:7]
+		}
+		sec, _ := strconv.ParseInt(parts[2], 10, 64)
+		tips = append(tips, BranchTip{
+			Name:      parts[0],
+			SHA:       sha,
+			ShortSHA:  shortSHA,
+			Timestamp: time.Unix(sec, 0),
+			Subject:   parts[3],
+		})
+	}
+	return tips, nil
+}
+
 // GetTree lists files and subdirectories at the given path and ref (including blob sizes).
 func GetTree(repoPath, ref, subpath string) ([]TreeEntry, error) {
 	return GetTreeEntries(repoPath, ref, subpath, true)
@@ -864,6 +953,63 @@ func GetBlobWithLimit(repoPath, ref, filePath string, maxBytes int64) (*Blob, er
 	}, nil
 }
 
+const (
+	// DefaultMaxDiffBytes caps total patch text stored across all files in a diff response.
+	DefaultMaxDiffBytes = 4 * 1024 * 1024
+	// DefaultMaxFilePatchBytes caps patch text retained for a single file in a diff response.
+	DefaultMaxFilePatchBytes = 256 * 1024
+	// DefaultMaxRawDiffStreamBytes caps total bytes scanned from git diff-tree stdout.
+	DefaultMaxRawDiffStreamBytes = 32 * 1024 * 1024
+)
+
+// ResolveBlobSHA resolves the Git blob object SHA for ref:filePath in O(1) without reading blob content.
+func ResolveBlobSHA(repoPath, ref, filePath string) (string, error) {
+	if ref == "" {
+		ref = "HEAD"
+	}
+	if strings.HasPrefix(ref, "-") {
+		return "", fmt.Errorf("invalid ref")
+	}
+	target := fmt.Sprintf("%s:%s", ref, filePath)
+	out, err := RunGit(repoPath, "rev-parse", "--verify", "--end-of-options", target)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// StreamRaw streams raw bytes of a file directly to out with O(1) memory footprint.
+func StreamRaw(ctx context.Context, repoPath, ref, filePath string, out io.Writer) error {
+	if ref == "" {
+		ref = "HEAD"
+	}
+	if strings.HasPrefix(ref, "-") {
+		return fmt.Errorf("invalid ref")
+	}
+	release, err := acquireGitSem(ctx, gitCmdSem)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	target := fmt.Sprintf("%s:%s", ref, filePath)
+	cmd := exec.CommandContext(ctx, "git", "-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false", "cat-file", "-p", "--", target)
+	ConfigureGitCmd(cmd)
+	if repoPath != "" {
+		if abs, err := filepath.Abs(repoPath); err == nil {
+			repoPath = abs
+		}
+		cmd.Dir = repoPath
+	}
+	var stderr bytes.Buffer
+	cmd.Stdout = out
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("git cat-file stream failed: %w (stderr: %s)", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
 // GetRaw returns raw bytes of a file.
 func GetRaw(repoPath, ref, filePath string) ([]byte, error) {
 	if ref == "" {
@@ -887,35 +1033,51 @@ func GetCommitDiff(repoPath, sha string) (*CommitDiff, error) {
 		c = &commits[0]
 	}
 
-	out, err := RunGit(repoPath, "diff-tree", "-r", "-p", "--root", "--end-of-options", sha)
+	files, err := streamAndParseDiff(repoPath, "-c", "core.quotePath=false", "diff-tree", "-r", "-p", "-M", "--root", "--end-of-options", sha)
 	if err != nil {
 		return nil, err
 	}
 
-	files := parseDiffOutput(string(out))
 	return &CommitDiff{
 		Commit: c,
 		Files:  files,
 	}, nil
 }
 
-// GetBranchDiff compares baseBranch and headBranch.
+// GetBranchDiff compares baseBranch and headBranch using the merge-base (three-dot diff),
+// matching standard PR comparison semantics (changes introduced on headBranch since diverging from baseBranch).
 func GetBranchDiff(repoPath, baseBranch, headBranch string) (*CompareResult, error) {
 	if strings.HasPrefix(baseBranch, "-") || strings.HasPrefix(headBranch, "-") {
 		return nil, fmt.Errorf("invalid branch name")
 	}
 	// Find merge base
-	mbOut, err := RunGit(repoPath, "merge-base", "--", baseBranch, headBranch)
+	mbOut, mbErr := RunGit(repoPath, "merge-base", "--", baseBranch, headBranch)
 	mergeBase := strings.TrimSpace(string(mbOut))
-	mergeable := err == nil && mergeBase != ""
+	mergeable := mbErr == nil && mergeBase != ""
 
-	// Get commits between base and head
+	if mergeable {
+		// Check actual mergeability using git merge-tree --write-tree (Git 2.38+)
+		if _, mtErr := RunGit(repoPath, "merge-tree", "--write-tree", "--quiet", "--", baseBranch, headBranch); mtErr != nil {
+			errMsg := strings.ToLower(mtErr.Error())
+			if !strings.Contains(errMsg, "unknown option") && !strings.Contains(errMsg, "usage:") {
+				mergeable = false
+			}
+		}
+	}
+
+	// Get commits in headBranch not in baseBranch
 	commitRange := fmt.Sprintf("%s..%s", baseBranch, headBranch)
 	commits, _ := GetCommits(repoPath, commitRange, 100, 0)
 
-	// Get unified diff
-	diffOut, _ := RunGit(repoPath, "diff", "-u", "--", baseBranch, headBranch)
-	files := parseDiffOutput(string(diffOut))
+	// Get unified three-dot diff via plumbing `diff-tree` (works on bare repositories)
+	diffLeft := baseBranch
+	if mergeBase != "" {
+		diffLeft = mergeBase
+	}
+	files, diffErr := streamAndParseDiff(repoPath, "-c", "core.quotePath=false", "diff-tree", "-p", "-r", "-M", "--end-of-options", diffLeft, headBranch)
+	if diffErr != nil {
+		return nil, fmt.Errorf("git diff-tree failed: %w", diffErr)
+	}
 
 	return &CompareResult{
 		BaseBranch: baseBranch,
@@ -924,6 +1086,139 @@ func GetBranchDiff(repoPath, baseBranch, headBranch string) (*CompareResult, err
 		Files:      files,
 		Mergeable:  mergeable,
 	}, nil
+}
+
+// streamAndParseDiff streams `git diff-tree` output and parses per-file patches under strict memory caps.
+func streamAndParseDiff(repoPath string, args ...string) ([]FileDiff, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	release, err := acquireGitSem(ctx, gitCmdSem)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	fullArgs := make([]string, 0, len(args)+4)
+	fullArgs = append(fullArgs, "-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false")
+	fullArgs = append(fullArgs, args...)
+
+	cmd := exec.CommandContext(ctx, "git", fullArgs...)
+	ConfigureGitCmd(cmd)
+	if repoPath != "" {
+		if abs, err := filepath.Abs(repoPath); err == nil {
+			repoPath = abs
+		}
+		cmd.Dir = repoPath
+	}
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
+	reader := bufio.NewReaderSize(io.LimitReader(stdout, DefaultMaxRawDiffStreamBytes), 64*1024)
+	var files []FileDiff
+	var cur *FileDiff
+	var patchBuf strings.Builder
+	var filePatchTruncated bool
+	var totalPatchBytes int
+
+	flushCurrent := func() {
+		if cur == nil {
+			return
+		}
+		if filePatchTruncated {
+			patchBuf.WriteString("\n... [file diff truncated for performance] ...\n")
+		}
+		cur.Patch = patchBuf.String()
+		files = append(files, *cur)
+		patchBuf.Reset()
+		filePatchTruncated = false
+		cur = nil
+	}
+
+	for {
+		line, readErr := reader.ReadString('\n')
+		if len(line) > 0 {
+			trimmed := strings.TrimSuffix(line, "\n")
+			if strings.HasPrefix(trimmed, "diff --git ") {
+				flushCurrent()
+				oldPath, newPath := parseDiffGitHeader(strings.TrimPrefix(trimmed, "diff --git "))
+				cur = &FileDiff{
+					OldPath: oldPath,
+					NewPath: newPath,
+					Status:  "M",
+				}
+				if totalPatchBytes < DefaultMaxDiffBytes {
+					patchBuf.WriteString(line)
+					totalPatchBytes += len(line)
+				} else {
+					filePatchTruncated = true
+				}
+			} else if cur != nil {
+				if strings.HasPrefix(trimmed, "+") && !strings.HasPrefix(trimmed, "+++") {
+					cur.Additions++
+				} else if strings.HasPrefix(trimmed, "-") && !strings.HasPrefix(trimmed, "---") {
+					cur.Deletions++
+				} else if strings.HasPrefix(trimmed, "new file mode") {
+					cur.Status = "A"
+				} else if strings.HasPrefix(trimmed, "deleted file mode") {
+					cur.Status = "D"
+				} else if strings.HasPrefix(trimmed, "rename from ") {
+					cur.Status = "R"
+					cur.OldPath = strings.TrimPrefix(trimmed, "rename from ")
+				} else if strings.HasPrefix(trimmed, "rename to ") {
+					cur.Status = "R"
+					cur.NewPath = strings.TrimPrefix(trimmed, "rename to ")
+				}
+
+				if !filePatchTruncated {
+					if patchBuf.Len()+len(line) <= DefaultMaxFilePatchBytes && totalPatchBytes+len(line) <= DefaultMaxDiffBytes {
+						patchBuf.WriteString(line)
+						totalPatchBytes += len(line)
+					} else {
+						filePatchTruncated = true
+					}
+				}
+			}
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	flushCurrent()
+
+	_ = stdout.Close()
+	if waitErr := cmd.Wait(); waitErr != nil && len(files) == 0 {
+		return nil, fmt.Errorf("git diff-tree failed: %w (stderr: %s)", waitErr, strings.TrimSpace(stderr.String()))
+	}
+	return files, nil
+}
+
+func parseDiffGitHeader(header string) (string, string) {
+	if strings.HasPrefix(header, "a/") {
+		rest := strings.TrimPrefix(header, "a/")
+		if idx := strings.LastIndex(rest, " b/"); idx >= 0 {
+			if len(rest)%2 == 1 {
+				half := (len(rest) - 1) / 2
+				if rest[half:half+3] == " b/" && rest[:half] == rest[half+3:] {
+					return rest[:half], rest[half+3:]
+				}
+			}
+			return rest[:idx], rest[idx+3:]
+		}
+	}
+	parts := strings.Split(header, " ")
+	if len(parts) >= 2 {
+		return strings.TrimPrefix(parts[0], "a/"), strings.TrimPrefix(parts[1], "b/")
+	}
+	return "", ""
 }
 
 // MergeBranches performs a real Git merge (merge commit, squash, or rebase) inside a temporary working tree.
@@ -1020,13 +1315,32 @@ func parseDiffOutput(diffText string) []FileDiff {
 			continue
 		}
 		lines := strings.Split(chunk, "\n")
-		header := lines[0] // e.g. "a/foo.go b/foo.go"
-		parts := strings.Split(header, " ")
+		header := lines[0] // e.g. "a/foo.go b/foo.go" or "a/my file.go b/my file.go"
 		oldPath := ""
 		newPath := ""
-		if len(parts) >= 2 {
-			oldPath = strings.TrimPrefix(parts[0], "a/")
-			newPath = strings.TrimPrefix(parts[1], "b/")
+		if strings.HasPrefix(header, "a/") {
+			rest := strings.TrimPrefix(header, "a/")
+			if idx := strings.LastIndex(rest, " b/"); idx >= 0 {
+				// Prefer exact half-split when old == new (handles paths containing " b/")
+				if len(rest)%2 == 1 {
+					half := (len(rest) - 1) / 2
+					if rest[half:half+3] == " b/" && rest[:half] == rest[half+3:] {
+						oldPath = rest[:half]
+						newPath = rest[half+3:]
+					}
+				}
+				if oldPath == "" && newPath == "" {
+					oldPath = rest[:idx]
+					newPath = rest[idx+3:]
+				}
+			}
+		}
+		if oldPath == "" && newPath == "" {
+			parts := strings.Split(header, " ")
+			if len(parts) >= 2 {
+				oldPath = strings.TrimPrefix(parts[0], "a/")
+				newPath = strings.TrimPrefix(parts[1], "b/")
+			}
 		}
 
 		status := "M"
@@ -1042,6 +1356,12 @@ func parseDiffOutput(diffText string) []FileDiff {
 				status = "A"
 			} else if strings.HasPrefix(line, "deleted file mode") {
 				status = "D"
+			} else if strings.HasPrefix(line, "rename from ") {
+				status = "R"
+				oldPath = strings.TrimPrefix(line, "rename from ")
+			} else if strings.HasPrefix(line, "rename to ") {
+				status = "R"
+				newPath = strings.TrimPrefix(line, "rename to ")
 			}
 		}
 
