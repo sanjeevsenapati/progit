@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { api, TreeEntry } from '../lib/api';
 import { 
   Folder, 
@@ -30,29 +30,41 @@ interface FileExplorerSidebarProps {
   onNewFile?: () => void;
 }
 
+const TREE_PAGE_SIZE = 100;
+
 interface TreeItemProps {
   entry: TreeEntry;
   depth: number;
   activePath: string;
   expandedFolders: Set<string>;
+  loadingFolders: Set<string>;
   folderChildren: Record<string, TreeEntry[]>;
+  folderLimits: Record<string, number>;
   onToggleFolder: (path: string) => void;
   onSelectFile: (path: string) => void;
+  onShowMore: (folderPath: string) => void;
 }
 
-const TreeItem: React.FC<TreeItemProps> = ({
+const TreeItem: React.FC<TreeItemProps> = React.memo(({
   entry,
   depth,
   activePath,
   expandedFolders,
+  loadingFolders,
   folderChildren,
+  folderLimits,
   onToggleFolder,
   onSelectFile,
+  onShowMore,
 }) => {
   const isTree = entry.type === 'tree';
   const isExpanded = expandedFolders.has(entry.path);
+  const isLoading = loadingFolders.has(entry.path);
   const isActive = entry.path === activePath;
-  const children = folderChildren[entry.path] || [];
+  const children = folderChildren[entry.path];
+  const visibleLimit = folderLimits[entry.path] ?? TREE_PAGE_SIZE;
+  const visibleChildren = children ? children.slice(0, visibleLimit) : [];
+  const hiddenCount = children ? Math.max(0, children.length - visibleChildren.length) : 0;
 
   return (
     <div>
@@ -102,7 +114,15 @@ const TreeItem: React.FC<TreeItemProps> = ({
 
       {isTree && isExpanded && (
         <div className="space-y-0.5">
-          {children.length === 0 ? (
+          {isLoading && !children ? (
+            <div
+              style={{ paddingLeft: `${(depth + 1) * 14 + 18}px` }}
+              className="py-1 text-[11px] text-gray-400 flex items-center space-x-1.5"
+            >
+              <Loader2 className="w-3 h-3 animate-spin text-emerald-500" />
+              <span>Loading...</span>
+            </div>
+          ) : !children || children.length === 0 ? (
             <div
               style={{ paddingLeft: `${(depth + 1) * 14 + 18}px` }}
               className="py-1 text-[11px] text-gray-400 italic"
@@ -110,24 +130,39 @@ const TreeItem: React.FC<TreeItemProps> = ({
               Empty directory
             </div>
           ) : (
-            children.map((child) => (
-              <TreeItem
-                key={child.path}
-                entry={child}
-                depth={depth + 1}
-                activePath={activePath}
-                expandedFolders={expandedFolders}
-                folderChildren={folderChildren}
-                onToggleFolder={onToggleFolder}
-                onSelectFile={onSelectFile}
-              />
-            ))
+            <>
+              {visibleChildren.map((child) => (
+                <TreeItem
+                  key={child.path}
+                  entry={child}
+                  depth={depth + 1}
+                  activePath={activePath}
+                  expandedFolders={expandedFolders}
+                  loadingFolders={loadingFolders}
+                  folderChildren={folderChildren}
+                  folderLimits={folderLimits}
+                  onToggleFolder={onToggleFolder}
+                  onSelectFile={onSelectFile}
+                  onShowMore={onShowMore}
+                />
+              ))}
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onShowMore(entry.path)}
+                  style={{ paddingLeft: `${(depth + 1) * 14 + 18}px` }}
+                  className="w-full text-left py-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  Show {Math.min(hiddenCount, TREE_PAGE_SIZE)} more ({hiddenCount} remaining)...
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
     </div>
   );
-};
+});
 
 export const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
   owner,
@@ -143,53 +178,138 @@ export const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
 }) => {
   const [treeEntries, setTreeEntries] = useState<TreeEntry[]>([]);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+  const [loadingFolders, setLoadingFolders] = useState<Set<string>>(new Set());
   const [folderChildren, setFolderChildren] = useState<Record<string, TreeEntry[]>>({});
+  const [folderLimits, setFolderLimits] = useState<Record<string, number>>({});
+  const [rootLimit, setRootLimit] = useState<number>(TREE_PAGE_SIZE);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('');
   const [showBranchMenu, setShowBranchMenu] = useState(false);
   const [branchFilter, setBranchFilter] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
   const branchMenuRef = useRef<HTMLDivElement>(null);
+  const folderChildrenRef = useRef<Record<string, TreeEntry[]>>({});
+  const inFlightFoldersRef = useRef<Set<string>>(new Set());
+  const isMountedRef = useRef(true);
 
-  // Load root tree and auto-expand path
   useEffect(() => {
-    let isMounted = true;
-    async function loadTree() {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  folderChildrenRef.current = folderChildren;
+
+  // Load root tree when repository or branch changes
+  useEffect(() => {
+    const controller = new AbortController();
+    setFolderChildren({});
+    folderChildrenRef.current = {};
+    inFlightFoldersRef.current.clear();
+    setExpandedFolders(new Set());
+    setLoadingFolders(new Set());
+    setFolderLimits({});
+    setRootLimit(TREE_PAGE_SIZE);
+
+    async function loadRootTree() {
       try {
         setLoading(true);
-        const res = await api.getTree(owner, repo, branch, '');
-        if (!isMounted) return;
+        const res = await api.getTree(owner, repo, branch, '', {
+          treeOnly: true,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
         setTreeEntries(res.entries || []);
-
-        // Auto-expand folders along the active path
-        if (currentPath && currentPath.includes('/')) {
-          const parts = currentPath.split('/');
-          parts.pop();
-          const newExpanded = new Set<string>();
-          let acc = '';
-          for (const p of parts) {
-            acc = acc ? `${acc}/${p}` : p;
-            newExpanded.add(acc);
-            try {
-              const sub = await api.getTree(owner, repo, branch, acc);
-              if (isMounted) {
-                setFolderChildren((prev) => ({ ...prev, [acc]: sub.entries || [] }));
-              }
-            } catch {}
-          }
-          if (isMounted) {
-            setExpandedFolders(newExpanded);
-          }
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          console.error('Failed to load tree:', err);
         }
-      } catch (err) {
-        console.error('Failed to load tree:', err);
       } finally {
-        if (isMounted) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     }
-    loadTree();
+    loadRootTree();
     return () => {
-      isMounted = false;
+      controller.abort();
+    };
+  }, [owner, repo, branch]);
+
+  // Auto-expand missing ancestor folders along currentPath in parallel without re-fetching cached ones
+  useEffect(() => {
+    if (!currentPath || !currentPath.includes('/')) return;
+
+    const controller = new AbortController();
+    const parts = currentPath.split('/');
+    parts.pop();
+    const ancestors: string[] = [];
+    let acc = '';
+    for (const p of parts) {
+      if (!p) continue;
+      acc = acc ? `${acc}/${p}` : p;
+      ancestors.push(acc);
+    }
+    if (ancestors.length === 0) return;
+
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      for (const a of ancestors) next.add(a);
+      return next;
+    });
+
+    const missing = ancestors.filter(
+      (a) => !folderChildrenRef.current[a] && !inFlightFoldersRef.current.has(a)
+    );
+    if (missing.length === 0) return;
+
+    missing.forEach((a) => inFlightFoldersRef.current.add(a));
+    setLoadingFolders((prev) => {
+      const next = new Set(prev);
+      missing.forEach((a) => next.add(a));
+      return next;
+    });
+
+    Promise.all(
+      missing.map(async (dir) => {
+        try {
+          const sub = await api.getTree(owner, repo, branch, dir, {
+            treeOnly: true,
+            signal: controller.signal,
+          });
+          return { dir, entries: sub.entries || [] };
+        } catch {
+          return null;
+        } finally {
+          inFlightFoldersRef.current.delete(dir);
+        }
+      })
+    ).then((results) => {
+      if (controller.signal.aborted) return;
+      setLoadingFolders((prev) => {
+        const next = new Set(prev);
+        missing.forEach((a) => next.delete(a));
+        return next;
+      });
+      const updates: Record<string, TreeEntry[]> = {};
+      for (const r of results) {
+        if (r) updates[r.dir] = r.entries;
+      }
+      if (Object.keys(updates).length > 0) {
+        setFolderChildren((prev) => ({ ...prev, ...updates }));
+      }
+    });
+
+    return () => {
+      controller.abort();
+      missing.forEach((a) => inFlightFoldersRef.current.delete(a));
+      setLoadingFolders((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        for (const a of missing) {
+          if (next.delete(a)) changed = true;
+        }
+        return changed ? next : prev;
+      });
     };
   }, [owner, repo, branch, currentPath]);
 
@@ -218,7 +338,7 @@ export const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showBranchMenu]);
 
-  const handleToggleFolder = async (folderPath: string) => {
+  const handleToggleFolder = useCallback(async (folderPath: string) => {
     setExpandedFolders((prev) => {
       const next = new Set(prev);
       if (next.has(folderPath)) {
@@ -229,19 +349,41 @@ export const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
       return next;
     });
 
-    if (!folderChildren[folderPath]) {
+    if (!folderChildrenRef.current[folderPath] && !inFlightFoldersRef.current.has(folderPath)) {
+      inFlightFoldersRef.current.add(folderPath);
+      setLoadingFolders((prev) => new Set(prev).add(folderPath));
       try {
-        const res = await api.getTree(owner, repo, branch, folderPath);
-        setFolderChildren((prev) => ({ ...prev, [folderPath]: res.entries || [] }));
+        const res = await api.getTree(owner, repo, branch, folderPath, { treeOnly: true });
+        if (isMountedRef.current) {
+          setFolderChildren((prev) => ({ ...prev, [folderPath]: res.entries || [] }));
+        }
       } catch (err) {
         console.error(`Failed to load directory ${folderPath}:`, err);
+      } finally {
+        inFlightFoldersRef.current.delete(folderPath);
+        if (isMountedRef.current) {
+          setLoadingFolders((prev) => {
+            const next = new Set(prev);
+            next.delete(folderPath);
+            return next;
+          });
+        }
       }
     }
-  };
+  }, [owner, repo, branch]);
+
+  const handleShowMore = useCallback((folderPath: string) => {
+    setFolderLimits((prev) => ({
+      ...prev,
+      [folderPath]: (prev[folderPath] ?? TREE_PAGE_SIZE) + TREE_PAGE_SIZE,
+    }));
+  }, []);
 
   const filteredEntries = filter.trim()
     ? treeEntries.filter((e) => e.name.toLowerCase().includes(filter.toLowerCase()))
     : treeEntries;
+  const visibleRootEntries = filteredEntries.slice(0, rootLimit);
+  const hiddenRootCount = Math.max(0, filteredEntries.length - visibleRootEntries.length);
 
   const filteredBranches = branches.filter((b) =>
     b.toLowerCase().includes(branchFilter.toLowerCase())
@@ -384,18 +526,32 @@ export const FileExplorerSidebar: React.FC<FileExplorerSidebarProps> = ({
             No matching files found
           </div>
         ) : (
-          filteredEntries.map((entry) => (
-            <TreeItem
-              key={entry.path}
-              entry={entry}
-              depth={0}
-              activePath={currentPath}
-              expandedFolders={expandedFolders}
-              folderChildren={folderChildren}
-              onToggleFolder={handleToggleFolder}
-              onSelectFile={onSelectFile}
-            />
-          ))
+          <>
+            {visibleRootEntries.map((entry) => (
+              <TreeItem
+                key={entry.path}
+                entry={entry}
+                depth={0}
+                activePath={currentPath}
+                expandedFolders={expandedFolders}
+                loadingFolders={loadingFolders}
+                folderChildren={folderChildren}
+                folderLimits={folderLimits}
+                onToggleFolder={handleToggleFolder}
+                onSelectFile={onSelectFile}
+                onShowMore={handleShowMore}
+              />
+            ))}
+            {hiddenRootCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setRootLimit((c) => c + TREE_PAGE_SIZE)}
+                className="w-full text-left px-3 py-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+              >
+                Show {Math.min(hiddenRootCount, TREE_PAGE_SIZE)} more ({hiddenRootCount} remaining)...
+              </button>
+            )}
+          </>
         )}
       </div>
     </aside>

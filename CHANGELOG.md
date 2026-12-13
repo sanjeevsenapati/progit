@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] - 2026-12-13
+
+### Fixed
+- **File Explorer Hang on Large Nested Files & Multi-Nested Directories**:
+  - Added fast object-size inspection (`git cat-file -s`) and bounded streaming preview (`GetBlobWithLimit`: 1 MB cap, 256 KB UTF-8-safe preview) in `internal/git/git.go` and `handleGetBlob`, plus a 1 MB size cap in `GetBlame`.
+  - Added `?tree_only=1` lightweight tree listing (`GetTreeEntries` omitting `-l`, with `-c core.quotePath=false`) and parallelized `GetTreeEntries`, `GetCommits`, and `CountCommits` in `handleGetTree`.
+  - Split root tree loading from parallel ancestor folder expansion in `FileExplorerSidebar.tsx`, fixed aborted-load cleanup for `loadingFolders`, and paginated directory entries in chunks (`100` in sidebar, `200` in `RepoCode.tsx`).
+  - Added chunked line rendering (`1,000` lines/page), `MAX_HIGHLIGHT_CHARS` / `MAX_HIGHLIGHT_LINE_CHARS` syntax-highlighting guards, binary/truncated file handling, and online-edit protection in `FileView.tsx`, `FileEditor.tsx`, `codeEditor.ts`, and `MarkdownViewer.tsx`.
+  - Added parallel `getTree` + `getRepo` loading, `AbortController` cancellation, parent directory `..` navigation, and URL segment encode/decode handling in `App.tsx`, `RepoCode.tsx`, and `FileView.tsx`.
+
+---
+
+## [2.0.1-LTS] - 2026-12-05
+
+### Maintenance & Documentation Patch Release
+ProGit `2.0.1-LTS` is the first patch release on the `2.0-LTS` maintenance track, updating cross-platform release artifacts and documentation assets.
+
+### Changed & Added
+- **Documentation & Visual Portal Enhancements**:
+  - Enriched `README.md`, `docs/USER_GUIDE.md`, and the documentation portal (`index.html`, `docs/index.html`) with authentic UI screenshots across the Developer Toolbox and all 15 Features Guide subsections.
+  - Updated Open Graph / Twitter social preview banners (`progit-og.png`, `progit-og.jpg`, `progit-og.svg`) with cache-busted metadata and custom domain configuration (`CNAME`, `.nojekyll`).
+- **Multi-Platform Release Packaging**:
+  - Updated version metadata to `2.0.1-LTS` across CLI, API, metrics, container build files (`Dockerfile`, `Containerfile`), and frontend package manifests.
+
+---
+
 ## [2.0.0-LTS] - 2026-11-20
 
 ### Major Release Milestone: Long-Term Support (LTS), Security Hardening & Performance Optimizations

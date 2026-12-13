@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { api, Repository, Commit } from '../lib/api';
 import { navigate } from '../lib/router';
 import { useTheme } from '../lib/theme';
@@ -10,6 +10,7 @@ import {
   detectLanguage, 
   highlightCode, 
   formatWithPrettier, 
+  MAX_HIGHLIGHT_CHARS,
   PrettierTheme 
 } from '../lib/codeEditor';
 import { 
@@ -85,7 +86,11 @@ export const FileEditor: React.FC<FileEditorProps> = ({
       ? initialDirectory.replace(/\/+$/, '') + '/'
       : ''
   );
+  const [explorerActivePath, setExplorerActivePath] = useState(
+    mode === 'edit' ? filePath : initialDirectory
+  );
   const [content, setContent] = useState('');
+  const [fileBlockedReason, setFileBlockedReason] = useState('');
   const [activeTab, setActiveTab] = useState<'edit' | 'preview'>('edit');
   const [commitMessage, setCommitMessage] = useState(
     mode === 'edit' ? `Update ${filePath}` : 'Create new file'
@@ -117,13 +122,19 @@ export const FileEditor: React.FC<FileEditorProps> = ({
   const effectiveLanguage = selectedLanguage === 'auto' ? detectLanguage(pathInput) : selectedLanguage;
 
   const updateCursorPos = () => {
-    if (!textareaRef.current) return;
-    const selStart = textareaRef.current.selectionStart;
-    const textBefore = content.substring(0, selStart);
-    const linesBefore = textBefore.split('\n');
-    const line = linesBefore.length;
-    const col = linesBefore[linesBefore.length - 1].length + 1;
-    setCursorPos({ line, col });
+    const el = textareaRef.current;
+    if (!el) return;
+    const selStart = el.selectionStart;
+    const text = el.value;
+    let line = 1;
+    let lastNewline = -1;
+    for (let i = 0; i < selStart; i++) {
+      if (text.charCodeAt(i) === 10) {
+        line++;
+        lastNewline = i;
+      }
+    }
+    setCursorPos({ line, col: selStart - lastNewline });
   };
 
   const handleScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
@@ -138,10 +149,13 @@ export const FileEditor: React.FC<FileEditorProps> = ({
   };
 
   useEffect(() => {
+    const controller = new AbortController();
     async function load() {
       try {
         setLoading(true);
+        setFileBlockedReason('');
         const r = await api.getRepo(owner, repoName);
+        if (controller.signal.aborted) return;
         setRepoData(r.repository);
         setBranches(r.branches || [currentBranch]);
         const hasAccess = Boolean(r.can_write || r.permissions?.write);
@@ -151,24 +165,41 @@ export const FileEditor: React.FC<FileEditorProps> = ({
         }
 
         if (mode === 'edit' && filePath) {
-          const b = await api.getBlob(owner, repoName, currentBranch, filePath);
-          setContent(b.content);
+          setExplorerActivePath(filePath);
+          const b = await api.getBlob(owner, repoName, currentBranch, filePath, { signal: controller.signal });
+          if (controller.signal.aborted) return;
+          if (b.is_binary) {
+            setContent('');
+            setFileBlockedReason('Binary files cannot be edited in the online editor. Please edit and push via Git.');
+          } else if (b.truncated) {
+            setContent(b.content || '');
+            setFileBlockedReason(`File is too large (${(b.size / (1024 * 1024)).toFixed(2)} MB) for safe online editing; committing is disabled to prevent truncation.`);
+          } else {
+            setContent(b.content || '');
+          }
           setCommitMessage(`Update ${filePath}`);
 
           try {
-            const commits = await api.getCommits(owner, repoName, currentBranch);
-            if (commits && commits.length > 0) {
+            const commits = await api.getCommits(owner, repoName, currentBranch, 1);
+            if (!controller.signal.aborted && commits && commits.length > 0) {
               setLatestCommit(commits[0]);
             }
           } catch {}
         }
       } catch (err: any) {
-        setError(err.message || 'Failed to load file');
+        if (err?.name !== 'AbortError') {
+          setError(err.message || 'Failed to load file');
+        }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     }
     load();
+    return () => {
+      controller.abort();
+    };
   }, [owner, repoName, currentBranch, filePath, mode]);
 
   // Switch to another file from the explorer sidebar
@@ -178,15 +209,25 @@ export const FileEditor: React.FC<FileEditorProps> = ({
     try {
       setLoading(true);
       setError('');
+      setFileBlockedReason('');
+      setExplorerActivePath(selectedPath);
       const b = await api.getBlob(owner, repoName, currentBranch, selectedPath);
       setPathInput(selectedPath);
-      setContent(b.content);
+      if (b.is_binary) {
+        setContent('');
+        setFileBlockedReason('Binary files cannot be edited in the online editor. Please edit and push via Git.');
+      } else if (b.truncated) {
+        setContent(b.content || '');
+        setFileBlockedReason(`File is too large (${(b.size / (1024 * 1024)).toFixed(2)} MB) for safe online editing; committing is disabled to prevent truncation.`);
+      } else {
+        setContent(b.content || '');
+      }
       setCurrentMode('edit');
       setCommitMessage(`Update ${selectedPath}`);
       window.history.pushState(null, '', `/${owner}/${repoName}/edit/${currentBranch}/${selectedPath}`);
 
       try {
-        const commits = await api.getCommits(owner, repoName, currentBranch);
+        const commits = await api.getCommits(owner, repoName, currentBranch, 1);
         if (commits && commits.length > 0) {
           setLatestCommit(commits[0]);
         }
@@ -211,6 +252,8 @@ export const FileEditor: React.FC<FileEditorProps> = ({
   // Create new file from explorer sidebar
   const handleCreateNewFile = () => {
     setPathInput('');
+    setExplorerActivePath('');
+    setFileBlockedReason('');
     setContent('');
     setCurrentMode('new');
     setCommitMessage('Create new file');
@@ -271,6 +314,10 @@ export const FileEditor: React.FC<FileEditorProps> = ({
       setError('You do not have write access to this repository.');
       return;
     }
+    if (fileBlockedReason) {
+      setError(fileBlockedReason);
+      return;
+    }
     const cleanPath = pathInput.trim().replace(/^\/+/, '');
     if (!cleanPath) {
       showToast('Please provide a file name', 'error');
@@ -317,8 +364,31 @@ export const FileEditor: React.FC<FileEditorProps> = ({
 
   const isMarkdown = pathInput.toLowerCase().endsWith('.md');
   const language = detectLanguage(pathInput);
-  const lines = content.split('\n');
-  const approxSize = new Blob([content]).size;
+  const lines = useMemo(() => content.split('\n'), [content]);
+  const approxSize = content.length;
+  const isLargeFile = content.length > MAX_HIGHLIGHT_CHARS || lines.length > 3000;
+  const effectiveSyntaxHighlighting = syntaxHighlighting && !isLargeFile && !fileBlockedReason;
+  const highlightedEditorHtml = useMemo(
+    () =>
+      effectiveSyntaxHighlighting
+        ? highlightCode(content + (content.endsWith('\n') ? ' ' : ''), effectiveLanguage)
+        : '',
+    [effectiveSyntaxHighlighting, content, effectiveLanguage]
+  );
+  const previewHighlightedHtml = useMemo(
+    () => (activeTab === 'preview' && !isMarkdown ? highlightCode(content || '// Empty file', effectiveLanguage) : ''),
+    [activeTab, isMarkdown, content, effectiveLanguage]
+  );
+  const gutterLineCount = Math.min(lines.length, 5000);
+  const gutterNodes = useMemo(
+    () =>
+      Array.from({ length: gutterLineCount }, (_, i) => (
+        <div key={i} className="leading-6">
+          {i + 1}
+        </div>
+      )),
+    [gutterLineCount]
+  );
 
   return (
     <div>
@@ -332,7 +402,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
             owner={owner}
             repo={repoName}
             branch={currentBranch}
-            currentPath={pathInput}
+            currentPath={explorerActivePath}
             branches={branches}
             isOpen={isSidebarOpen}
             onToggleOpen={() => setIsSidebarOpen(false)}
@@ -428,6 +498,12 @@ export const FileEditor: React.FC<FileEditorProps> = ({
               <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/40 text-xs font-semibold text-red-700 dark:text-red-400 flex items-center">
                 <AlertCircle className="w-4 h-4 mr-2 shrink-0" />
                 <span>{error}</span>
+              </div>
+            )}
+            {fileBlockedReason && (
+              <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/40 text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-center">
+                <AlertCircle className="w-4 h-4 mr-2 shrink-0" />
+                <span>{fileBlockedReason}</span>
               </div>
             )}
             {/* Latest Commit Bar (if editing existing file) */}
@@ -553,17 +629,13 @@ export const FileEditor: React.FC<FileEditorProps> = ({
                     style={{ minWidth: '3.75rem' }}
                     aria-hidden="true"
                   >
-                    {lines.map((_, i) => (
-                      <div key={i} className="leading-6">
-                        {i + 1}
-                      </div>
-                    ))}
+                    {gutterNodes}
                   </div>
 
                   {/* Synchronized Code Area: Pre Highlight Underlay + Textarea Overlay */}
                   <div className="relative flex-1 min-w-0 h-full overflow-hidden">
                     {/* Colorful Syntax Highlighting Layer */}
-                    {syntaxHighlighting && (
+                    {effectiveSyntaxHighlighting && (
                       <pre
                         ref={highlightRef}
                         aria-hidden="true"
@@ -577,7 +649,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
                       >
                         <code
                           dangerouslySetInnerHTML={{
-                            __html: highlightCode(content + (content.endsWith('\n') ? ' ' : ''), effectiveLanguage),
+                            __html: highlightedEditorHtml,
                           }}
                         />
                       </pre>
@@ -587,6 +659,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
                     <textarea
                       ref={textareaRef}
                       value={content}
+                      readOnly={Boolean(fileBlockedReason)}
                       onChange={(e) => {
                         setContent(e.target.value);
                         updateCursorPos();
@@ -602,7 +675,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
                       autoComplete="off"
                       autoCorrect="off"
                       className={`code-editor-textarea absolute inset-0 w-full h-full m-0 p-4 font-mono text-xs leading-6 bg-transparent resize-none border-0 outline-none focus:ring-0 whitespace-pre overflow-auto ${
-                        syntaxHighlighting
+                        effectiveSyntaxHighlighting
                           ? 'syntax-highlight-active'
                           : theme === 'dark'
                           ? 'text-gray-100'
@@ -627,14 +700,12 @@ export const FileEditor: React.FC<FileEditorProps> = ({
                     >
                       <div className="flex">
                         <div className="select-none pr-4 text-right text-xs font-mono text-gray-400/60 leading-6 border-r border-white/10 mr-4">
-                          {lines.map((_, i) => (
-                            <div key={i}>{i + 1}</div>
-                          ))}
+                          {gutterNodes}
                         </div>
                         <pre className="text-xs font-mono leading-6 flex-1 overflow-x-auto">
                           <code
                             dangerouslySetInnerHTML={{
-                              __html: highlightCode(content || '// Empty file', effectiveLanguage),
+                              __html: previewHighlightedHtml,
                             }}
                           />
                         </pre>
@@ -762,7 +833,7 @@ export const FileEditor: React.FC<FileEditorProps> = ({
                 </a>
                 <button
                   type="submit"
-                  disabled={saving || !canWrite}
+                  disabled={saving || !canWrite || Boolean(fileBlockedReason)}
                   className="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-sm disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {saving ? 'Committing...' : currentMode === 'edit' ? 'Commit changes' : 'Commit new file'}

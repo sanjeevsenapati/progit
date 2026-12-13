@@ -637,5 +637,52 @@ func TestSaveWikiPageIdempotentAndUnchanged(t *testing.T) {
 	}
 }
 
+func TestGetBlobWithLimitNestedLargeFile(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "progit-large-blob-test-*")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	repoPath := filepath.Join(tempDir, "large.git")
+	if err := InitRepositoryWithReadme(repoPath, "large-repo", "Large file test", "main", "Tester", "tester@example.com"); err != nil {
+		t.Fatalf("init repo: %v", err)
+	}
+
+	largePayload := bytes.Repeat([]byte("line of nested large file content\n"), 40000) // ~1.36 MB
+	nestedPath := "a/b/c/d/huge.log"
+	if _, _, err := UploadFiles(repoPath, "main", "", []UploadedFile{
+		{Path: nestedPath, Data: largePayload},
+	}, "Tester", "tester@example.com", "Add large nested file", ""); err != nil {
+		t.Fatalf("UploadFiles failed: %v", err)
+	}
+
+	entries, err := GetTree(repoPath, "main", "a/b/c/d")
+	if err != nil {
+		t.Fatalf("GetTree nested failed: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Path != nestedPath {
+		t.Fatalf("unexpected nested tree entries: %+v", entries)
+	}
+
+	blob, err := GetBlobWithLimit(repoPath, "main", nestedPath, DefaultMaxBlobViewBytes)
+	if err != nil {
+		t.Fatalf("GetBlobWithLimit failed: %v", err)
+	}
+	if !blob.Truncated {
+		t.Fatalf("expected Truncated=true for large blob of size %d", blob.Size)
+	}
+	if blob.Size != int64(len(largePayload)) {
+		t.Errorf("expected full Size=%d, got %d", len(largePayload), blob.Size)
+	}
+	if int64(len(blob.Content)) > DefaultBlobPreviewBytes {
+		t.Errorf("expected bounded preview <= %d bytes, got %d", DefaultBlobPreviewBytes, len(blob.Content))
+	}
+
+	if _, err := GetBlame(repoPath, "main", nestedPath); err == nil {
+		t.Errorf("expected GetBlame to reject huge file > DefaultMaxBlameBytes")
+	}
+}
+
 
 

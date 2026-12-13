@@ -13,7 +13,7 @@ import (
 
 var (
 	startTime = time.Now()
-	version   = "1.19.0"
+	version   = "2.0.1"
 
 	// HTTP metrics
 	httpRequestsTotal atomic.Uint64

@@ -531,16 +531,25 @@ export const api = {
   },
 
   // Git Code Browsing
-  async getTree(owner: string, repo: string, ref?: string, path?: string) {
+  async getTree(
+    owner: string,
+    repo: string,
+    ref?: string,
+    path?: string,
+    options?: { treeOnly?: boolean; signal?: AbortSignal }
+  ) {
     const params = new URLSearchParams();
     if (ref) params.set('ref', ref);
     if (path) params.set('path', path);
+    if (options?.treeOnly) params.set('tree_only', '1');
     return fetchJSON<{
       entries: TreeEntry[];
       readme?: string;
       latest_commit?: Commit | null;
       total_commits?: number;
-    }>(`/api/v1/repos/${owner}/${repo}/tree?${params.toString()}`);
+    }>(`/api/v1/repos/${owner}/${repo}/tree?${params.toString()}`, {
+      signal: options?.signal,
+    });
   },
 
   getArchiveUrl(owner: string, repo: string, ref?: string, format: 'zip' = 'zip') {
@@ -550,14 +559,25 @@ export const api = {
     return `/api/v1/repos/${owner}/${repo}/archive?${params.toString()}`;
   },
 
-  async getBlob(owner: string, repo: string, ref: string, path: string) {
-    return fetchJSON<{ size: number; content: string; is_binary: boolean }>(
-      `/api/v1/repos/${owner}/${repo}/blob?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}`
+  async getBlob(
+    owner: string,
+    repo: string,
+    ref: string,
+    path: string,
+    options?: { signal?: AbortSignal }
+  ) {
+    return fetchJSON<{ size: number; content: string; is_binary: boolean; truncated?: boolean }>(
+      `/api/v1/repos/${owner}/${repo}/blob?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}`,
+      { signal: options?.signal }
     );
   },
 
-  async getCommits(owner: string, repo: string, ref?: string) {
-    const url = ref ? `/api/v1/repos/${owner}/${repo}/commits?ref=${encodeURIComponent(ref)}` : `/api/v1/repos/${owner}/${repo}/commits`;
+  async getCommits(owner: string, repo: string, ref?: string, limit?: number) {
+    const params = new URLSearchParams();
+    if (ref) params.set('ref', ref);
+    if (limit && limit > 0) params.set('limit', String(limit));
+    const qs = params.toString();
+    const url = qs ? `/api/v1/repos/${owner}/${repo}/commits?${qs}` : `/api/v1/repos/${owner}/${repo}/commits`;
     return fetchJSON<Commit[]>(url);
   },
 

@@ -54,6 +54,14 @@ function formatRelativeTime(dateInput: string | Date | number): string {
   return `${Math.floor(diffInDays / 365)}y ago`;
 }
 
+function encodePathSegments(pathStr: string): string {
+  return pathStr
+    .split('/')
+    .filter(Boolean)
+    .map((s) => encodeURIComponent(s))
+    .join('/');
+}
+
 export const RepoCode: React.FC<RepoCodeProps> = ({ owner, repo: repoName, initialPath = '', initialBranch = '' }) => {
   const { user } = useAuth();
   const cachedRepo = api.getCachedRepo(owner, repoName);
@@ -87,6 +95,7 @@ export const RepoCode: React.FC<RepoCodeProps> = ({ owner, repo: repoName, initi
   const [copiedBlock1, setCopiedBlock1] = useState(false);
   const [copiedBlock2, setCopiedBlock2] = useState(false);
   const [recentPushes, setRecentPushes] = useState<RecentPush[]>([]);
+  const [visibleEntryLimit, setVisibleEntryLimit] = useState(200);
 
   const canAdmin = Boolean(user && (user.is_admin || user.username === owner || repoPermissions?.admin));
 
@@ -113,9 +122,26 @@ export const RepoCode: React.FC<RepoCodeProps> = ({ owner, repo: repoName, initi
   };
 
   useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+
     async function loadRepo() {
       try {
-        const data = await api.getRepo(owner, repoName);
+        const cached = api.getCachedRepo(owner, repoName);
+        const optimisticBranch =
+          initialBranch ||
+          cached?.repository?.default_branch ||
+          cached?.branches?.[0] ||
+          '';
+
+        const repoPromise = api.getRepo(owner, repoName);
+        const treePromise = optimisticBranch
+          ? api.getTree(owner, repoName, optimisticBranch, initialPath, { signal: controller.signal }).catch(() => null)
+          : Promise.resolve(null);
+
+        const [data, preTreeData] = await Promise.all([repoPromise, treePromise]);
+        if (controller.signal.aborted) return;
+
         setRepoData(data.repository);
         setRepoPermissions(data.permissions);
         setIsStarred(data.is_starred);
@@ -140,34 +166,49 @@ export const RepoCode: React.FC<RepoCodeProps> = ({ owner, repo: repoName, initi
 
         if (data.repository.allow_download_and_pulls !== false) {
           api.getRecentPushes(owner, repoName).then(res => {
-            setRecentPushes(res?.recent_pushes || []);
+            if (!controller.signal.aborted) {
+              setRecentPushes(res?.recent_pushes || []);
+            }
           }).catch(() => {});
         } else {
           setRecentPushes([]);
         }
 
-        const treeData = await api.getTree(owner, repoName, branch, initialPath);
+        const treeData =
+          preTreeData && optimisticBranch === branch
+            ? preTreeData
+            : await api.getTree(owner, repoName, branch, initialPath, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+
         setEntries(treeData.entries || []);
+        setVisibleEntryLimit(200);
         setReadme(treeData.readme || null);
         if (treeData.latest_commit) {
           setLatestCommit(treeData.latest_commit);
           setTotalCommits(treeData.total_commits || 1);
         } else {
           try {
-            const commits = await api.getCommits(owner, repoName, branch);
-            if (commits && commits.length > 0) {
+            const commits = await api.getCommits(owner, repoName, branch, 1);
+            if (!controller.signal.aborted && commits && commits.length > 0) {
               setLatestCommit(commits[0]);
               setTotalCommits(commits.length);
             }
           } catch {}
         }
-      } catch (err) {
-        console.error(err);
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          console.error(err);
+        }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     }
     loadRepo();
+    return () => {
+      controller.abort();
+    };
   }, [owner, repoName, initialPath, initialBranch]);
 
   const handleBranchChange = async (newBranch: string) => {
@@ -379,7 +420,7 @@ export const RepoCode: React.FC<RepoCodeProps> = ({ owner, repo: repoName, initi
                   <React.Fragment key={subPath}>
                     <ChevronRight className="w-4 h-4 text-gray-400" />
                     <a
-                      href={`/${owner}/${repoName}/tree/${currentBranch}/${subPath}`}
+                      href={`/${owner}/${repoName}/tree/${encodeURIComponent(currentBranch)}/${encodePathSegments(subPath)}`}
                       className="text-emerald-600 dark:text-emerald-400 hover:underline"
                     >
                       {segment}
@@ -854,14 +895,18 @@ export const RepoCode: React.FC<RepoCodeProps> = ({ owner, repo: repoName, initi
             <div className="divide-y divide-gray-100 dark:divide-dark-border">
               {initialPath && (
                 <a
-                  href={`/${owner}/${repoName}`}
+                  href={
+                    pathSegments.length > 1
+                      ? `/${owner}/${repoName}/tree/${encodeURIComponent(currentBranch)}/${encodePathSegments(pathSegments.slice(0, -1).join('/'))}`
+                      : `/${owner}/${repoName}/tree/${encodeURIComponent(currentBranch)}`
+                  }
                   className="flex items-center px-4 py-2.5 text-sm text-emerald-600 dark:text-emerald-400 hover:bg-gray-50 dark:hover:bg-dark-hover font-semibold transition-colors"
                 >
                   ..
                 </a>
               )}
 
-              {loading && entries.length === 0 ? (
+              {loading ? (
                 <div className="p-8 text-center text-sm text-gray-400 flex items-center justify-center space-x-2">
                   <div className="w-4 h-4 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
                   <span>Loading files...</span>
@@ -871,33 +916,55 @@ export const RepoCode: React.FC<RepoCodeProps> = ({ owner, repo: repoName, initi
                   This repository is empty. Push commits or initialize with a README.
                 </div>
               ) : (
-                entries.map(entry => {
-                  const isDir = entry.type === 'tree';
-                  const linkHref = isDir
-                    ? `/${owner}/${repoName}/tree/${currentBranch}/${entry.path}`
-                    : `/${owner}/${repoName}/blob/${currentBranch}/${entry.path}`;
+                <>
+                  {entries.slice(0, visibleEntryLimit).map(entry => {
+                    const isDir = entry.type === 'tree';
+                    const encodedEntryPath = encodePathSegments(entry.path);
+                    const encodedBranch = encodeURIComponent(currentBranch);
+                    const linkHref = isDir
+                      ? `/${owner}/${repoName}/tree/${encodedBranch}/${encodedEntryPath}`
+                      : `/${owner}/${repoName}/blob/${encodedBranch}/${encodedEntryPath}`;
 
-                  return (
-                    <div
-                      key={entry.sha + entry.name}
-                      className="flex items-center justify-between px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-dark-hover transition-colors text-sm"
-                    >
-                      <a href={linkHref} className="flex items-center space-x-2.5 text-gray-900 dark:text-white hover:text-emerald-600 dark:hover:text-emerald-400 truncate font-medium">
-                        {isDir ? (
-                          <Folder className="w-4 h-4 text-sky-500 shrink-0" />
-                        ) : (
-                          <FileText className="w-4 h-4 text-gray-400 shrink-0" />
+                    return (
+                      <div
+                        key={entry.sha + entry.name}
+                        className="flex items-center justify-between px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-dark-hover transition-colors text-sm"
+                      >
+                        <a href={linkHref} className="flex items-center space-x-2.5 text-gray-900 dark:text-white hover:text-emerald-600 dark:hover:text-emerald-400 truncate font-medium">
+                          {isDir ? (
+                            <Folder className="w-4 h-4 text-sky-500 shrink-0" />
+                          ) : (
+                            <FileText className="w-4 h-4 text-gray-400 shrink-0" />
+                          )}
+                          <span className="truncate">{entry.name}</span>
+                        </a>
+                        {entry.size !== undefined && (
+                          <span className="text-xs text-gray-400 font-mono">
+                            {(entry.size / 1024).toFixed(1)} KB
+                          </span>
                         )}
-                        <span className="truncate">{entry.name}</span>
-                      </a>
-                      {entry.size !== undefined && (
-                        <span className="text-xs text-gray-400 font-mono">
-                          {(entry.size / 1024).toFixed(1)} KB
-                        </span>
-                      )}
+                      </div>
+                    );
+                  })}
+                  {entries.length > visibleEntryLimit && (
+                    <div className="px-4 py-3 flex items-center justify-center gap-3 text-xs bg-gray-50/60 dark:bg-dark-hover/20">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleEntryLimit((c) => c + 200)}
+                        className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface hover:bg-gray-50 font-semibold cursor-pointer"
+                      >
+                        Show next {Math.min(200, entries.length - visibleEntryLimit)} entries
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVisibleEntryLimit(entries.length)}
+                        className="px-3 py-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:underline font-semibold cursor-pointer"
+                      >
+                        Show all ({entries.length - visibleEntryLimit} remaining)
+                      </button>
                     </div>
-                  );
-                })
+                  )}
+                </>
               )}
             </div>
           </div>
