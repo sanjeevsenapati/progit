@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api, Repository, RepoResponse, Commit, BlameLine } from '../lib/api';
 import { navigate } from '../lib/router';
 import { useTheme } from '../lib/theme';
@@ -8,7 +8,9 @@ import { MarkdownViewer } from '../components/MarkdownViewer';
 import { showToast } from '../components/ModalDialog';
 import { 
   detectLanguage, 
-  highlightCode, 
+  escapeHtml,
+  highlightLine, 
+  MAX_HIGHLIGHT_CHARS,
   PrettierTheme 
 } from '../lib/codeEditor';
 import { 
@@ -35,6 +37,9 @@ interface FileViewProps {
   filePath: string;
 }
 
+const LINE_PAGE_SIZE = 1000;
+const MAX_HIGHLIGHT_LINES = 3000;
+
 export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branch, filePath }) => {
   const { theme } = useTheme();
   const autoEditorTheme: PrettierTheme = theme === 'dark' ? 'prettier-dark' : 'prettier-light';
@@ -45,12 +50,16 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
   const [branches, setBranches] = useState<string[]>([]);
   const [content, setContent] = useState('');
   const [size, setSize] = useState(0);
+  const [isBinary, setIsBinary] = useState(false);
+  const [isTruncated, setIsTruncated] = useState(false);
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(true);
   const [canWrite, setCanWrite] = useState(() => Boolean(cachedRepo?.can_write || cachedRepo?.permissions?.write));
   const [canDownload, setCanDownload] = useState(() => cachedRepo?.permissions ? cachedRepo.permissions.download !== false : true);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [latestCommit, setLatestCommit] = useState<Commit | null>(null);
+  const [visibleLineLimit, setVisibleLineLimit] = useState(LINE_PAGE_SIZE);
+  const [visibleBlameLimit, setVisibleBlameLimit] = useState(LINE_PAGE_SIZE);
 
   // Delete modal state
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -73,9 +82,12 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
       const num = parseInt(hash.slice(2), 10);
       if (!isNaN(num)) {
         setSelectedLine(num);
+        if (num > LINE_PAGE_SIZE) {
+          setVisibleLineLimit(Math.ceil(num / LINE_PAGE_SIZE) * LINE_PAGE_SIZE);
+        }
       }
     }
-  }, []);
+  }, [filePath]);
 
   const handleLineClick = (lineNum: number, e: React.MouseEvent) => {
     e.preventDefault();
@@ -100,35 +112,58 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
   };
 
   useEffect(() => {
+    const controller = new AbortController();
+    setActiveTab('code');
+    setBlameLines([]);
+    setVisibleLineLimit(LINE_PAGE_SIZE);
+    setVisibleBlameLimit(LINE_PAGE_SIZE);
+    setDeleteMessage(`Delete ${filePath}`);
+
     async function load() {
       try {
         setLoading(true);
         const [r, b] = await Promise.all([
           api.getRepo(owner, repoName),
-          api.getBlob(owner, repoName, branch, filePath),
+          api.getBlob(owner, repoName, branch, filePath, { signal: controller.signal }),
         ]);
+        if (controller.signal.aborted) return;
         setRepoData(r.repository);
         setRepoPermissions(r.permissions);
         setBranches(r.branches || [branch]);
         setCanWrite(Boolean(r.can_write || r.permissions?.write));
         setCanDownload(r.permissions ? r.permissions.download !== false : true);
-        setContent(b.content);
-        setSize(b.size);
+        const blobContent = b.content || '';
+        setContent(blobContent);
+        setSize(b.size || 0);
+        setIsBinary(Boolean(b.is_binary));
+        setIsTruncated(Boolean(b.truncated));
+        if (filePath.toLowerCase().endsWith('.md')) {
+          setViewMode(b.truncated || (b.size || 0) > 300_000 ? 'source' : 'rendered');
+        } else {
+          setViewMode('source');
+        }
 
-        // Fetch commit details for this path
+        // Fetch latest commit details for this branch
         try {
-          const commits = await api.getCommits(owner, repoName, branch);
-          if (commits && commits.length > 0) {
+          const commits = await api.getCommits(owner, repoName, branch, 1);
+          if (!controller.signal.aborted && commits && commits.length > 0) {
             setLatestCommit(commits[0]);
           }
         } catch {}
-      } catch (err) {
-        console.error(err);
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          console.error(err);
+        }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     }
     load();
+    return () => {
+      controller.abort();
+    };
   }, [owner, repoName, branch, filePath]);
 
   const handleCopy = () => {
@@ -168,10 +203,33 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
     return <div className="py-20 text-center text-sm">Repository not found</div>;
   }
 
-  const lines = content.split('\n');
+  const lines = useMemo(() => (isBinary ? [] : content.split('\n')), [content, isBinary]);
   const pathParts = filePath.split('/');
   const fileName = pathParts[pathParts.length - 1];
   const language = detectLanguage(filePath);
+  const shouldHighlight = useMemo(
+    () => !isBinary && content.length <= MAX_HIGHLIGHT_CHARS && lines.length <= MAX_HIGHLIGHT_LINES,
+    [isBinary, content.length, lines.length]
+  );
+  const visibleLines = useMemo(() => lines.slice(0, visibleLineLimit), [lines, visibleLineLimit]);
+  const highlightedVisibleLines = useMemo(
+    () =>
+      visibleLines.map((line) =>
+        shouldHighlight ? highlightLine(line || ' ', language) : escapeHtml(line || ' ')
+      ),
+    [visibleLines, shouldHighlight, language]
+  );
+  const visibleBlameLines = useMemo(
+    () => blameLines.slice(0, visibleBlameLimit),
+    [blameLines, visibleBlameLimit]
+  );
+  const highlightedBlameLines = useMemo(
+    () =>
+      visibleBlameLines.map((blame) =>
+        shouldHighlight ? highlightLine(blame.content || ' ', language) : escapeHtml(blame.content || ' ')
+      ),
+    [visibleBlameLines, shouldHighlight, language]
+  );
 
   return (
     <div>
@@ -190,10 +248,12 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
             isOpen={isSidebarOpen}
             onToggleOpen={() => setIsSidebarOpen(false)}
             onSelectFile={(selectedPath) => {
-              navigate(`/${owner}/${repoName}/blob/${branch}/${selectedPath}`);
+              const encoded = selectedPath.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+              navigate(`/${owner}/${repoName}/blob/${encodeURIComponent(branch)}/${encoded}`);
             }}
             onBranchChange={(newBranch) => {
-              navigate(`/${owner}/${repoName}/blob/${newBranch}/${filePath}`);
+              const encoded = filePath.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+              navigate(`/${owner}/${repoName}/blob/${encodeURIComponent(newBranch)}/${encoded}`);
             }}
             onNewFile={() => {
               navigate(`/${owner}/${repoName}/new/${branch}`);
@@ -230,7 +290,7 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                         <span className="text-gray-900 dark:text-white font-bold font-mono">{part}</span>
                       ) : (
                         <a
-                          href={`/${owner}/${repoName}/tree/${branch}/${sub}`}
+                          href={`/${owner}/${repoName}/tree/${encodeURIComponent(branch)}/${sub.split('/').filter(Boolean).map(encodeURIComponent).join('/')}`}
                           className="text-emerald-600 dark:text-emerald-400 hover:underline font-mono"
                         >
                           {part}
@@ -364,7 +424,7 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                 {/* Right: Actions */}
                 <div className="flex items-center space-x-2">
                   {/* Edit file online */}
-                  {canWrite && (
+                  {canWrite && !isBinary && !isTruncated && (
                     <a
                       href={`/${owner}/${repoName}/edit/${branch}/${filePath}`}
                       className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface hover:bg-gray-50 dark:hover:bg-dark-hover text-gray-700 dark:text-dark-text shadow-2xs font-semibold"
@@ -412,8 +472,43 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                 </div>
               </div>
 
+              {/* Large/Truncated File Banner */}
+              {isTruncated && !isBinary && (
+                <div className="px-4 py-2.5 bg-amber-50/80 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-800/50 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300">
+                  <span>
+                    Large file ({(size / (1024 * 1024)).toFixed(2)} MB): showing a {(content.length / 1024).toFixed(0)} KB preview to keep the browser responsive.
+                  </span>
+                  {canDownload && (
+                    <a
+                      href={`/api/v1/repos/${owner}/${repoName}/raw?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(filePath)}`}
+                      download={fileName}
+                      className="font-semibold underline hover:text-amber-900 dark:hover:text-amber-200"
+                    >
+                      Download full file
+                    </a>
+                  )}
+                </div>
+              )}
+
               {/* File Content Body */}
-              {activeTab === 'blame' ? (
+              {isBinary ? (
+                <div className="py-16 px-6 text-center space-y-3">
+                  <FileText className="w-10 h-10 text-gray-400 mx-auto" />
+                  <div className="text-sm font-semibold text-gray-700 dark:text-dark-text">
+                    Binary file not shown ({(size / 1024).toFixed(1)} KB)
+                  </div>
+                  {canDownload && (
+                    <a
+                      href={`/api/v1/repos/${owner}/${repoName}/raw?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(filePath)}`}
+                      download={fileName}
+                      className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-hover text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download raw file</span>
+                    </a>
+                  )}
+                </div>
+              ) : activeTab === 'blame' ? (
                 <div className={`overflow-x-auto text-xs font-mono transition-colors ${autoEditorTheme}`}>
                   {loadingBlame ? (
                     <div className="py-16 text-center text-gray-400 space-y-2">
@@ -425,52 +520,72 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                       No blame information available for this file.
                     </div>
                   ) : (
-                    <table className="w-full border-collapse">
-                      <tbody>
-                        {blameLines.map((blame, idx) => (
-                          <tr
-                            key={idx}
-                            id={`L${blame.line_number}`}
-                            className={`hover:bg-emerald-500/5 group ${
-                              selectedLine === blame.line_number ? 'bg-amber-100/70 dark:bg-amber-950/40 ring-1 ring-amber-400' : ''
-                            }`}
-                          >
-                            {/* Commit author & summary gutter */}
-                            <td className="w-64 py-0.5 px-3 border-r border-gray-200 dark:border-dark-border text-gray-500 dark:text-dark-muted font-sans text-[11px] truncate select-none bg-gray-50/50 dark:bg-dark-bg/40">
-                              <div className="flex items-center space-x-2 truncate">
+                    <>
+                      <table className="w-full border-collapse">
+                        <tbody>
+                          {visibleBlameLines.map((blame, idx) => (
+                            <tr
+                              key={idx}
+                              id={`L${blame.line_number}`}
+                              className={`hover:bg-emerald-500/5 group ${
+                                selectedLine === blame.line_number ? 'bg-amber-100/70 dark:bg-amber-950/40 ring-1 ring-amber-400' : ''
+                              }`}
+                            >
+                              {/* Commit author & summary gutter */}
+                              <td className="w-64 py-0.5 px-3 border-r border-gray-200 dark:border-dark-border text-gray-500 dark:text-dark-muted font-sans text-[11px] truncate select-none bg-gray-50/50 dark:bg-dark-bg/40">
+                                <div className="flex items-center space-x-2 truncate">
+                                  <a
+                                    href={`/${owner}/${repoName}/commit/${blame.commit_sha}`}
+                                    className="font-mono text-emerald-600 dark:text-emerald-400 hover:underline shrink-0"
+                                    title={`Commit: ${blame.commit_sha} - ${blame.summary}`}
+                                  >
+                                    {blame.short_sha}
+                                  </a>
+                                  <span className="font-semibold text-gray-700 dark:text-gray-300 truncate">{blame.author}</span>
+                                  <span className="text-[10px] text-gray-400 shrink-0">
+                                    {blame.timestamp ? new Date(blame.timestamp).toLocaleDateString() : ''}
+                                  </span>
+                                </div>
+                              </td>
+                              {/* Clickable Line Number */}
+                              <td className="w-12 text-right pr-3 pl-2 py-0.5 border-r border-gray-200 dark:border-dark-border select-none">
                                 <a
-                                  href={`/${owner}/${repoName}/commit/${blame.commit_sha}`}
-                                  className="font-mono text-emerald-600 dark:text-emerald-400 hover:underline shrink-0"
-                                  title={`Commit: ${blame.commit_sha} - ${blame.summary}`}
+                                  href={`#L${blame.line_number}`}
+                                  onClick={(e) => handleLineClick(blame.line_number, e)}
+                                  className={`text-[11px] font-mono block cursor-pointer transition-colors ${
+                                    selectedLine === blame.line_number ? 'text-amber-600 font-bold' : 'text-gray-400 hover:text-gray-900 dark:hover:text-white'
+                                  }`}
                                 >
-                                  {blame.short_sha}
+                                  {blame.line_number}
                                 </a>
-                                <span className="font-semibold text-gray-700 dark:text-gray-300 truncate">{blame.author}</span>
-                                <span className="text-[10px] text-gray-400 shrink-0">
-                                  {blame.timestamp ? new Date(blame.timestamp).toLocaleDateString() : ''}
-                                </span>
-                              </div>
-                            </td>
-                            {/* Clickable Line Number */}
-                            <td className="w-12 text-right pr-3 pl-2 py-0.5 border-r border-gray-200 dark:border-dark-border select-none">
-                              <a
-                                href={`#L${blame.line_number}`}
-                                onClick={(e) => handleLineClick(blame.line_number, e)}
-                                className={`text-[11px] font-mono block cursor-pointer transition-colors ${
-                                  selectedLine === blame.line_number ? 'text-amber-600 font-bold' : 'text-gray-400 hover:text-gray-900 dark:hover:text-white'
-                                }`}
-                              >
-                                {blame.line_number}
-                              </a>
-                            </td>
-                            {/* Code Line */}
-                            <td className="pl-4 pr-4 py-0.5 whitespace-pre overflow-x-auto">
-                              <span dangerouslySetInnerHTML={{ __html: highlightCode(blame.content || ' ', language) }} />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                              </td>
+                              {/* Code Line */}
+                              <td className="pl-4 pr-4 py-0.5 whitespace-pre overflow-x-auto">
+                                <span dangerouslySetInnerHTML={{ __html: highlightedBlameLines[idx] || '' }} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {blameLines.length > visibleBlameLimit && (
+                        <div className="p-3 border-t border-gray-200 dark:border-dark-border flex items-center justify-center gap-3 text-xs font-sans">
+                          <button
+                            type="button"
+                            onClick={() => setVisibleBlameLimit((c) => c + LINE_PAGE_SIZE)}
+                            className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface hover:bg-gray-50 dark:hover:bg-dark-hover font-semibold cursor-pointer"
+                          >
+                            Show next {Math.min(LINE_PAGE_SIZE, blameLines.length - visibleBlameLimit)} lines
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVisibleBlameLimit(blameLines.length)}
+                            className="px-3 py-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:underline font-semibold cursor-pointer"
+                          >
+                            Show all ({blameLines.length - visibleBlameLimit} remaining)
+                          </button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               ) : isMarkdown && viewMode === 'rendered' ? (
@@ -481,7 +596,7 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                 <div className={`overflow-x-auto text-xs font-mono transition-colors ${autoEditorTheme}`}>
                   <table className="w-full border-collapse">
                     <tbody>
-                      {lines.map((line, idx) => (
+                      {visibleLines.map((_, idx) => (
                         <tr
                           key={idx}
                           id={`L${idx + 1}`}
@@ -509,7 +624,7 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                           <td className="pl-4 pr-4 py-0.5 whitespace-pre overflow-x-auto">
                             <span
                               dangerouslySetInnerHTML={{
-                                __html: highlightCode(line || ' ', language),
+                                __html: highlightedVisibleLines[idx] || '',
                               }}
                             />
                           </td>
@@ -517,6 +632,24 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                       ))}
                     </tbody>
                   </table>
+                  {lines.length > visibleLineLimit && (
+                    <div className="p-3 border-t border-gray-200 dark:border-dark-border flex items-center justify-center gap-3 text-xs font-sans">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLineLimit((c) => c + LINE_PAGE_SIZE)}
+                        className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface hover:bg-gray-50 dark:hover:bg-dark-hover font-semibold cursor-pointer"
+                      >
+                        Show next {Math.min(LINE_PAGE_SIZE, lines.length - visibleLineLimit)} lines
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLineLimit(lines.length)}
+                        className="px-3 py-1.5 rounded-lg text-emerald-600 dark:text-emerald-400 hover:underline font-semibold cursor-pointer"
+                      >
+                        Show all ({lines.length - visibleLineLimit} remaining)
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

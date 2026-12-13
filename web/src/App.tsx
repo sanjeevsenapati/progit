@@ -150,33 +150,42 @@ export const App: React.FC = () => {
 
       const subAction = segments[2];
 
+      const decodeSegment = (s: string) => {
+        try {
+          return decodeURIComponent(s);
+        } catch {
+          return s;
+        }
+      };
+      const decodePath = (segs: string[]) => segs.map(decodeSegment).join('/');
+
       if (subAction === 'tree') {
-        const branch = segments[3] || '';
-        const initialPath = segments.slice(4).join('/');
+        const branch = decodeSegment(segments[3] || '');
+        const initialPath = decodePath(segments.slice(4));
         return <RepoCode owner={owner} repo={repo} initialPath={initialPath} initialBranch={branch} />;
       }
 
       if (subAction === 'blob') {
-        const branch = segments[3] || 'main';
-        const filePath = segments.slice(4).join('/');
+        const branch = decodeSegment(segments[3] || 'main');
+        const filePath = decodePath(segments.slice(4));
         return <FileView owner={owner} repo={repo} branch={branch} filePath={filePath} />;
       }
 
       if (subAction === 'new') {
-        const branch = segments[3] || 'main';
-        const initialDirectory = segments.slice(4).join('/');
+        const branch = decodeSegment(segments[3] || 'main');
+        const initialDirectory = decodePath(segments.slice(4));
         return <FileEditor owner={owner} repo={repo} branch={branch} initialDirectory={initialDirectory} mode="new" />;
       }
 
       if (subAction === 'edit') {
-        const branch = segments[3] || 'main';
-        const filePath = segments.slice(4).join('/');
+        const branch = decodeSegment(segments[3] || 'main');
+        const filePath = decodePath(segments.slice(4));
         return <FileEditor owner={owner} repo={repo} branch={branch} filePath={filePath} mode="edit" />;
       }
 
       if (subAction === 'upload') {
-        const branch = segments[3] || 'main';
-        const initialPath = segments.slice(4).join('/');
+        const branch = decodeSegment(segments[3] || 'main');
+        const initialPath = decodePath(segments.slice(4));
         return <UploadFiles owner={owner} repo={repo} branch={branch} initialPath={initialPath} />;
       }
 

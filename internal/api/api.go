@@ -2077,20 +2077,58 @@ func (r *Router) handleGetTree(w http.ResponseWriter, req *http.Request) {
 	}
 	ref := req.URL.Query().Get("ref")
 	subpath := req.URL.Query().Get("path")
+	treeOnly := req.URL.Query().Get("tree_only") == "1" || req.URL.Query().Get("tree_only") == "true"
 
 	repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")
-	entries, err := git.GetTree(repoDir, ref, subpath)
-	if err != nil {
-		jsonError(w, http.StatusInternalServerError, err.Error())
+	if treeOnly {
+		entries, err := git.GetTreeEntries(repoDir, ref, subpath, false)
+		if err != nil {
+			jsonError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		jsonResponse(w, http.StatusOK, map[string]any{
+			"entries": entries,
+		})
 		return
 	}
 
-	// If root tree, also fetch README.md if present
+	var (
+		entries      []git.TreeEntry
+		treeErr      error
+		latestCommit *git.Commit
+		totalCommits int
+		wg           sync.WaitGroup
+	)
+
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		entries, treeErr = git.GetTreeEntries(repoDir, ref, subpath, true)
+	}()
+	go func() {
+		defer wg.Done()
+		commits, err := git.GetCommits(repoDir, ref, 1, 0)
+		if err == nil && len(commits) > 0 {
+			latestCommit = &commits[0]
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		totalCommits = git.CountCommits(repoDir, ref)
+	}()
+	wg.Wait()
+
+	if treeErr != nil {
+		jsonError(w, http.StatusInternalServerError, treeErr.Error())
+		return
+	}
+
+	// If root tree, also fetch README.md if present (bounded to prevent huge README hangs)
 	var readmeContent string
 	if subpath == "" {
 		for _, e := range entries {
 			if strings.EqualFold(e.Name, "README.md") {
-				blob, err := git.GetBlob(repoDir, ref, e.Path)
+				blob, err := git.GetBlobWithLimit(repoDir, ref, e.Path, git.DefaultMaxBlobViewBytes)
 				if err == nil && blob != nil {
 					readmeContent = blob.Content
 				}
@@ -2098,14 +2136,6 @@ func (r *Router) handleGetTree(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 	}
-
-	// Fetch latest commit and commit count for ref
-	var latestCommit *git.Commit
-	commits, err := git.GetCommits(repoDir, ref, 1, 0)
-	if err == nil && len(commits) > 0 {
-		latestCommit = &commits[0]
-	}
-	totalCommits := git.CountCommits(repoDir, ref)
 
 	jsonResponse(w, http.StatusOK, map[string]any{
 		"entries":       entries,
@@ -2126,7 +2156,7 @@ func (r *Router) handleGetBlob(w http.ResponseWriter, req *http.Request) {
 	filePath := req.URL.Query().Get("path")
 
 	repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")
-	blob, err := git.GetBlob(repoDir, ref, filePath)
+	blob, err := git.GetBlobWithLimit(repoDir, ref, filePath, git.DefaultMaxBlobViewBytes)
 	if err != nil {
 		jsonError(w, http.StatusNotFound, "File not found")
 		return
@@ -2158,6 +2188,9 @@ func (r *Router) handleGetRaw(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	ref := req.URL.Query().Get("ref")
+	if ref == "" {
+		ref = req.URL.Query().Get("branch")
+	}
 	filePath := req.URL.Query().Get("path")
 
 	repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")

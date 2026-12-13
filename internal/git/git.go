@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type Commit struct {
@@ -37,11 +38,21 @@ type TreeEntry struct {
 }
 
 type Blob struct {
-	SHA      string `json:"sha"`
-	Size     int64  `json:"size"`
-	Content  string `json:"content"`
-	IsBinary bool   `json:"is_binary"`
+	SHA       string `json:"sha"`
+	Size      int64  `json:"size"`
+	Content   string `json:"content"`
+	IsBinary  bool   `json:"is_binary"`
+	Truncated bool   `json:"truncated,omitempty"`
 }
+
+const (
+	// DefaultMaxBlobViewBytes caps inline blob payloads returned to the web UI.
+	DefaultMaxBlobViewBytes int64 = 1024 * 1024
+	// DefaultBlobPreviewBytes is the preview prefix returned when a blob exceeds DefaultMaxBlobViewBytes.
+	DefaultBlobPreviewBytes int64 = 256 * 1024
+	// DefaultMaxBlameBytes caps inline git blame execution to prevent long hangs on huge files.
+	DefaultMaxBlameBytes int64 = 1024 * 1024
+)
 
 type CommitDiff struct {
 	Commit *Commit    `json:"commit"`
@@ -634,8 +645,14 @@ func CountCommits(repoPath, ref string) int {
 	return cnt
 }
 
-// GetTree lists files and subdirectories at the given path and ref.
+// GetTree lists files and subdirectories at the given path and ref (including blob sizes).
 func GetTree(repoPath, ref, subpath string) ([]TreeEntry, error) {
+	return GetTreeEntries(repoPath, ref, subpath, true)
+}
+
+// GetTreeEntries lists files and subdirectories at the given path and ref.
+// When withSizes is false, git ls-tree omits `-l` to avoid reading object sizes for large directories.
+func GetTreeEntries(repoPath, ref, subpath string, withSizes bool) ([]TreeEntry, error) {
 	if ref == "" {
 		ref = "HEAD"
 	}
@@ -643,23 +660,38 @@ func GetTree(repoPath, ref, subpath string) ([]TreeEntry, error) {
 		return []TreeEntry{}, fmt.Errorf("invalid ref")
 	}
 
+	subpath = strings.Trim(subpath, "/")
+	if subpath != "" {
+		cleanSub, err := ValidateRepoPath(subpath)
+		if err != nil {
+			return []TreeEntry{}, err
+		}
+		subpath = cleanSub
+	}
+
 	target := ref
 	if subpath != "" {
 		target = fmt.Sprintf("%s:%s", ref, subpath)
 	}
 
-	out, err := RunGit(repoPath, "ls-tree", "-l", "--", target)
+	args := []string{"-c", "core.quotePath=false", "ls-tree"}
+	if withSizes {
+		args = append(args, "-l")
+	}
+	args = append(args, "--", target)
+
+	out, err := RunGit(repoPath, args...)
 	if err != nil {
 		return []TreeEntry{}, nil
 	}
 
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	var entries []TreeEntry
+	entries := make([]TreeEntry, 0, len(lines))
 	for _, l := range lines {
 		if strings.TrimSpace(l) == "" {
 			continue
 		}
-		// Format: <mode> <type> <object> <size>\t<file>
+		// Format: <mode> <type> <object> [<size>]\t<file>
 		tabParts := strings.SplitN(l, "\t", 2)
 		if len(tabParts) != 2 {
 			continue
@@ -678,7 +710,7 @@ func GetTree(repoPath, ref, subpath string) ([]TreeEntry, error) {
 		name := tabParts[1]
 		fullPath := name
 		if subpath != "" {
-			fullPath = filepath.Join(subpath, name)
+			fullPath = path.Join(subpath, name)
 		}
 
 		entries = append(entries, TreeEntry{
@@ -693,8 +725,91 @@ func GetTree(repoPath, ref, subpath string) ([]TreeEntry, error) {
 	return entries, nil
 }
 
-// GetBlob returns the content of a file at the given ref and path.
+// GetBlobSize returns the byte size of a git object at the given ref and path.
+func GetBlobSize(repoPath, ref, filePath string) (int64, error) {
+	if ref == "" {
+		ref = "HEAD"
+	}
+	if strings.HasPrefix(ref, "-") {
+		return 0, fmt.Errorf("invalid ref")
+	}
+	target := fmt.Sprintf("%s:%s", ref, filePath)
+	out, err := RunGit(repoPath, "cat-file", "-s", "--", target)
+	if err != nil {
+		return 0, err
+	}
+	sz, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse blob size: %w", err)
+	}
+	return sz, nil
+}
+
+func isBinaryBytes(data []byte) bool {
+	sample := data
+	if len(sample) > 8000 {
+		sample = sample[:8000]
+	}
+	return bytes.IndexByte(sample, 0) >= 0
+}
+
+// trimIncompleteTrailingUTF8 removes up to 3 trailing bytes if a UTF-8 sequence was cut mid-rune.
+func trimIncompleteTrailingUTF8(b []byte) []byte {
+	for trim := 0; trim < 4 && len(b) > 0; trim++ {
+		if utf8.Valid(b) {
+			return b
+		}
+		// Check if the tail could just be a partial multi-byte UTF-8 rune; stop trimming once valid or after 3 bytes.
+		b = b[:len(b)-1]
+	}
+	return b
+}
+
+// readBlobPrefix streams at most limit bytes from `git cat-file -p` without buffering huge blobs.
+func readBlobPrefix(repoPath, target string, limit int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "git", "-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false", "cat-file", "-p", "--", target)
+	ConfigureGitCmd(cmd)
+	if repoPath != "" {
+		if abs, err := filepath.Abs(repoPath); err == nil {
+			repoPath = abs
+		}
+		cmd.Dir = repoPath
+	}
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
+	buf, readErr := io.ReadAll(io.LimitReader(stdout, limit))
+	_ = stdout.Close()
+	cancel()
+	waitErr := cmd.Wait()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if len(buf) == 0 && waitErr != nil {
+		return nil, fmt.Errorf("git cat-file failed: %w (stderr: %s)", waitErr, strings.TrimSpace(stderr.String()))
+	}
+	return buf, nil
+}
+
+// GetBlob returns the full content of a file at the given ref and path.
 func GetBlob(repoPath, ref, filePath string) (*Blob, error) {
+	return GetBlobWithLimit(repoPath, ref, filePath, 0)
+}
+
+// GetBlobWithLimit returns the file content up to maxBytes. When the blob exceeds maxBytes (> 0),
+// only a bounded prefix preview is read so large files do not exhaust memory or stall responses.
+func GetBlobWithLimit(repoPath, ref, filePath string, maxBytes int64) (*Blob, error) {
 	if ref == "" {
 		ref = "HEAD"
 	}
@@ -703,28 +818,40 @@ func GetBlob(repoPath, ref, filePath string) (*Blob, error) {
 	}
 	target := fmt.Sprintf("%s:%s", ref, filePath)
 
+	if maxBytes > 0 {
+		blobSize, err := GetBlobSize(repoPath, ref, filePath)
+		if err != nil {
+			return nil, err
+		}
+		if blobSize > maxBytes {
+			previewLimit := DefaultBlobPreviewBytes
+			if maxBytes < previewLimit {
+				previewLimit = maxBytes
+			}
+			prefix, err := readBlobPrefix(repoPath, target, previewLimit)
+			if err != nil {
+				return nil, err
+			}
+			isBin := isBinaryBytes(prefix)
+			content := ""
+			if !isBin {
+				content = string(trimIncompleteTrailingUTF8(prefix))
+			}
+			return &Blob{
+				Size:      blobSize,
+				Content:   content,
+				IsBinary:  isBin,
+				Truncated: true,
+			}, nil
+		}
+	}
+
 	out, err := RunGit(repoPath, "cat-file", "-p", "--", target)
 	if err != nil {
 		return nil, err
 	}
 
-	isBinary := false
-	if len(out) > 8000 {
-		for _, b := range out[:8000] {
-			if b == 0 {
-				isBinary = true
-				break
-			}
-		}
-	} else {
-		for _, b := range out {
-			if b == 0 {
-				isBinary = true
-				break
-			}
-		}
-	}
-
+	isBinary := isBinaryBytes(out)
 	content := ""
 	if !isBinary {
 		content = string(out)
@@ -1642,6 +1769,10 @@ func GetBlame(repoDir, ref, filePath string) ([]BlameLine, error) {
 	cleanPath, err := ValidateRepoPath(filePath)
 	if err != nil {
 		return nil, err
+	}
+
+	if size, err := GetBlobSize(repoDir, ref, cleanPath); err == nil && size > DefaultMaxBlameBytes {
+		return nil, fmt.Errorf("file is too large (%d bytes) for inline git blame", size)
 	}
 
 	out, err := RunGit(repoDir, "blame", "--line-porcelain", ref, "--", cleanPath)

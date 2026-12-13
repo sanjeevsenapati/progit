@@ -3708,4 +3708,70 @@ func TestDefaultBranchSettingsAndCreation(t *testing.T) {
 	}
 }
 
+func TestTreeOnlyAndLargeNestedBlobAPI(t *testing.T) {
+	router, cleanup := setupTestRouter(t)
+	defer cleanup()
+
+	owner, err := database.CreateUser("big_owner", "big_owner@example.com", "hash", "Big Owner", false)
+	if err != nil {
+		t.Fatalf("create owner: %v", err)
+	}
+	tok := "pgt_big_owner_tok"
+	_, _ = database.CreateAccessToken(owner.ID, "tok", tok, "repo,user")
+
+	createBody, _ := json.Marshal(map[string]any{"name": "nested-big", "auto_init": true, "default_branch": "main"})
+	reqCreate := httptest.NewRequest("POST", "/api/v1/repos", bytes.NewReader(createBody))
+	reqCreate.Header.Set("Content-Type", "application/json")
+	reqCreate.Header.Set("Authorization", "Bearer "+tok)
+	recCreate := httptest.NewRecorder()
+	router.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("create repo: got %d: %s", recCreate.Code, recCreate.Body.String())
+	}
+
+	repoDir := filepath.Join(router.cfg.Repository.Root, owner.Username, "nested-big.git")
+	largePayload := bytes.Repeat([]byte("0123456789abcdef\n"), 80000) // ~1.36 MB
+	nestedPath := "dir1/dir2/dir3/large.txt"
+	if _, _, err := git.UploadFiles(repoDir, "main", "", []git.UploadedFile{
+		{Path: nestedPath, Data: largePayload},
+	}, owner.Username, owner.Email, "Add large nested file", ""); err != nil {
+		t.Fatalf("UploadFiles failed: %v", err)
+	}
+
+	// Verify tree_only=1 returns entries without commit/readme overhead
+	reqTree := httptest.NewRequest("GET", "/api/v1/repos/big_owner/nested-big/tree?ref=main&path=dir1/dir2/dir3&tree_only=1", nil)
+	reqTree.Header.Set("Authorization", "Bearer "+tok)
+	recTree := httptest.NewRecorder()
+	router.ServeHTTP(recTree, reqTree)
+	if recTree.Code != http.StatusOK {
+		t.Fatalf("tree_only=1 got %d: %s", recTree.Code, recTree.Body.String())
+	}
+	var treeResp map[string]any
+	if err := json.Unmarshal(recTree.Body.Bytes(), &treeResp); err != nil {
+		t.Fatalf("unmarshal treeResp: %v", err)
+	}
+	if _, hasCommit := treeResp["latest_commit"]; hasCommit {
+		t.Errorf("expected tree_only=1 response to omit latest_commit")
+	}
+
+	// Verify /blob returns bounded preview + truncated=true + full size
+	reqBlob := httptest.NewRequest("GET", "/api/v1/repos/big_owner/nested-big/blob?ref=main&path="+nestedPath, nil)
+	reqBlob.Header.Set("Authorization", "Bearer "+tok)
+	recBlob := httptest.NewRecorder()
+	router.ServeHTTP(recBlob, reqBlob)
+	if recBlob.Code != http.StatusOK {
+		t.Fatalf("blob got %d: %s", recBlob.Code, recBlob.Body.String())
+	}
+	var blobResp git.Blob
+	if err := json.Unmarshal(recBlob.Body.Bytes(), &blobResp); err != nil {
+		t.Fatalf("unmarshal blobResp: %v", err)
+	}
+	if !blobResp.Truncated || blobResp.Size != int64(len(largePayload)) {
+		t.Errorf("expected truncated=true and full size=%d, got truncated=%v size=%d", len(largePayload), blobResp.Truncated, blobResp.Size)
+	}
+	if int64(len(blobResp.Content)) > git.DefaultBlobPreviewBytes {
+		t.Errorf("expected bounded blob content <= %d, got %d", git.DefaultBlobPreviewBytes, len(blobResp.Content))
+	}
+}
+
 

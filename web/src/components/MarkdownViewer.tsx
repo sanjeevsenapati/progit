@@ -9,10 +9,39 @@ interface MarkdownViewerProps {
   branch?: string;
 }
 
+const MAX_MARKDOWN_RENDER_CHARS = 300_000;
+const MAX_MARKDOWN_INLINE_LINE_CHARS = 8_000;
+
 export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content, className = '', owner, repo, branch }) => {
+  const [forceRenderLarge, setForceRenderLarge] = useState(false);
   if (!content) return null;
 
+  if (content.length > MAX_MARKDOWN_RENDER_CHARS && !forceRenderLarge) {
+    return (
+      <div className={`space-y-3 ${className}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border border-amber-200 dark:border-amber-800/50 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300">
+          <span>
+            Large Markdown document ({(content.length / 1024).toFixed(1)} KB) displayed as plain text to keep the browser responsive.
+          </span>
+          <button
+            type="button"
+            onClick={() => setForceRenderLarge(true)}
+            className="px-2.5 py-1 rounded border border-amber-300 dark:border-amber-700 bg-white dark:bg-dark-surface font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer"
+          >
+            Render formatted preview
+          </button>
+        </div>
+        <pre className="p-4 rounded-lg bg-gray-50 dark:bg-dark-bg border border-gray-200 dark:border-dark-border text-xs font-mono overflow-x-auto whitespace-pre-wrap break-words">
+          {content}
+        </pre>
+      </div>
+    );
+  }
+
   const renderInline = (text: string): React.ReactNode => {
+    if (text.length > MAX_MARKDOWN_INLINE_LINE_CHARS) {
+      return text;
+    }
     // Process images: ![alt](url)
     const imgRegex = /!\[([^\]]*)\]\(([^)]+)\)/g;
     // Process links: [text](url)

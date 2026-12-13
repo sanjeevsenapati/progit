@@ -100,10 +100,21 @@ export function detectLanguage(filePath: string): string {
   }
 }
 
+export const MAX_HIGHLIGHT_CHARS = 120_000;
+export const MAX_HIGHLIGHT_LINE_CHARS = 4_000;
+
 /**
- * Syntax highlight code using Prism
+ * Syntax highlight code using Prism, safely falling back to escaped plain text for large/minified inputs
  */
 export function highlightCode(code: string, language: string): string {
+  if (!code) return '';
+  if (code.length > MAX_HIGHLIGHT_CHARS) {
+    return escapeHtml(code);
+  }
+  // Guard against minified single-line payloads that trigger slow Prism regex matching
+  if (code.length > MAX_HIGHLIGHT_LINE_CHARS && !code.includes('\n')) {
+    return escapeHtml(code);
+  }
   const grammar = Prism.languages[language] || Prism.languages.javascript || Prism.languages.markup;
   try {
     return Prism.highlight(code, grammar, language);
@@ -112,7 +123,18 @@ export function highlightCode(code: string, language: string): string {
   }
 }
 
-function escapeHtml(str: string): string {
+/**
+ * Syntax highlight a single line with per-line length protection
+ */
+export function highlightLine(line: string, language: string): string {
+  if (!line) return '';
+  if (line.length > MAX_HIGHLIGHT_LINE_CHARS) {
+    return escapeHtml(line);
+  }
+  return highlightCode(line, language);
+}
+
+export function escapeHtml(str: string): string {
   return str
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
