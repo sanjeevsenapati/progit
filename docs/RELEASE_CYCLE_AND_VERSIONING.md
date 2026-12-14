@@ -89,7 +89,7 @@ ProGit provides two distinct release tiers tailored to different organizational 
 | **API / ABI Stability** | 100% frozen; guaranteed stable for 36 months | Backward-compatible; deprecation notices permitted |
 | **Database Migration** | Zero destructive migrations; guaranteed safe upgrades | Automatic additive migrations |
 | **Security SLA** | Critical CVE: **< 48 hours**<br>High CVE: **< 7 days** | Resolved in next planned minor/patch release |
-| **Container Tags** | `ghcr.io/sanjeevsenapati/progit:2.0.0-LTS`<br>`ghcr.io/sanjeevsenapati/progit:2.0-lts`<br>`ghcr.io/sanjeevsenapati/progit:2-lts` | `ghcr.io/sanjeevsenapati/progit:2.1.0`<br>`ghcr.io/sanjeevsenapati/progit:latest` |
+| **Container Tags** | `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS`<br>`ghcr.io/sanjeevsenapati/progit:2.0.0-LTS`<br>`ghcr.io/sanjeevsenapati/progit:2.0-lts` | `ghcr.io/sanjeevsenapati/progit:3.8.0`<br>`ghcr.io/sanjeevsenapati/progit:latest` |
 | **Upgrade Requirement** | Infrequent: Upgrade within 3-year support window | Frequent: Upgrade every 1-2 months to maintain support |
 
 ---
@@ -166,8 +166,8 @@ Every tagged release triggers multi-platform cross-compilation with zero CGO dep
    - `checksums.txt` (Cryptographic SHA-256 digests)
 
 2. **OCI Container Images (`ghcr.io/sanjeevsenapati/progit`)**:
-   - Fully qualified LTS tags: `ghcr.io/sanjeevsenapati/progit:2.0.0-LTS`
-   - Minor track tags: `ghcr.io/sanjeevsenapati/progit:2.0.0`, `ghcr.io/sanjeevsenapati/progit:2.0`
+   - Latest standard release tags: `ghcr.io/sanjeevsenapati/progit:3.8.0`, `ghcr.io/sanjeevsenapati/progit:latest`
+   - Fully qualified LTS tags: `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS`, `ghcr.io/sanjeevsenapati/progit:2.0.0-LTS`, `ghcr.io/sanjeevsenapati/progit:2.0-lts`
    - Production stable alias: `ghcr.io/sanjeevsenapati/progit:latest`
 
 ---

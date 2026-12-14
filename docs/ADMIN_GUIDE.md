@@ -77,14 +77,18 @@ podman exec -it progit /usr/local/bin/progit admin lock-install
 
 ## 2. Managing ProGit from the Administration Panel
 
-Once logged in as a Super Admin, click the **Admin** link in the top navigation or navigate to `https://progit.local:3443/admin`.
+Once logged in as a Super Admin, click the **Admin** link in the top navigation or navigate to `https://progit.local:3443/admin`. The Administration Console (`v3.8.0+`) uses a sticky grouped left-side navigation bar:
+- **Platform**: `System Overview`, `Storage, DB & Backups`
+- **Management**: `Users`, `Repositories`
+- **Security & Settings**: `SSO / OIDC`, `Configuration`
 
 ### 2.1 System Settings & Base URL Configuration
-Administrators can update core server parameters live from the Admin Dashboard:
+Administrators can update core server parameters live from the **Configuration** section of the Admin Console:
 - **Application Name**: Name displayed in headers and browser tabs.
 - **Domain & Base URL**: Change `progit.local` to a corporate domain (e.g., `git.company.internal` or `https://git.company.com/`).
-- **Dynamic Propagation**: Updating the base URL immediately updates all Git clone instructions (Smart HTTP and SSH), Git CLI Quick Reference cards, and web links across all repositories without requiring a server reboot.
-- **Persistence**: Configuration is automatically saved to `/data/config/app.ini` so it survives container restarts.
+- **Platform Feature Toggles**: Dynamically enable or disable the **OCI Container Registry** (`enable_registry`) and **Native Artifactory** (`enable_artifactory`) alongside global repo/org creation limits.
+- **Dynamic Propagation**: Updating the base URL immediately updates all Git clone instructions (Smart HTTP and SSH), Git CLI Quick Reference cards, container/package registry endpoints, and web links across all repositories without requiring a server reboot.
+- **Persistence**: Configuration is automatically saved to `app.ini` so it survives binary or container restarts.
 
 ### 2.2 User Management
 - **Search & Filter Users**:
@@ -124,6 +128,13 @@ Administrators can update core server parameters live from the Admin Dashboard:
 - **Checkpoint & Truncate WAL**: Flushes and truncates the SQLite write-ahead log (`PRAGMA wal_checkpoint(TRUNCATE)`), reclaiming storage.
 - **Database VACUUM**: Defragments the database file and reclaims freed storage space.
 
+### 2.5 Storage, DB Telemetry, Hot Archives, Live Restore & Scheduled Backups (`v3.8.0+`)
+Located under **Platform &rarr; Storage, DB & Backups** in the Admin left sidebar, this unified disaster-recovery workbench (`internal/backup/`) provides:
+- **Subsystem Footprint Telemetry (`GET /api/v1/admin/storage`)**: Real-time breakdown across `Git Repositories`, `SQLite DB + WAL`, `Container Registry`, `Artifactory`, `Backup Archives`, and `Actions Cache & Logs`, plus SQLite journal mode, page count/size, and freelist diagnostics.
+- **On-Demand Hot Snapshot Archives (`POST /api/v1/admin/backups`)**: Creates atomic, non-blocking `.tar.gz` archives using SQLite `VACUUM INTO` paired with an embedded `manifest.json` storing SHA-256 checksums. Admins can optionally toggle **Include Container Registry Images** and **Include Artifactory Packages**.
+- **Archive Portability & Point-in-Time Live Restore**: Download any stored `.tar.gz` snapshot (`GET /api/v1/admin/backups/{name}/download`), upload external `.tar.gz` archives (`POST /api/v1/admin/backups/upload`), delete obsolete backups (`DELETE /api/v1/admin/backups/{name}`), or trigger a SHA-256-verified live restore (`POST /api/v1/admin/backups/{name}/restore`).
+- **Scheduled Backups (`PUT /api/v1/admin/backups/schedule`)**: Autonomous background scheduler (`schedule.json`) supporting configurable run intervals, subsystem inclusion flags, and `keep_last` retention pruning so older scheduled archives are rotated automatically.
+
 ---
 
 ## 3. Administrative REST API Endpoints
@@ -148,6 +159,15 @@ All admin endpoints require an active session or Personal Access Token from a us
 | `GET` | `/api/v1/admin/git/repos/{id}` | Inspect bare repository Git internals (refs, pack files, loose objects) |
 | `POST` | `/api/v1/admin/git/maintenance` | Execute Git maintenance (`gc`, `repack`, `prune`, `fsck`, `update_server_info`, `gc_all`) |
 | `POST` | `/api/v1/admin/maintenance` | Run maintenance: `checkpoint_wal` or `vacuum` |
+| `GET` | `/api/v1/admin/storage` | Live storage footprint across Git, SQLite, Registry, Artifactory, Actions & Backups |
+| `POST` | `/api/v1/admin/backups` | Create an atomic `.tar.gz` hot backup archive (`VACUUM INTO` + `manifest.json`) |
+| `POST` | `/api/v1/admin/backups/upload` | Upload an external `.tar.gz` backup archive |
+| `PUT` | `/api/v1/admin/backups/schedule` | Configure autonomous scheduled backups and `keep_last` retention policy |
+| `GET` | `/api/v1/admin/backups/{name}/download` | Download a stored backup `.tar.gz` archive |
+| `DELETE` | `/api/v1/admin/backups/{name}` | Delete a stored backup archive |
+| `POST` | `/api/v1/admin/backups/{name}/restore` | Execute SHA-256 verified point-in-time live restore from archive |
+| `POST` | `/api/v1/admin/registry/gc` | Run mark-and-sweep garbage collection on Container Registry blobs |
+| `POST` | `/api/v1/admin/packages/gc` | Run mark-and-sweep garbage collection on Artifactory blobs |
 
 ---
 
@@ -330,6 +350,26 @@ PROGIT_ENABLE_TOOLBOX_DNS="true"
 - **Bounded DNS Resolution**: `GET /api/v1/toolbox/dns` requires authentication, restricts queries to `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `PTR`, or `ALL`, validates RFC hostnames/IPs, enforces a per-user/IP `30 req/min` rate limit, bounds concurrent server lookups with an `8`-slot semaphore, and cancels resolvers after `3s`.
 - **Reserved Route Namespace**: `toolbox` is reserved alongside system account names (`explore`, `admin`, `settings`, `messages`, etc.) to prevent owner/route collisions.
 
+### 6.4 Container Registry & Artifactory Feature Toggles (`ENABLE_REGISTRY`, `ENABLE_ARTIFACTORY`)
+Starting in ProGit `v3.8.0`, both the built-in OCI Container Registry (`/v2/`) and the Native Artifactory (`/api/v1/packages/...`) can be independently enabled or disabled during **initial installation** (`/install`), via **`conf/app.ini`**, via **environment variables**, or live inside **Admin &rarr; Configuration**.
+
+**Configuration in `conf/app.ini`:**
+```ini
+[features]
+ENABLE_REGISTRY = true      ; Enables /v2/ OCI Container Registry & /registry UI
+ENABLE_ARTIFACTORY = true   ; Enables /api/v1/packages/* Artifactory & /packages UI
+```
+
+**Environment Variables:**
+```bash
+PROGIT_ENABLE_REGISTRY="true"
+PROGIT_ENABLE_ARTIFACTORY="true"
+```
+
+**Enforcement Behavior:**
+- **Feature Discovery (`GET /api/v1/features`)**: Publishes live capability flags (`registry_enabled`, `artifactory_enabled`) consumed by the web UI navigation (`Navbar`, `RepoNav`) to dynamically hide disabled subsystems.
+- **API & Protocol Gating**: When disabled, `/api/v1/registry/*`, `/api/v1/admin/registry/gc`, `/v2/*`, `/api/v1/packages/*`, `/api/v1/artifacts/*`, and `/api/v1/admin/packages/gc` are cleanly blocked rather than exposing orphaned storage or routes.
+
 ---
 
 ## 7. Administrative REST API Reference
@@ -361,7 +401,16 @@ Or authenticate via the browser session cookie (`progit_session`). Unauthenticat
 | `GET` | `/api/v1/admin/git/repos/{id}` | Inspect bare repository Git object store & ref counts | Open Source & Enterprise |
 | `POST` | `/api/v1/admin/git/maintenance` | Run Git maintenance (`gc`, `repack`, `fsck`, `prune`, `gc_all`) | Open Source & Enterprise |
 | `POST` | `/api/v1/admin/maintenance` | Execute database WAL checkpoint or VACUUM | Open Source & Enterprise |
-| `PUT` | `/api/v1/admin/config` | Update server configuration and global creation limits | Open Source & Enterprise |
+| `GET` | `/api/v1/admin/storage` | Inspect subsystem storage, DB WAL stats, backups & schedule | Open Source & Enterprise |
+| `POST` | `/api/v1/admin/backups` | Create hot `.tar.gz` archive (`VACUUM INTO` + `manifest.json`) | Open Source & Enterprise |
+| `POST` | `/api/v1/admin/backups/upload` | Import external `.tar.gz` backup archive | Open Source & Enterprise |
+| `PUT` | `/api/v1/admin/backups/schedule` | Update autonomous backup schedule & `keep_last` policy | Open Source & Enterprise |
+| `GET` | `/api/v1/admin/backups/{name}/download` | Download `.tar.gz` backup snapshot | Open Source & Enterprise |
+| `DELETE` | `/api/v1/admin/backups/{name}` | Delete stored `.tar.gz` backup snapshot | Open Source & Enterprise |
+| `POST` | `/api/v1/admin/backups/{name}/restore` | SHA-256 verified live point-in-time restore | Open Source & Enterprise |
+| `POST` | `/api/v1/admin/registry/gc` | Trigger OCI Container Registry blob GC | Open Source & Enterprise |
+| `POST` | `/api/v1/admin/packages/gc` | Trigger Artifactory SHA-256 blob GC | Open Source & Enterprise |
+| `PUT` | `/api/v1/admin/config` | Update server configuration, feature toggles, and global creation limits | Open Source & Enterprise |
 | `GET` | `/api/enterprise/cluster` | Inspect multi-node cluster topology and status | Enterprise Edition |
 | `GET` | `/api/enterprise/license` | Query active cryptographic license status & seats | Enterprise Edition |
 | `POST` | `/api/enterprise/license` | Activate / update enterprise license payload | Enterprise Edition |

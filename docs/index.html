@@ -1173,7 +1173,7 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 9v12"/><path d="M18 9a9 9 0 0 0-9 9"/></svg>
         </div>
         <span class="brand-title">ProGit</span>
-        <span class="version-pill">v2.0.0-LTS</span>
+        <span class="version-pill">v3.8.0 / 2.0.1-LTS</span>
       </a>
     </div>
 
@@ -1448,14 +1448,27 @@
 
               <a href="#ops-changelog" class="dropdown-item" onclick="navigate('ops-changelog')">
                 <div class="dropdown-icon-box icon-tint-emerald">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                </div>
+                <div class="dropdown-content">
+                  <div class="dropdown-title">
+                    <span>v3.8.0</span>
+                    <span class="dropdown-badge badge-accent">LATEST</span>
+                  </div>
+                  <div class="dropdown-desc">Actions CI/CD, Container Registry, Artifactory, Releases &amp; Scheduled Backups</div>
+                </div>
+              </a>
+
+              <a href="#ops-changelog" class="dropdown-item" onclick="navigate('ops-changelog')">
+                <div class="dropdown-icon-box icon-tint-emerald">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg>
                 </div>
                 <div class="dropdown-content">
                   <div class="dropdown-title">
-                    <span>v2.0.0-LTS</span>
+                    <span>v2.0.1-LTS / v2.0.0-LTS</span>
                     <span class="dropdown-badge badge-accent">LTS</span>
                   </div>
-                  <div class="dropdown-desc">Long-Term Support, Security Hardening &amp; Performance Tuning</div>
+                  <div class="dropdown-desc">36-Month Long-Term Support, Security Hardening &amp; Performance Tuning</div>
                 </div>
               </a>
 
@@ -1615,6 +1628,10 @@
           <li><a href="#feature-toolbox" data-target="feature-toolbox" onclick="navigate('feature-toolbox')">Developer Toolbox</a></li>
           <li><a href="#feature-danger-zone" data-target="feature-danger-zone" onclick="navigate('feature-danger-zone')">Danger Zone &amp; Security Scoping</a></li>
           <li><a href="#feature-search" data-target="feature-search" onclick="navigate('feature-search')">Repository Search &amp; Discovery</a></li>
+          <li><a href="#feature-actions" data-target="feature-actions" onclick="navigate('feature-actions')">ProGit Actions CI/CD</a></li>
+          <li><a href="#feature-registry" data-target="feature-registry" onclick="navigate('feature-registry')">OCI Container Registry</a></li>
+          <li><a href="#feature-artifactory" data-target="feature-artifactory" onclick="navigate('feature-artifactory')">Native Artifactory</a></li>
+          <li><a href="#feature-releases" data-target="feature-releases" onclick="navigate('feature-releases')">GitHub-Style Releases</a></li>
         </ul>
       </div>
 
@@ -1625,6 +1642,7 @@
           <li><a href="#admin-users" data-target="admin-users" onclick="navigate('admin-users')">User &amp; Key Administration</a></li>
           <li><a href="#admin-repos" data-target="admin-repos" onclick="navigate('admin-repos')">Repository Oversight &amp; Danger Zone</a></li>
           <li><a href="#admin-maintenance" data-target="admin-maintenance" onclick="navigate('admin-maintenance')">WAL Checkpoints &amp; Telemetry</a></li>
+          <li><a href="#admin-storage" data-target="admin-storage" onclick="navigate('admin-storage')">Storage, Backups &amp; Toggles</a></li>
         </ul>
       </div>
 
@@ -2129,6 +2147,7 @@ git push -u origin main</code><button class="copy-btn" onclick="copyCode(this)">
         <p>ProGit publishes official multi-architecture container images to GitHub Container Registry (<code>ghcr.io</code>), verified for <strong>Linux x86_64</strong> (AMD64) and <strong>ARM64</strong> (Apple Silicon &amp; AWS Graviton):</p>
         <pre><code># Pull the official multi-architecture image (auto-selects amd64 or arm64)
 podman pull ghcr.io/sanjeevsenapati/progit:latest
+podman pull ghcr.io/sanjeevsenapati/progit:3.8.0
 podman pull ghcr.io/sanjeevsenapati/progit:2.0.1-LTS
 podman pull ghcr.io/sanjeevsenapati/progit:2.0-lts
 
@@ -3829,6 +3848,163 @@ Response:
             <span class="dir">&larr; Previous</span>
             <span class="title">Danger Zone &amp; Security</span>
           </a>
+          <a href="#feature-actions" class="nav-btn" onclick="navigate('feature-actions')">
+            <span class="dir">Next &rarr;</span>
+            <span class="title">ProGit Actions CI/CD</span>
+          </a>
+        </div>
+      </article>
+
+      <!-- 25b. Features: ProGit Actions CI/CD -->
+      <article class="doc-page" id="page-feature-actions">
+        <div class="breadcrumbs">
+          <span>Features Guide</span>
+          <span>/</span>
+          <span class="current">ProGit Actions CI/CD</span>
+        </div>
+        <h1 class="page-title">ProGit Actions CI/CD Runner</h1>
+        <p class="page-subtitle">Built-in, zero-agent workflow automation with host and container runners, encrypted secrets, and turnkey deployments (<code>v3.8.0+</code>).</p>
+
+        <h2>Workflow Discovery &amp; Triggers</h2>
+        <p>Place YAML workflows in <code>.progit/workflows/*.yml</code> (or <code>.github/workflows/*.yml</code>). ProGit triggers runs on <code>push</code>, <code>pull_request</code>, or manual <code>workflow_dispatch</code>, and provides starter templates (<strong>Quickstart</strong>, <strong>Go CI</strong>, and <strong>Java Maven CI</strong>) in the repository <strong>Actions</strong> tab.</p>
+
+        <h2>Host &amp; Container Execution</h2>
+        <pre><code>name: Java Maven CI &amp; Publish
+on: [push]
+jobs:
+  build:
+    runs-on: container
+    container: maven:3.9-eclipse-temurin-21
+    steps:
+      - uses: actions/checkout@v4
+      - run: mvn -B package -DskipTests
+      - uses: progit/publish-package@v1
+        with:
+          type: maven
+          path: target/*.jar</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+
+        <h2>Built-in Workflow Actions</h2>
+        <ul>
+          <li><code>actions/checkout@v4</code> &amp; <code>actions/upload-artifact@v4</code>: Checkout repository ref and archive downloadable build artifacts.</li>
+          <li><code>progit/deploy-pages@v1</code>: Deploy static artifacts directly to ProGit Pages.</li>
+          <li><code>progit/ssh-deploy@v1</code> (<code>progit/scp-deploy</code>, <code>progit/ansible-deploy</code>): Pure-Go SSH file copy, systemd service restart, and declarative playbook execution.</li>
+          <li><code>progit/container-deploy@v1</code> &amp; <code>progit/k8s-deploy@v1</code>: Roll out Docker/Podman/Compose workloads or Kubernetes Deployments cleanly.</li>
+          <li><code>progit/publish-package@v1</code> (<code>progit/artifactory-push</code>, <code>progit/maven-deploy</code>): Publish artifacts to ProGit Artifactory using ephemeral <code>$PROGIT_JOB_TOKEN</code> authentication.</li>
+        </ul>
+
+        <h2>Encrypted Secrets</h2>
+        <p>Repository secrets are encrypted at rest with <strong>AES-256-GCM</strong> and injected cleanly into workflow steps via <code>${{ secrets.KEY_NAME }}</code> without leaking values into logs.</p>
+
+        <div class="page-nav-buttons">
+          <a href="#feature-search" class="nav-btn" onclick="navigate('feature-search')">
+            <span class="dir">&larr; Previous</span>
+            <span class="title">Repository Search</span>
+          </a>
+          <a href="#feature-registry" class="nav-btn" onclick="navigate('feature-registry')">
+            <span class="dir">Next &rarr;</span>
+            <span class="title">OCI Container Registry</span>
+          </a>
+        </div>
+      </article>
+
+      <!-- 25c. Features: OCI Container Registry -->
+      <article class="doc-page" id="page-feature-registry">
+        <div class="breadcrumbs">
+          <span>Features Guide</span>
+          <span>/</span>
+          <span class="current">OCI Container Registry</span>
+        </div>
+        <h1 class="page-title">Built-in OCI Container Registry</h1>
+        <p class="page-subtitle">Docker &amp; Podman V2 registry embedded directly inside ProGit with Bearer auth, retention policies, and GHCR-style pull snippets (<code>v3.8.0+</code>).</p>
+
+        <h2>Push &amp; Pull Workflow</h2>
+        <pre><code># Log in with your ProGit username and password or Personal Access Token
+podman login progit.local:3443
+docker login progit.local:3443
+
+# Push a multi-architecture or single-arch container image
+docker tag app:latest progit.local:3443/alice/app:3.8.0
+docker push progit.local:3443/alice/app:3.8.0</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+
+        <h2>Capabilities</h2>
+        <ul>
+          <li><strong>Full OCI / Docker V2 Spec</strong>: <code>/v2/</code> API, <code>/v2/token</code> Bearer authentication, chunked &amp; monolithic blob uploads, cross-repository blob mounts, and multi-arch index manifests.</li>
+          <li><strong>UI &amp; CI Integration</strong>: Displays copy-ready <code>docker pull</code> and <code>podman pull</code> commands, tag digests, and automatic <code>$PROGIT_JOB_TOKEN</code> login from Actions pipelines.</li>
+          <li><strong>Retention &amp; Garbage Collection</strong>: Per-owner retention policies (<code>GET/PUT /api/v1/registry/retention/{owner}</code>) and administrative mark-and-sweep GC (<code>POST /api/v1/admin/registry/gc</code>).</li>
+        </ul>
+
+        <div class="page-nav-buttons">
+          <a href="#feature-actions" class="nav-btn" onclick="navigate('feature-actions')">
+            <span class="dir">&larr; Previous</span>
+            <span class="title">ProGit Actions CI/CD</span>
+          </a>
+          <a href="#feature-artifactory" class="nav-btn" onclick="navigate('feature-artifactory')">
+            <span class="dir">Next &rarr;</span>
+            <span class="title">Native Artifactory</span>
+          </a>
+        </div>
+      </article>
+
+      <!-- 25d. Features: Native Artifactory -->
+      <article class="doc-page" id="page-feature-artifactory">
+        <div class="breadcrumbs">
+          <span>Features Guide</span>
+          <span>/</span>
+          <span class="current">Native Artifactory</span>
+        </div>
+        <h1 class="page-title">Native Artifactory (Package Registry)</h1>
+        <p class="page-subtitle">Unified SHA-256 deduplicated artifact hosting across Generic, Maven 2, npm, PyPI, and Go modules (<code>v3.8.0+</code>).</p>
+
+        <h2>Supported Package Ecosystems</h2>
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr><th>Format</th><th>Endpoint Prefix</th><th>Native Client Support</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Generic</strong></td><td><code>/api/v1/packages/{owner}/generic/...</code></td><td><code>curl</code>, build scripts, and <code>progit/publish-package@v1</code> (512 MiB cap)</td></tr>
+              <tr><td><strong>Maven 2</strong></td><td><code>/api/v1/packages/{owner}/maven/...</code></td><td><code>mvn deploy</code>, Gradle, <code>maven-metadata.xml</code>, <code>.sha1</code>/<code>.md5</code>/<code>.sha256</code></td></tr>
+              <tr><td><strong>npm</strong></td><td><code>/api/v1/packages/{owner}/npm/...</code></td><td><code>npm publish</code> / <code>npm install</code> (scoped &amp; unscoped tarballs)</td></tr>
+              <tr><td><strong>PyPI</strong></td><td><code>/api/v1/packages/{owner}/pypi/...</code></td><td><code>twine upload</code> &amp; PEP 503 <code>/simple/</code> index</td></tr>
+              <tr><td><strong>Go Modules</strong></td><td><code>/api/v1/packages/{owner}/go/...</code></td><td><code>GOPROXY</code> (<code>@v/list</code>, <code>.info</code>, <code>.mod</code>, <code>.zip</code>)</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="page-nav-buttons">
+          <a href="#feature-registry" class="nav-btn" onclick="navigate('feature-registry')">
+            <span class="dir">&larr; Previous</span>
+            <span class="title">OCI Container Registry</span>
+          </a>
+          <a href="#feature-releases" class="nav-btn" onclick="navigate('feature-releases')">
+            <span class="dir">Next &rarr;</span>
+            <span class="title">GitHub-Style Releases</span>
+          </a>
+        </div>
+      </article>
+
+      <!-- 25e. Features: GitHub-Style Releases -->
+      <article class="doc-page" id="page-feature-releases">
+        <div class="breadcrumbs">
+          <span>Features Guide</span>
+          <span>/</span>
+          <span class="current">GitHub-Style Releases</span>
+        </div>
+        <h1 class="page-title">GitHub-Style Releases &amp; Asset Distribution</h1>
+        <p class="page-subtitle">Versioned software releases with automatic Git tags, Markdown release notes, binary assets, and persistent merged-branch cleanup (<code>v3.8.0+</code>).</p>
+
+        <h2>Key Capabilities</h2>
+        <ul>
+          <li><strong>Dedicated Releases Page &amp; Sidebar Card</strong>: Browse releases at <code>/{owner}/{repo}/releases</code>, toggle cleanly via the <code>Tags | Releases</code> switcher, or jump straight from the <strong>Releases (Latest)</strong> card in the repository right sidebar.</li>
+          <li><strong>Auto-Tagging &amp; Binary Assets</strong>: Creating a release automatically creates the Git tag if absent, renders rich Markdown changelogs, flags prereleases, and supports multi-file binary asset uploads/downloads via <code>/api/v1/repos/{owner}/{repo}/releases</code>.</li>
+          <li><strong>Post-Merge Branch State Persistence</strong>: Merged Pull Requests track live branch presence (<code>head_branch_exists</code>) so clicking <strong>Delete branch</strong> permanently shows <em>Branch deleted</em> across refreshes.</li>
+        </ul>
+
+        <div class="page-nav-buttons">
+          <a href="#feature-artifactory" class="nav-btn" onclick="navigate('feature-artifactory')">
+            <span class="dir">&larr; Previous</span>
+            <span class="title">Native Artifactory</span>
+          </a>
           <a href="#admin-setup" class="nav-btn" onclick="navigate('admin-setup')">
             <span class="dir">Next &rarr;</span>
             <span class="title">Super Admin Setup</span>
@@ -3855,9 +4031,9 @@ podman exec -it progit /usr/local/bin/progit admin create-user \
   --admin</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
 
         <div class="page-nav-buttons">
-          <a href="#feature-search" class="nav-btn" onclick="navigate('feature-search')">
+          <a href="#feature-releases" class="nav-btn" onclick="navigate('feature-releases')">
             <span class="dir">&larr; Previous</span>
-            <span class="title">Repository Search</span>
+            <span class="title">GitHub-Style Releases</span>
           </a>
           <a href="#admin-users" class="nav-btn" onclick="navigate('admin-users')">
             <span class="dir">Next &rarr;</span>
@@ -3952,6 +4128,46 @@ podman exec -it progit /usr/local/bin/progit admin create-user \
           <a href="#admin-repos" class="nav-btn" onclick="navigate('admin-repos')">
             <span class="dir">&larr; Previous</span>
             <span class="title">Repository Oversight</span>
+          </a>
+          <a href="#admin-storage" class="nav-btn" onclick="navigate('admin-storage')">
+            <span class="dir">Next &rarr;</span>
+            <span class="title">Storage, Backups &amp; Toggles</span>
+          </a>
+        </div>
+      </article>
+
+      <!-- 29b. Admin: Storage, Backups & Feature Toggles -->
+      <article class="doc-page" id="page-admin-storage">
+        <div class="breadcrumbs">
+          <span>Administration</span>
+          <span>/</span>
+          <span class="current">Storage, Backups &amp; Feature Toggles</span>
+        </div>
+        <h1 class="page-title">Redesigned Admin Console: Storage, Backups &amp; Feature Toggles</h1>
+        <p class="page-subtitle">Grouped left-side navigation, live disk &amp; SQLite telemetry, hot snapshots, live restore, scheduled backups, and subsystem toggles (<code>v3.8.0+</code>).</p>
+
+        <h2>Left-Side Admin Menu Structure</h2>
+        <ul>
+          <li><strong>Platform</strong>: <code>System Overview</code> and <code>Storage, DB &amp; Backups</code></li>
+          <li><strong>Management</strong>: <code>Users</code> and <code>Repositories</code></li>
+          <li><strong>Security &amp; Settings</strong>: <code>SSO / OIDC</code> and <code>Configuration</code></li>
+        </ul>
+
+        <h2>Storage, DB, Archives &amp; Scheduled Backups</h2>
+        <ul>
+          <li><strong>Subsystem Telemetry</strong> (<code>GET /api/v1/admin/storage</code>): Visual footprint across Git Repositories, SQLite DB + WAL, Container Registry, Artifactory, Backup Archives, and Actions Cache &amp; Logs.</li>
+          <li><strong>Atomic Hot Snapshots</strong> (<code>POST /api/v1/admin/backups</code>): Executes non-blocking <code>VACUUM INTO</code> archives bundled with SHA-256 <code>manifest.json</code> verification and optional Registry/Artifactory data.</li>
+          <li><strong>Import, Export &amp; Live Restore</strong>: Upload external <code>.tar.gz</code> archives (<code>POST /api/v1/admin/backups/upload</code>), download backups, or trigger point-in-time live restore (<code>POST /api/v1/admin/backups/{name}/restore</code>).</li>
+          <li><strong>Scheduled Backups</strong> (<code>PUT /api/v1/admin/backups/schedule</code>): Autonomous background backups persisted in <code>schedule.json</code> with configurable <code>keep_last</code> rotation pruning.</li>
+        </ul>
+
+        <h2>Registry &amp; Artifactory Feature Toggles</h2>
+        <p>Toggle <code>ENABLE_REGISTRY</code> and <code>ENABLE_ARTIFACTORY</code> during initial <code>/install</code> setup, in <code>conf/app.ini</code> <code>[features]</code>, via <code>PROGIT_ENABLE_REGISTRY</code> / <code>PROGIT_ENABLE_ARTIFACTORY</code>, or live inside <strong>Admin &rarr; Configuration</strong>.</p>
+
+        <div class="page-nav-buttons">
+          <a href="#admin-maintenance" class="nav-btn" onclick="navigate('admin-maintenance')">
+            <span class="dir">&larr; Previous</span>
+            <span class="title">WAL Checkpoints &amp; Telemetry</span>
           </a>
           <a href="#api-overview" class="nav-btn" onclick="navigate('api-overview')">
             <span class="dir">Next &rarr;</span>
@@ -4943,6 +5159,17 @@ Content-Type: application/json
 }</code></pre>
         <p>Operations: <code>checkpoint_wal</code> (runs <code>PRAGMA wal_checkpoint(TRUNCATE)</code>), <code>vacuum</code> (runs SQLite VACUUM to reclaim free pages).</p>
 
+        <h2>Storage, Hot Backups, Restore &amp; GC (v3.8.0+)</h2>
+        <div class="api-endpoint"><span class="badge badge-get">GET</span><span>/api/v1/admin/storage</span></div>
+        <div class="api-endpoint"><span class="badge badge-post">POST</span><span>/api/v1/admin/backups</span></div>
+        <div class="api-endpoint"><span class="badge badge-post">POST</span><span>/api/v1/admin/backups/upload</span></div>
+        <div class="api-endpoint"><span class="badge badge-put">PUT</span><span>/api/v1/admin/backups/schedule</span></div>
+        <div class="api-endpoint"><span class="badge badge-get">GET</span><span>/api/v1/admin/backups/{name}/download</span></div>
+        <div class="api-endpoint"><span class="badge badge-delete">DELETE</span><span>/api/v1/admin/backups/{name}</span></div>
+        <div class="api-endpoint"><span class="badge badge-post">POST</span><span>/api/v1/admin/backups/{name}/restore</span></div>
+        <div class="api-endpoint"><span class="badge badge-post">POST</span><span>/api/v1/admin/registry/gc</span></div>
+        <div class="api-endpoint"><span class="badge badge-post">POST</span><span>/api/v1/admin/packages/gc</span></div>
+
         <div class="page-nav-buttons">
           <a href="#api-projects" class="nav-btn" onclick="navigate('api-projects')">
             <span class="dir">&larr; Previous</span>
@@ -4974,6 +5201,14 @@ progit backup --output=/backups/progit-backup-$(date +%F).tar.gz
 
 # Restore from backup archive
 progit restore /backups/progit-backup-2026-11-14.tar.gz</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+
+        <h2>Web UI Hot Snapshots &amp; Scheduled Backups (v3.8.0+)</h2>
+        <p>Manage disk telemetry, atomic backups, archive uploads, live restores, and automated schedules directly under <strong>Admin &rarr; Storage, DB &amp; Backups</strong>:</p>
+        <ul>
+          <li><strong>Hot Archives</strong> (<code>POST /api/v1/admin/backups</code>): Generates <code>.tar.gz</code> snapshots with SQLite <code>VACUUM INTO</code>, SHA-256 <code>manifest.json</code> verification, and optional Registry &amp; Artifactory stores.</li>
+          <li><strong>Scheduled Backups</strong> (<code>PUT /api/v1/admin/backups/schedule</code>): Automated periodic snapshots with configurable <code>keep_last</code> retention pruning.</li>
+          <li><strong>Point-in-Time Live Restore</strong> (<code>POST /api/v1/admin/backups/{name}/restore</code>): Upload external <code>.tar.gz</code> archives and restore database, Git repos, and artifacts safely.</li>
+        </ul>
 
         <h2>ProGit Doctor CLI Diagnostics</h2>
         <p>Run embedded self-diagnostics to verify database integrity, permissions, git version, ports, and security:</p>
@@ -5365,7 +5600,7 @@ sudo systemctl start progit</code><button class="copy-btn" onclick="copyCode(thi
               <tr><td><strong>Scope of Changes</strong></td><td>Strictly bug fixes, security backports, perf tuning</td><td>New capabilities, UI overhauls, additive APIs</td></tr>
               <tr><td><strong>API Stability Guarantee</strong></td><td>100% frozen; zero breaking changes for 36 months</td><td>Backward compatible; deprecation notice for 2 minors</td></tr>
               <tr><td><strong>Security SLA</strong></td><td>Critical: <strong>&lt; 48 hours</strong> &bull; High: <strong>&lt; 7 days</strong></td><td>Next scheduled monthly or minor release</td></tr>
-              <tr><td><strong>Container Tags</strong></td><td><code>progit:2.0.1-LTS</code>, <code>progit:2.0-lts</code></td><td><code>progit:2.1.0</code>, <code>progit:latest</code></td></tr>
+              <tr><td><strong>Container Tags</strong></td><td><code>progit:2.0.1-LTS</code>, <code>progit:2.0-lts</code></td><td><code>progit:3.8.0</code>, <code>progit:latest</code></td></tr>
             </tbody>
           </table>
         </div>
@@ -5374,9 +5609,10 @@ sudo systemctl start progit</code><button class="copy-btn" onclick="copyCode(thi
         <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; margin: 1.5rem 0;">
           <h3 style="margin-top: 0;">Multi-Year Support Roadmap</h3>
           <ul>
-            <li><strong>v2.0.0-LTS</strong> &mdash; <em>Active Support:</em> Nov 2026 &ndash; Nov 2028 | <em>Maintenance:</em> Nov 2028 &ndash; Nov 2029 | <em>EOL:</em> Nov 2029</li>
-            <li><strong>v2.1.0 &ndash; v2.9.0 (Standard)</strong> &mdash; 6-month support window per minor version.</li>
-            <li><strong>v3.0.0-LTS (Next LTS)</strong> &mdash; Scheduled following conclusion of <code>v2.9.x</code> cycle.</li>
+            <li><strong>v3.8.0 (Latest Feature Release)</strong> &mdash; Released Dec 14, 2026: Built-in Actions CI/CD Runner, OCI Container Registry, Native Artifactory, Releases UI, Feature Toggles, Left-Sidebar Admin Console, and Scheduled Hot Backups.</li>
+            <li><strong>v2.0.1-LTS / v2.0.0-LTS (Enterprise LTS)</strong> &mdash; <em>Active Support:</em> Nov 2026 &ndash; Nov 2028 | <em>Maintenance:</em> Nov 2028 &ndash; Nov 2029 | <em>EOL:</em> Nov 2029</li>
+            <li><strong>v2.1.0 &ndash; v3.x (Standard)</strong> &mdash; 6-month support window per minor version on the active feature track.</li>
+            <li><strong>v4.0.0-LTS (Next LTS)</strong> &mdash; Scheduled following conclusion of <code>v3.9.x</code> cycle.</li>
           </ul>
         </div>
 
@@ -5403,7 +5639,21 @@ sudo systemctl start progit</code><button class="copy-btn" onclick="copyCode(thi
         <p class="page-subtitle">Complete version release history for ProGit adhering to Semantic Versioning.</p>
 
         <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; margin: 1.5rem 0;">
-          <h2 style="margin-top: 0; color: var(--accent);">v2.0.1-LTS &amp; 2.0-LTS Maintenance Updates</h2>
+          <h2 style="margin-top: 0; color: var(--accent);">v3.8.0 &mdash; Actions CI/CD, Container Registry, Artifactory, Releases &amp; Scheduled Backups <span style="font-size: 0.8rem; background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 12px; margin-left: 8px;">LATEST</span></h2>
+          <p><strong>Release Date:</strong> December 14, 2026</p>
+          <ul>
+            <li><strong>Built-in ProGit Actions CI/CD Runner</strong>: Zero-agent workflow execution (<code>.progit/workflows/*.yml</code>) with host and Podman/Docker container runners, AES-256-GCM encrypted secrets, downloadable artifacts, starter templates (<code>quickstart</code>, <code>go-ci</code>, <code>java-ci</code>), <code>progit/deploy-pages@v1</code>, pure-Go <code>progit/ssh-deploy@v1</code>, <code>progit/container-deploy@v1</code>, <code>progit/k8s-deploy@v1</code>, and <code>progit/publish-package@v1</code>.</li>
+            <li><strong>OCI Container Registry (<code>/v2/</code>)</strong>: Docker &amp; Podman multi-arch image hosting, <code>/v2/token</code> Bearer auth, ephemeral <code>$PROGIT_JOB_TOKEN</code> CI push, GHCR-style pull snippets, per-owner retention policies, and blob GC.</li>
+            <li><strong>Native Artifactory (<code>/api/v1/packages/{owner}/...</code>)</strong>: Multi-format package repository supporting Generic, Maven 2, npm, PyPI, and Go Module Proxy (<code>GOPROXY</code>) backed by a unified SHA-256 deduplicated blob store (512 MiB cap) and blob GC.</li>
+            <li><strong>Registry &amp; Artifactory Feature Toggles</strong>: Independent runtime controls (<code>ENABLE_REGISTRY</code>, <code>ENABLE_ARTIFACTORY</code>) configurable in Web Installation Wizard, <code>conf/app.ini</code>, environment variables, and Admin Configuration.</li>
+            <li><strong>Redesigned Admin Console &amp; Storage / DB / Backups</strong>: Grouped sticky left sidebar (<strong>Platform</strong>, <strong>Management</strong>, <strong>Security &amp; Settings</strong>), subsystem storage telemetry, atomic <code>VACUUM INTO</code> hot <code>.tar.gz</code> snapshots with <code>manifest.json</code> SHA-256 verification, archive upload/download, point-in-time live restore, and scheduled backups with <code>keep_last</code> rotation.</li>
+            <li><strong>GitHub-Style Releases &amp; PR Cleanup Fix</strong>: Full <code>/{owner}/{repo}/releases</code> UI, <code>Tags | Releases</code> switcher, repository sidebar <code>Releases (Latest)</code> card, auto Git tag creation, multi-asset hosting, and persistent post-merge deleted branch status (<code>head_branch_exists</code>).</li>
+            <li><strong>Concurrency, File Explorer &amp; TLS Hardening</strong>: Bounded <code>gitCmdSem</code>/<code>gitRPCSem</code> concurrency, <code>PRAGMA wal_autocheckpoint=1000</code>, throttled token timestamp writes, GZIP <code>sync.Pool</code> compression, fast <code>tree_only</code>/bounded file explorer loading, <code>ROOT_URL</code> TLS SAN generation, and filtered client TLS handshake logging.</li>
+          </ul>
+        </div>
+
+        <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; margin: 1.5rem 0;">
+          <h2 style="margin-top: 0; color: var(--accent);">v2.0.1-LTS &amp; 2.0-LTS Maintenance Updates <span style="font-size: 0.8rem; background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 12px; margin-left: 8px;">LTS</span></h2>
           <p><strong>Updated:</strong> December 13, 2026</p>
           <ul>
             <li><strong>File Explorer Large-File &amp; Multi-Nested Directory Fixes</strong>: Added bounded streaming blob previews (<code>git cat-file -s</code> + 1 MB inline cap), 1 MB git blame safeguard, unquoted <code>tree_only</code> directory listing, parallelized tree/commit queries, chunked line and directory pagination, Prism syntax-highlight size caps, and proper URL path segment encoding/decoding across nested paths.</li>
@@ -5709,10 +5959,15 @@ sudo systemctl start progit</code><button class="copy-btn" onclick="copyCode(thi
       { id: 'feature-toolbox', title: 'Developer Toolbox (37 Utilities)', section: 'Features', desc: 'Suite of 37 developer productivity tools: Mermaid Live Editor with Full Page view, Regex library, Code Snippets, JSONPath, XPath, SQL/Stack trace explainers, Log analyzer, CSV viewer, and QR/Barcode generators.' },
       { id: 'feature-danger-zone', title: 'Danger Zone & Security Scoping', section: 'Features', desc: 'Visibility toggling, read-only archiving, ownership transfers, and collaborator assignee guards.' },
       { id: 'feature-search', title: 'Repository Search & Discovery', section: 'Features', desc: 'Real-time navbar autocomplete, keyboard shortcuts (/), Explore URL sync, and access control.' },
+      { id: 'feature-actions', title: 'ProGit Actions CI/CD Runner', section: 'Features Guide', desc: 'YAML workflows, host/container jobs, AES-256-GCM secrets, SSH/Container/K8s deploy actions.' },
+      { id: 'feature-registry', title: 'OCI Container Registry (/v2/)', section: 'Features Guide', desc: 'Docker and Podman multi-arch image hosting, Bearer auth, pull commands, and retention GC.' },
+      { id: 'feature-artifactory', title: 'Native Artifactory Package Registry', section: 'Features Guide', desc: 'Generic, Maven 2, npm, PyPI, and Go GOPROXY packages with SHA-256 blob deduplication.' },
+      { id: 'feature-releases', title: 'GitHub-Style Releases & Assets', section: 'Features Guide', desc: 'Versioned releases, auto Git tags, Markdown notes, asset downloads, and merged branch cleanup.' },
       { id: 'admin-setup', title: 'Super Admin Setup & CLI', section: 'Administration', desc: 'CLI user creation with progit admin create-user.' },
       { id: 'admin-users', title: 'User & Key Administration', section: 'Administration', desc: 'Account suspension, role promotion, and SSH public key management.' },
       { id: 'admin-repos', title: 'Repository Oversight & Danger Zone', section: 'Administration', desc: 'Global repository oversight and permanent disk cleanup.' },
       { id: 'admin-maintenance', title: 'WAL Maintenance & Telemetry', section: 'Administration', desc: 'Live Go runtime diagnostics and SQLite WAL checkpoints.' },
+      { id: 'admin-storage', title: 'Storage, Hot Backups, Restore & Toggles', section: 'Administration', desc: 'Left-sidebar Admin UI, disk breakdown, atomic tar.gz backups, restore, schedules, and feature toggles.' },
       { id: 'api-overview', title: 'REST API Overview & Auth', section: 'REST API', desc: 'Authentication via Bearer PATs, sessions, rate limiting, and /api/health.' },
       { id: 'api-users', title: 'Users, Tokens & SSH Keys API', section: 'REST API', desc: 'Endpoints for registration, login, profile updates, PATs, and SSH keys.' },
       { id: 'api-repos', title: 'Repositories & Branches API', section: 'REST API', desc: 'Endpoints for repository creation, stars, collaborators, and branch lifecycle.' },

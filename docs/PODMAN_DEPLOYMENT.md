@@ -12,22 +12,26 @@ Pre-built multi-architecture images and platform-specific artifacts are publicly
 
 | Registry Image / Tag | Architecture | Platform Description |
 | :--- | :--- | :--- |
-| `ghcr.io/sanjeevsenapati/progit:latest` | `linux/amd64` + `linux/arm64` | Multi-arch manifest (auto-selects native architecture) |
-| `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS` | `linux/amd64` + `linux/arm64` | Release 2.0.1-LTS multi-arch manifest |
-| `ghcr.io/sanjeevsenapati/progit:2.0-lts` | `linux/amd64` + `linux/arm64` | 2.0-LTS track multi-arch manifest |
-| `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS-linux-amd64` | `linux/amd64` | Standard x86_64 production Linux servers |
-| `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS-linux-arm64` | `linux/arm64` | ARM64 (Apple Silicon, AWS Graviton, Raspberry Pi) |
+| `ghcr.io/sanjeevsenapati/progit:latest` | `linux/amd64` + `linux/arm64` | Latest multi-arch manifest (`v3.8.0`, auto-selects native architecture) |
+| `ghcr.io/sanjeevsenapati/progit:3.8.0` | `linux/amd64` + `linux/arm64` | Release 3.8.0 multi-arch manifest (Actions CI/CD, Registry, Artifactory, Releases, Scheduled Backups) |
+| `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS` | `linux/amd64` + `linux/arm64` | Long-Term Support release 2.0.1-LTS multi-arch manifest |
+| `ghcr.io/sanjeevsenapati/progit:2.0-lts` | `linux/amd64` + `linux/arm64` | 2.0-LTS enterprise track multi-arch manifest |
+| `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS-linux-amd64` | `linux/amd64` | LTS x86_64 production Linux servers |
+| `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS-linux-arm64` | `linux/arm64` | LTS ARM64 (Apple Silicon, AWS Graviton, Raspberry Pi) |
 | `ghcr.io/sanjeevsenapati/progit:linux-amd64` | `linux/amd64` | Latest rolling AMD64 build |
 | `ghcr.io/sanjeevsenapati/progit:linux-arm64` | `linux/arm64` | Latest rolling ARM64 build |
 
 Pull the image directly:
 ```bash
-# Auto-detects architecture (AMD64 / ARM64)
+# Latest feature release (v3.8.0 — auto-detects AMD64 / ARM64)
 podman pull ghcr.io/sanjeevsenapati/progit:latest
+podman pull ghcr.io/sanjeevsenapati/progit:3.8.0
+
+# Enterprise Long-Term Support (2.0-LTS track)
 podman pull ghcr.io/sanjeevsenapati/progit:2.0.1-LTS
 podman pull ghcr.io/sanjeevsenapati/progit:2.0-lts
 
-# Or pull explicitly by architecture
+# Or pull explicitly by architecture (LTS)
 podman pull ghcr.io/sanjeevsenapati/progit:2.0.1-LTS-linux-amd64
 ```
 

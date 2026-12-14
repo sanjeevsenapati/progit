@@ -7,7 +7,13 @@ To maintain transactional consistency across the SQLite database and Git bare re
 2. The SQLite database is safely copied (using SQLite `.backup` API or online copy).
 3. The repository directory is archived.
 
-### Automated Backup Script
+### Built-in Web UI & API Hot Backups & Scheduled Retention (`v3.8.0+`)
+In ProGit `v3.8.0+`, Super Admins can manage backups directly from **Admin &rarr; Storage, DB & Backups** without SSHing into the host:
+1. **Live Telemetry**: View byte-level usage across Git repositories, SQLite DB + WAL, Container Registry, Artifactory, Actions Cache/Logs, and stored Backup Archives (`GET /api/v1/admin/storage`).
+2. **Atomic Hot Archives**: Click **Create Backup Archive Now** (`POST /api/v1/admin/backups`) to execute a non-blocking SQLite `VACUUM INTO` snapshot combined with repositories and optional Container Registry & Artifactory stores into a `.tar.gz` archive containing a SHA-256 verified `manifest.json`.
+3. **Scheduled Automatic Backups**: Configure periodic intervals, subsystem inclusion toggles, and automatic `keep_last` rotation pruning via **Scheduled Backups** (`PUT /api/v1/admin/backups/schedule`).
+
+### Automated CLI Backup Script (Container Hosts)
 Run:
 ```bash
 ./podman/backup.sh
@@ -18,7 +24,11 @@ This generates a timestamped tarball in `./backups/progit-backup-YYYYMMDD-HHMMSS
 
 ## 2. Disaster Recovery & Restore
 
-To restore from a backup:
+### Web UI / API Live Restore (`v3.8.0+`)
+Upload an external `.tar.gz` archive (`POST /api/v1/admin/backups/upload`) or select an existing archive in the **Backup Archives & Point-in-Time Restore** table and click **Restore**. ProGit verifies `manifest.json` SHA-256 digests before atomically replacing SQLite database, Git repositories, and archived registry/artifactory state.
+
+### CLI Script Restore
+To restore offline from a backup:
 ```bash
 ./podman/restore.sh ./backups/progit-backup-YYYYMMDD-HHMMSS.tar.gz
 ```

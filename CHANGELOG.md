@@ -7,9 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] - 2026-12-13
+## [3.8.0] - 2026-12-14
+
+### Major Feature & Platform Release
+ProGit `3.8.0` is the latest standard feature release expanding ProGit into a complete self-hosted DevOps, CI/CD, container registry, and artifact platform while preserving full backward compatibility with the `2.0-LTS` (`2.0.1-LTS` / `2.0.0-LTS`) maintenance track.
+
+### Added
+- **Built-in ProGit Actions CI/CD Runner (`internal/actions/`)**:
+  - Zero-agent workflow engine reading `.progit/workflows/*.yml` and `.github/workflows/*.yml`, triggered automatically on `push`, `pull_request`, or manual `workflow_dispatch`, with host execution and isolated `container: <image>` execution via Podman/Docker.
+  - Starter workflow templates (`quickstart`, `go-ci`, `java-ci`) and AES-256-GCM encrypted repository secrets (`POST/GET/DELETE /api/v1/repos/{owner}/{repo}/actions/secrets`), build artifacts upload/download (`/api/v1/repos/{owner}/{repo}/actions/artifacts/{artifactId}/download`), live log viewer, cancel, and re-run APIs.
+  - Built-in workflow actions: `actions/checkout`, `actions/upload-artifact`, `progit/deploy-pages@v1`, pure-Go `progit/ssh-deploy@v1` (also `progit/scp-deploy`, `progit/ansible-deploy` with file transfer, systemd rollout, and playbook execution), `progit/container-deploy@v1` (Docker/Podman/Compose), `progit/k8s-deploy@v1`, and `progit/publish-package@v1` (`progit/artifactory-push`, `progit/maven-deploy`).
+- **Built-in OCI Container Registry (`/v2/`, `internal/registry/`)**:
+  - Docker Registry HTTP API V2 & OCI Distribution Specification support for multi-architecture images pushed/pulled with `docker` or `podman`.
+  - Bearer token authentication (`/v2/token`) with ephemeral CI/CD job tokens (`$PROGIT_JOB_TOKEN`), `_catalog`, chunked & monolithic blob uploads, cross-repository blob mounts, digest pinning, GHCR-style `docker pull` / `podman pull` snippets in the web UI, per-owner retention policies (`GET/PUT /api/v1/registry/retention/{owner}`), and mark-and-sweep registry GC (`POST /api/v1/admin/registry/gc`).
+- **Native Artifactory (`/api/v1/packages/{owner}/...`, `internal/packages/`)**:
+  - Multi-format package & build artifact repository supporting **Generic** (`generic`), **Maven 2** (`maven` with `maven-metadata.xml`, `.pom`, `.sha1`, `.md5`, `.sha256`), **npm** (`npm` tarball & JSON metadata), **PyPI** (`pypi` `twine` upload & PEP 503 simple index), and **Go Module Proxy** (`go` `@v/list`, `.info`, `.mod`, `.zip`).
+  - Backed by a unified content-addressable SHA-256 blob store (`512 MiB` per-upload limit), web UI package browser (`/api/v1/artifacts/packages`), version management, and unreferenced blob GC (`POST /api/v1/admin/packages/gc`).
+- **Registry & Artifactory Runtime Feature Toggles**:
+  - Independent `ENABLE_REGISTRY` and `ENABLE_ARTIFACTORY` toggles (`conf/app.ini` `[features]`, `PROGIT_ENABLE_REGISTRY` / `PROGIT_ENABLE_ARTIFACTORY` env vars, initial Web Installation Wizard `/install`, and Admin Configuration `/api/v1/admin/config`), exposed dynamically via `GET /api/v1/features`.
+- **Redesigned Admin Console & Storage, DB, Hot Archive, Restore & Scheduled Backups (`internal/backup/`, `AdminStorageBackupPanel.tsx`)**:
+  - Sticky grouped left sidebar navigation in Administration: **Platform** (`System Overview`, `Storage, DB & Backups`), **Management** (`Users`, `Repositories`), and **Security & Settings** (`SSO / OIDC`, `Configuration`).
+  - Live subsystem footprint telemetry (`GET /api/v1/admin/storage`) across Git repositories, SQLite DB + WAL, Container Registry, Artifactory, Backup Archives, and Actions Cache & Logs.
+  - One-click atomic `.tar.gz` hot snapshots (`VACUUM INTO` + `manifest.json` SHA-256 verification), optional registry/artifactory inclusion, `.tar.gz` upload/download, point-in-time live restore (`POST /api/v1/admin/backups/{name}/restore`), and autonomous scheduled backups (`PUT /api/v1/admin/backups/schedule`) with configurable `keep_last` retention pruning.
+- **GitHub-Style Releases & Asset Distribution**:
+  - Dedicated `Releases` view (`/{owner}/{repo}/releases`) alongside `Tags | Releases` switcher and repository code right-sidebar `About` & `Releases` (`Latest` badge) card.
+  - Full Releases REST API (`GET/POST/PATCH/DELETE /api/v1/repos/{owner}/{repo}/releases`), automatic Git tag creation on release publish, Markdown release notes, and multi-asset upload/download/delete (`/api/v1/repos/{owner}/{repo}/releases/{id}/assets...`).
 
 ### Fixed
+- **Pull Request Post-Merge Deleted Branch Persistence**:
+  - Fixed merged PR banner in `PullDetail.tsx` and backend pull payload (`head_branch_exists`) so deleting a merged source branch immediately updates state and persists across page refreshes ("Branch deleted" instead of repeating "Delete branch").
 - **File Explorer Hang on Large Nested Files & Multi-Nested Directories**:
   - Added fast object-size inspection (`git cat-file -s`) and bounded streaming preview (`GetBlobWithLimit`: 1 MB cap, 256 KB UTF-8-safe preview) in `internal/git/git.go` and `handleGetBlob`, plus a 1 MB size cap in `GetBlame`.
   - Added `?tree_only=1` lightweight tree listing (`GetTreeEntries` omitting `-l`, with `-c core.quotePath=false`) and parallelized `GetTreeEntries`, `GetCommits`, and `CountCommits` in `handleGetTree`.
