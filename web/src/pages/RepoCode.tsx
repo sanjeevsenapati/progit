@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, Repository, RepoResponse, TreeEntry, Commit, RecentPush } from '../lib/api';
+import { api, Repository, RepoResponse, TreeEntry, Commit, RecentPush, Release } from '../lib/api';
 import { useAuth } from '../lib/theme';
 import { RepoNav } from '../components/RepoNav';
 import { MarkdownViewer } from '../components/MarkdownViewer';
@@ -25,7 +25,11 @@ import {
   DownloadCloud,
   Eye,
   Globe,
-  ExternalLink
+  ExternalLink,
+  Tag,
+  Star,
+  GitFork,
+  Package
 } from 'lucide-react';
 
 interface RepoCodeProps {
@@ -75,6 +79,8 @@ export const RepoCode: React.FC<RepoCodeProps> = ({ owner, repo: repoName, initi
   const [readme, setReadme] = useState<string | null>(null);
   const [latestCommit, setLatestCommit] = useState<Commit | null>(null);
   const [totalCommits, setTotalCommits] = useState<number>(0);
+  const [releases, setReleases] = useState<Release[]>([]);
+  const [tagsCount, setTagsCount] = useState<number>(() => cachedRepo?.tags?.length || 0);
   const [copiedSha, setCopiedSha] = useState(false);
   const [cloneHTTP, setCloneHTTP] = useState(() => cachedRepo?.clone_url_http || '');
   const [cloneSSH, setCloneSSH] = useState(() => cachedRepo?.clone_url_ssh || '');
@@ -149,6 +155,14 @@ export const RepoCode: React.FC<RepoCodeProps> = ({ owner, repo: repoName, initi
         setCanDownload(data.permissions ? data.permissions.download !== false : true);
         const branchList = data.branches || [];
         setBranches(branchList);
+        setTagsCount(data.tags?.length || 0);
+        if (!initialPath) {
+          api.listReleases(owner, repoName).then(rels => {
+            if (!controller.signal.aborted) {
+              setReleases(rels || []);
+            }
+          }).catch(() => {});
+        }
         const repoDefault = data.repository.default_branch || 'main';
         const branch =
           (initialBranch && branchList.includes(initialBranch) ? initialBranch : '') ||
@@ -814,7 +828,9 @@ export const RepoCode: React.FC<RepoCodeProps> = ({ owner, repo: repoName, initi
             </div>
           </div>
         ) : (
-          <div className="bg-white dark:bg-dark-surface rounded-xl border border-gray-200 dark:border-dark-border shadow-sm overflow-hidden">
+          <div className={!initialPath ? 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start' : ''}>
+            <div className={!initialPath ? 'lg:col-span-9 space-y-6' : 'space-y-6'}>
+              <div className="bg-white dark:bg-dark-surface rounded-xl border border-gray-200 dark:border-dark-border shadow-sm overflow-hidden">
             {/* Latest Commit Bar (GitHub Style) */}
             {latestCommit ? (
               <div className="px-4 py-3 bg-gray-50/90 dark:bg-dark-hover/40 border-b border-gray-200 dark:border-dark-border flex flex-col md:flex-row md:items-center justify-between gap-3 text-sm">
@@ -968,18 +984,130 @@ export const RepoCode: React.FC<RepoCodeProps> = ({ owner, repo: repoName, initi
               )}
             </div>
           </div>
-        )}
+              {readme && (
+                <div className="bg-white dark:bg-dark-surface rounded-xl border border-gray-200 dark:border-dark-border shadow-sm overflow-hidden">
+                  <div className="px-4 py-3 bg-gray-50/80 dark:bg-dark-hover/40 border-b border-gray-200 dark:border-dark-border flex items-center space-x-2 text-sm font-semibold text-gray-800 dark:text-white">
+                    <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>README.md</span>
+                  </div>
+                  <div className="p-6">
+                    <MarkdownViewer content={readme} />
+                  </div>
+                </div>
+              )}
+            </div>
 
-        {/* README.md Preview */}
-        {readme && (
-          <div className="bg-white dark:bg-dark-surface rounded-xl border border-gray-200 dark:border-dark-border shadow-sm overflow-hidden">
-            <div className="px-4 py-3 bg-gray-50/80 dark:bg-dark-hover/40 border-b border-gray-200 dark:border-dark-border flex items-center space-x-2 text-sm font-semibold text-gray-800 dark:text-white">
-              <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>README.md</span>
-            </div>
-            <div className="p-6">
-              <MarkdownViewer content={readme} />
-            </div>
+            {!initialPath && (() => {
+              const publishedReleases = releases.filter(r => !r.is_draft);
+              const latestRel = publishedReleases.find(r => !r.is_prerelease) || publishedReleases[0];
+              return (
+                <aside className="lg:col-span-3 space-y-4">
+                  {/* About Card */}
+                  <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4 shadow-xs space-y-3 text-xs">
+                    <h3 className="font-bold text-sm text-gray-900 dark:text-white">About</h3>
+                    <p className="text-gray-600 dark:text-dark-muted leading-relaxed">
+                      {repoData.description || 'No description, website, or topics provided.'}
+                    </p>
+                    {pagesURL && (
+                      <a
+                        href={pagesURL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center space-x-1.5 text-emerald-600 dark:text-emerald-400 font-semibold hover:underline truncate"
+                      >
+                        <Globe className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{pagesURL}</span>
+                      </a>
+                    )}
+                    <div className="pt-2 border-t border-gray-100 dark:border-dark-border space-y-1.5 text-gray-600 dark:text-dark-muted">
+                      <div className="flex items-center space-x-2">
+                        <Star className="w-3.5 h-3.5 text-amber-500" />
+                        <span><strong className="text-gray-900 dark:text-white">{repoData.num_stars}</strong> stars</span>
+                      </div>
+                      <div className="flex items-center space-x-2">
+                        <Eye className="w-3.5 h-3.5 text-gray-400" />
+                        <span><strong className="text-gray-900 dark:text-white">{repoData.num_watches}</strong> watching</span>
+                      </div>
+                      <div className="flex items-center space-x-2">
+                        <GitFork className="w-3.5 h-3.5 text-gray-400" />
+                        <span><strong className="text-gray-900 dark:text-white">{repoData.num_forks}</strong> forks</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Releases Card (GitHub Style) */}
+                  <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4 shadow-xs space-y-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <a
+                        href={`/${owner}/${repoName}/releases`}
+                        className="font-bold text-sm text-gray-900 dark:text-white hover:text-emerald-600 flex items-center space-x-1.5"
+                      >
+                        <span>Releases</span>
+                        {publishedReleases.length > 0 && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] bg-gray-100 dark:bg-dark-hover text-gray-700 dark:text-dark-text">
+                            {publishedReleases.length}
+                          </span>
+                        )}
+                      </a>
+                      <a
+                        href={`/${owner}/${repoName}/tags`}
+                        className="text-[11px] text-gray-500 hover:text-emerald-600 flex items-center space-x-1"
+                      >
+                        <Tag className="w-3 h-3" />
+                        <span>{tagsCount} tags</span>
+                      </a>
+                    </div>
+
+                    {latestRel ? (
+                      <div className="space-y-2">
+                        <a
+                          href={`/${owner}/${repoName}/releases/tag/${encodeURIComponent(latestRel.tag_name)}`}
+                          className="flex items-start space-x-2 group"
+                        >
+                          <Tag className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-gray-900 dark:text-white group-hover:text-emerald-600 truncate">
+                                {latestRel.title || latestRel.tag_name}
+                              </span>
+                              {!latestRel.is_prerelease && (
+                                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40">
+                                  Latest
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-gray-500 dark:text-dark-muted font-mono">
+                              {latestRel.tag_name} · {formatRelativeTime(latestRel.published_at || latestRel.created_at)}
+                            </div>
+                          </div>
+                        </a>
+                        {publishedReleases.length > 1 && (
+                          <a
+                            href={`/${owner}/${repoName}/releases`}
+                            className="inline-block text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                          >
+                            + {publishedReleases.length - 1} more releases
+                          </a>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <p className="text-gray-500 dark:text-dark-muted">No releases published</p>
+                        {canWrite && (
+                          <a
+                            href={`/${owner}/${repoName}/releases/new`}
+                            className="inline-flex items-center space-x-1 font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                          >
+                            <Package className="w-3.5 h-3.5" />
+                            <span>Create a new release</span>
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </aside>
+              );
+            })()}
           </div>
         )}
       </div>

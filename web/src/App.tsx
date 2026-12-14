@@ -16,6 +16,7 @@ import { Commits } from './pages/Commits';
 import { CommitDetail } from './pages/CommitDetail';
 import { Branches } from './pages/Branches';
 import { Tags } from './pages/Tags';
+import { Releases } from './pages/Releases';
 import { IssuesList } from './pages/IssuesList';
 import { NewIssue } from './pages/NewIssue';
 import { IssueDetail } from './pages/IssueDetail';
@@ -206,6 +207,16 @@ export const App: React.FC = () => {
 
       if (subAction === 'tags') {
         return <Tags owner={owner} repo={repo} />;
+      }
+
+      if (subAction === 'releases') {
+        if (segments[3] === 'new') {
+          return <Releases owner={owner} repo={repo} initialTab="releases" initialCompose={true} />;
+        }
+        if (segments[3] === 'tag' && segments[4]) {
+          return <Releases owner={owner} repo={repo} initialTab="releases" filterTag={decodeSegment(segments[4])} />;
+        }
+        return <Releases owner={owner} repo={repo} initialTab="releases" />;
       }
 
       if (subAction === 'issues') {

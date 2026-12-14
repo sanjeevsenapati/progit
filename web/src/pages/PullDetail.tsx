@@ -202,6 +202,7 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
       ]);
 
       setPull(p);
+      setBranchDeleted(Boolean(p.is_merged && p.head_branch_exists === false));
       setComments(cList || []);
       setReviews(revList || []);
       setReviewComments(revComments || []);
@@ -653,12 +654,24 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
                   <div>
                     <h4 className="font-bold text-gray-900 dark:text-white">Pull request merged and closed</h4>
                     <p className="text-gray-500 dark:text-dark-muted">
-                      The <span className="font-mono font-semibold text-purple-700 dark:text-purple-300">{pull.head_branch}</span> branch can now be safely deleted.
+                      {branchDeleted ? (
+                        <>
+                          The <span className="font-mono font-semibold text-purple-700 dark:text-purple-300">{pull.head_branch}</span> branch has been safely deleted.
+                        </>
+                      ) : pull.head_branch === pull.base_branch ? (
+                        <>
+                          Merged into <span className="font-mono font-semibold text-purple-700 dark:text-purple-300">{pull.base_branch}</span>.
+                        </>
+                      ) : (
+                        <>
+                          The <span className="font-mono font-semibold text-purple-700 dark:text-purple-300">{pull.head_branch}</span> branch can now be safely deleted.
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>
 
-                {pull.head_branch !== pull.base_branch && !branchDeleted && (
+                {canWriteRepo && pull.head_branch !== pull.base_branch && !branchDeleted && (
                   <button
                     type="button"
                     disabled={deletingBranch}
@@ -667,21 +680,32 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
                         setDeletingBranch(true);
                         await api.deleteBranch(owner, repoName, pull.head_branch);
                         setBranchDeleted(true);
-                        showToast(`Branch ${pull.head_branch} deleted successfully`);
+                        setPull(prev => (prev ? { ...prev, head_branch_exists: false } : prev));
+                        showToast(`Branch ${pull.head_branch} deleted successfully`, 'success');
                       } catch (err: any) {
-                        showToast(err.message || 'Failed to delete branch', 'error');
+                        const msg = err?.message || 'Failed to delete branch';
+                        if (msg.toLowerCase().includes('not found')) {
+                          setBranchDeleted(true);
+                          setPull(prev => (prev ? { ...prev, head_branch_exists: false } : prev));
+                          showToast(`Branch ${pull.head_branch} was already deleted`, 'success');
+                        } else {
+                          showToast(msg, 'error');
+                        }
                       } finally {
                         setDeletingBranch(false);
                       }
                     }}
-                    className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-dark-surface text-red-600 dark:text-red-400 font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors shadow-2xs shrink-0 cursor-pointer"
+                    className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-dark-surface text-red-600 dark:text-red-400 font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors shadow-2xs shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>{deletingBranch ? 'Deleting...' : 'Delete branch'}</span>
                   </button>
                 )}
                 {branchDeleted && (
-                  <span className="text-gray-400 dark:text-dark-muted italic">Branch deleted</span>
+                  <span className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-purple-100/80 dark:bg-purple-900/40 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 font-semibold shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Branch deleted</span>
+                  </span>
                 )}
               </div>
             )}

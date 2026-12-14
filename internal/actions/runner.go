@@ -20,6 +20,7 @@ import (
 	"progit.io/progit/internal/config"
 	"progit.io/progit/internal/database"
 	"progit.io/progit/internal/git"
+	"progit.io/progit/internal/packages"
 )
 
 const (
@@ -675,8 +676,17 @@ func runSingleStep(
 			lw.stopAndFlush(err)
 			return err
 
+		case strings.HasPrefix(usesLower, "progit/publish-package"),
+			strings.HasPrefix(usesLower, "progit/artifactory-push"),
+			strings.HasPrefix(usesLower, "progit/maven-deploy"):
+			lw := &liveStepLogger{stepID: stepRec.ID, secretValues: secretValues, stopCh: make(chan struct{})}
+			lw.startFlusher()
+			err := runPublishPackageAction(ctx, workDir, repo, run, step, ctxVars, secrets, lw)
+			lw.stopAndFlush(err)
+			return err
+
 		default:
-			msg := fmt.Sprintf("Unsupported external action %q — use a shell `run:` step or built-in action (actions/checkout, actions/upload-artifact, progit/deploy-pages, progit/ssh-deploy, progit/container-deploy, progit/k8s-deploy).\n", step.Uses)
+			msg := fmt.Sprintf("Unsupported external action %q — use a shell `run:` step or built-in action (actions/checkout, actions/upload-artifact, progit/deploy-pages, progit/ssh-deploy, progit/container-deploy, progit/k8s-deploy, progit/publish-package).\n", step.Uses)
 			_ = database.SetWorkflowStepLog(stepRec.ID, msg)
 			return fmt.Errorf("unsupported action: %s", step.Uses)
 		}
@@ -1098,30 +1108,37 @@ func buildExpressionContext(
 	secrets map[string]string,
 	progitRegistry, progitRegistryScheme, jobToken string,
 ) map[string]string {
+	pkgBase := fmt.Sprintf("%s://%s/api/v1/packages/%s", progitRegistryScheme, progitRegistry, repo.OwnerName)
 	m := map[string]string{
-		"CI":                    "true",
-		"PROGIT":                "true",
-		"PROGIT_OWNER":          repo.OwnerName,
-		"PROGIT_REPO":           repo.Name,
-		"PROGIT_REPOSITORY":     repo.OwnerName + "/" + repo.Name,
-		"PROGIT_SHA":            run.HeadSHA,
-		"PROGIT_REF":            "refs/heads/" + run.Branch,
-		"PROGIT_BRANCH":         run.Branch,
-		"PROGIT_EVENT":          run.Event,
-		"PROGIT_RUN_ID":         fmt.Sprintf("%d", run.ID),
-		"PROGIT_RUN_NUMBER":     fmt.Sprintf("%d", run.RunNumber),
-		"PROGIT_ACTOR":          run.Actor,
-		"PROGIT_REGISTRY":       progitRegistry,
-		"PROGIT_REGISTRY_SCHEME": progitRegistryScheme,
-		"PROGIT_JOB_TOKEN":      jobToken,
-		"GITHUB_SHA":            run.HeadSHA,
-		"GITHUB_REF":            "refs/heads/" + run.Branch,
-		"GITHUB_REF_NAME":       run.Branch,
-		"GITHUB_REPOSITORY":     repo.OwnerName + "/" + repo.Name,
-		"GITHUB_EVENT_NAME":     run.Event,
-		"GITHUB_RUN_ID":         fmt.Sprintf("%d", run.ID),
-		"GITHUB_RUN_NUMBER":     fmt.Sprintf("%d", run.RunNumber),
-		"GITHUB_ACTOR":          run.Actor,
+		"CI":                       "true",
+		"PROGIT":                   "true",
+		"PROGIT_OWNER":             repo.OwnerName,
+		"PROGIT_REPO":              repo.Name,
+		"PROGIT_REPOSITORY":        repo.OwnerName + "/" + repo.Name,
+		"PROGIT_SHA":               run.HeadSHA,
+		"PROGIT_REF":               "refs/heads/" + run.Branch,
+		"PROGIT_BRANCH":            run.Branch,
+		"PROGIT_EVENT":             run.Event,
+		"PROGIT_RUN_ID":            fmt.Sprintf("%d", run.ID),
+		"PROGIT_RUN_NUMBER":        fmt.Sprintf("%d", run.RunNumber),
+		"PROGIT_ACTOR":             run.Actor,
+		"PROGIT_REGISTRY":          progitRegistry,
+		"PROGIT_REGISTRY_SCHEME":   progitRegistryScheme,
+		"PROGIT_JOB_TOKEN":         jobToken,
+		"PROGIT_PACKAGES_BASE_URL": pkgBase,
+		"PROGIT_GENERIC_REPO_URL":  pkgBase + "/generic",
+		"PROGIT_MAVEN_REPO_URL":    pkgBase + "/maven",
+		"PROGIT_NPM_REGISTRY":      pkgBase + "/npm",
+		"PROGIT_PYPI_URL":          pkgBase + "/pypi/",
+		"PROGIT_GOPROXY":           pkgBase + "/go",
+		"GITHUB_SHA":               run.HeadSHA,
+		"GITHUB_REF":               "refs/heads/" + run.Branch,
+		"GITHUB_REF_NAME":          run.Branch,
+		"GITHUB_REPOSITORY":        repo.OwnerName + "/" + repo.Name,
+		"GITHUB_EVENT_NAME":        run.Event,
+		"GITHUB_RUN_ID":            fmt.Sprintf("%d", run.ID),
+		"GITHUB_RUN_NUMBER":        fmt.Sprintf("%d", run.RunNumber),
+		"GITHUB_ACTOR":             run.Actor,
 	}
 	for _, layer := range []map[string]string{wfEnv, jobEnv, stepEnv} {
 		for k, v := range layer {
@@ -1312,4 +1329,113 @@ func (l *liveStepLogger) stopAndFlush(runErr error) {
 		l.mu.Unlock()
 	}
 	l.flushSnapshot()
+}
+
+func runPublishPackageAction(
+	ctx context.Context,
+	workDir string,
+	repo *database.Repository,
+	run *database.WorkflowRun,
+	step *StepSpec,
+	ctxVars, secrets map[string]string,
+	lw *liveStepLogger,
+) error {
+	_ = ctx
+	rawPath := resolveWithExpr(step, "path", ctxVars, secrets)
+	if rawPath == "" {
+		rawPath = resolveWithExpr(step, "file", ctxVars, secrets)
+	}
+	if rawPath == "" {
+		return fmt.Errorf("progit/publish-package requires with.path (file or glob pattern)")
+	}
+
+	pkgType := resolveWithExpr(step, "type", ctxVars, secrets)
+	if pkgType == "" {
+		pkgType = resolveWithExpr(step, "ecosystem", ctxVars, secrets)
+	}
+	if pkgType == "" {
+		if strings.HasPrefix(strings.ToLower(step.Uses), "progit/maven-deploy") {
+			pkgType = packages.TypeMaven
+		} else {
+			pkgType = packages.TypeGeneric
+		}
+	}
+
+	pkgName := resolveWithExpr(step, "name", ctxVars, secrets)
+	if strings.HasPrefix(strings.ToLower(pkgName), strings.ToLower(repo.OwnerName)+"/") && !strings.HasPrefix(pkgName, "@") {
+		pkgName = pkgName[len(repo.OwnerName)+1:]
+	}
+	if pkgType == packages.TypeMaven || pkgType == "maven2" || pkgType == "mvn" {
+		groupID := resolveWithExpr(step, "group_id", ctxVars, secrets)
+		artifactID := resolveWithExpr(step, "artifact_id", ctxVars, secrets)
+		if groupID != "" && artifactID != "" {
+			pkgName = groupID + ":" + artifactID
+		}
+	}
+	if pkgName == "" {
+		pkgName = repo.Name
+	}
+
+	version := resolveWithExpr(step, "version", ctxVars, secrets)
+	if version == "" {
+		if len(run.HeadSHA) >= 7 {
+			version = fmt.Sprintf("0.0.%d-%s", run.RunNumber, run.HeadSHA[:7])
+		} else {
+			version = fmt.Sprintf("0.0.%d", run.RunNumber)
+		}
+	}
+
+	visibility := resolveWithExpr(step, "visibility", ctxVars, secrets)
+	description := resolveWithExpr(step, "description", ctxVars, secrets)
+	customFilename := resolveWithExpr(step, "filename", ctxVars, secrets)
+
+	pattern := filepath.Join(workDir, filepath.Clean(rawPath))
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return fmt.Errorf("invalid path pattern %q: %w", rawPath, err)
+	}
+	if len(matches) == 0 {
+		return fmt.Errorf("no package files matched %q", rawPath)
+	}
+
+	var filesToPublish []string
+	for _, m := range matches {
+		rel, relErr := filepath.Rel(workDir, m)
+		if relErr != nil || strings.HasPrefix(rel, "..") {
+			return fmt.Errorf("path %q escapes workspace bounds", m)
+		}
+		if fi, statErr := os.Stat(m); statErr == nil && !fi.IsDir() {
+			filesToPublish = append(filesToPublish, m)
+		}
+	}
+	if len(filesToPublish) == 0 {
+		return fmt.Errorf("matched paths contain no regular files for %q", rawPath)
+	}
+
+	cfg := currentConfig()
+	for _, fp := range filesToPublish {
+		fn := filepath.Base(fp)
+		if len(filesToPublish) == 1 && customFilename != "" {
+			fn = customFilename
+		}
+		pkg, ver, pf, pubErr := packages.PublishFromFile(cfg, packages.PublishInput{
+			OwnerName:     repo.OwnerName,
+			PkgType:       pkgType,
+			Name:          pkgName,
+			Version:       version,
+			Filename:      fn,
+			FilePath:      fp,
+			LinkedRepoID:  repo.ID,
+			CommitSHA:     run.HeadSHA,
+			WorkflowRunID: run.ID,
+			Visibility:    visibility,
+			Description:   description,
+		})
+		if pubErr != nil {
+			return pubErr
+		}
+		_, _ = fmt.Fprintf(lw, "Published %s [%s] v%s (%s, %d bytes, %s)\n",
+			pkg.FullName, pkg.PkgType, ver.Version, pf.Filename, pf.SizeBytes, pf.BlobDigest)
+	}
+	return nil
 }

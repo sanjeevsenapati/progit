@@ -423,3 +423,66 @@ func TestK8sManifestRenderAndImageQualify(t *testing.T) {
 		t.Fatalf("unexpected rendered bundle: %q", bundle)
 	}
 }
+
+func TestRunPublishPackageAction(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.Database.Path = filepath.Join(tmpDir, "progit.db")
+	cfg.Repository.Root = filepath.Join(tmpDir, "repos")
+	config.App = cfg
+
+	if err := database.Init(cfg); err != nil {
+		t.Fatalf("database.Init: %v", err)
+	}
+	defer database.DB.Close()
+
+	Start(cfg)
+	defer Stop()
+
+	owner, _ := database.CreateUser("ci_pkg_owner", "ci@example.com", "hash", "CI Owner", false)
+	repo, _ := database.CreateRepository(owner.ID, "billing-jar", "Maven service", true)
+	run, _ := database.CreateWorkflowRun(repo.ID, "Maven Build", ".progit/workflows/ci.yml", "push", "main", "deadbeef1234", "build jar", "ci_pkg_owner", 0)
+	_ = database.UpdateWorkflowRunStatus(run.ID, "running", "in_progress")
+
+	workDir := filepath.Join(tmpDir, "work")
+	_ = os.MkdirAll(filepath.Join(workDir, "target"), 0o755)
+	_ = os.WriteFile(filepath.Join(workDir, "target", "billing-1.0.jar"), []byte("COMPILED_JAR_BYTES"), 0o644)
+
+	jobRec, _ := database.CreateWorkflowJob(run.ID, repo.ID, "build", "Build")
+	stepRec, _ := database.CreateWorkflowStep(jobRec.ID, run.ID, 1, "Publish JAR", "progit/publish-package@v1")
+	lw := &liveStepLogger{stepID: stepRec.ID, stopCh: make(chan struct{})}
+	lw.startFlusher()
+
+	step := &StepSpec{
+		Uses: "progit/publish-package@v1",
+		With: map[string]string{
+			"type":        "maven",
+			"group_id":    "com.example",
+			"artifact_id": "billing",
+			"version":     "1.0.${{ github.run_number }}",
+			"path":        "target/*.jar",
+			"visibility":  "internal",
+		},
+	}
+	ctxVars := map[string]string{
+		"GITHUB_RUN_NUMBER": fmt.Sprintf("%d", run.RunNumber),
+	}
+	err := runPublishPackageAction(context.Background(), workDir, repo, run, step, ctxVars, nil, lw)
+	lw.stopAndFlush(err)
+	if err != nil {
+		t.Fatalf("runPublishPackageAction failed: %v", err)
+	}
+
+	pkg, err := database.GetPackageByKey("ci_pkg_owner", "maven", "com.example:billing")
+	if err != nil || pkg.Visibility != "internal" || pkg.LinkedRepoID != repo.ID {
+		t.Fatalf("unexpected created package: %+v err=%v", pkg, err)
+	}
+	vers, _ := database.ListPackageVersions(pkg.ID, true)
+	expectedVer := fmt.Sprintf("1.0.%d", run.RunNumber)
+	if len(vers) != 1 || vers[0].Version != expectedVer || vers[0].CommitSHA != "deadbeef1234" || vers[0].WorkflowRunID != run.ID {
+		t.Fatalf("unexpected package versions: %+v", vers)
+	}
+	if len(vers[0].Files) != 1 || vers[0].Files[0].Filename != "billing-1.0.jar" {
+		t.Fatalf("unexpected files: %+v", vers[0].Files)
+	}
+}

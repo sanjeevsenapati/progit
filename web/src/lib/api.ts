@@ -151,6 +151,7 @@ export interface PullRequest {
   base_repo_id: number;
   head_branch: string;
   base_branch: string;
+  head_branch_exists?: boolean;
   merge_base: string;
   is_merged: boolean;
   merged_at?: string;
@@ -601,9 +602,12 @@ export const api = {
   },
 
   async deleteBranch(owner: string, repo: string, branchName: string) {
-    return fetchJSON<{ message: string }>(`/api/v1/repos/${owner}/${repo}/branches/${encodeURIComponent(branchName)}`, {
+    const encoded = branchName.split('/').map(encodeURIComponent).join('/');
+    const res = await fetchJSON<{ message: string }>(`/api/v1/repos/${owner}/${repo}/branches/${encoded}`, {
       method: 'DELETE',
     });
+    this.clearRepoCache(owner, repo);
+    return res;
   },
 
   // Online File Operations
@@ -926,6 +930,8 @@ export const api = {
       database_path: string;
       repositories_path: string;
       ssh_port: number;
+      enable_registry?: boolean;
+      enable_artifactory?: boolean;
     }>('/api/v1/install/status');
   },
 
@@ -939,6 +945,8 @@ export const api = {
     admin_username: string;
     admin_email: string;
     admin_password: string;
+    enable_registry?: boolean;
+    enable_artifactory?: boolean;
   }) {
     return fetchJSON<{ message: string; token: string; user: User }>('/api/v1/install', {
       method: 'POST',
@@ -969,6 +977,8 @@ export const api = {
       default_branch: string;
       default_repo_max_creation_limit: number;
       default_org_max_creation_limit: number;
+      enable_registry?: boolean;
+      enable_artifactory?: boolean;
     }>('/api/v1/admin/stats');
   },
 
@@ -981,6 +991,8 @@ export const api = {
     default_branch?: string;
     default_repo_max_creation_limit?: number;
     default_org_max_creation_limit?: number;
+    enable_registry?: boolean;
+    enable_artifactory?: boolean;
   }) {
     return fetchJSON<{
       message: string;
@@ -992,6 +1004,8 @@ export const api = {
       default_branch?: string;
       default_repo_max_creation_limit?: number;
       default_org_max_creation_limit?: number;
+      enable_registry?: boolean;
+      enable_artifactory?: boolean;
     }>('/api/v1/admin/config', {
       method: 'PUT',
       body: JSON.stringify(config),
@@ -1411,7 +1425,13 @@ export const api = {
   },
 
   async getFeatures() {
-    return fetchJSON<{ messaging_enabled: boolean; toolbox_enabled?: boolean; toolbox_dns_enabled?: boolean }>('/api/v1/features');
+    return fetchJSON<{
+      messaging_enabled: boolean;
+      toolbox_enabled?: boolean;
+      toolbox_dns_enabled?: boolean;
+      registry_enabled?: boolean;
+      artifactory_enabled?: boolean;
+    }>('/api/v1/features');
   },
 
   async lookupToolboxDNS(name: string, type: string = 'ALL') {
@@ -1502,9 +1522,25 @@ export const api = {
     return fetchJSON<Release[]>(`/api/v1/repos/${owner}/${repo}/releases`);
   },
 
-  async createRelease(owner: string, repo: string, data: { tag_name: string; title: string; note: string; is_draft?: boolean; is_prerelease?: boolean }) {
+  async createRelease(
+    owner: string,
+    repo: string,
+    data: { tag_name: string; target?: string; title: string; note: string; is_draft?: boolean; is_prerelease?: boolean }
+  ) {
     return fetchJSON<Release>(`/api/v1/repos/${owner}/${repo}/releases`, {
       method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async updateRelease(
+    owner: string,
+    repo: string,
+    id: number,
+    data: { title: string; note: string; is_draft?: boolean; is_prerelease?: boolean }
+  ) {
+    return fetchJSON<Release>(`/api/v1/repos/${owner}/${repo}/releases/${id}`, {
+      method: 'PATCH',
       body: JSON.stringify(data),
     });
   },
@@ -1513,6 +1549,30 @@ export const api = {
     return fetchJSON<{ message: string }>(`/api/v1/repos/${owner}/${repo}/releases/${id}`, {
       method: 'DELETE',
     });
+  },
+
+  async uploadReleaseAsset(owner: string, repo: string, releaseId: number, file: File): Promise<ReleaseAsset> {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch(`/api/v1/repos/${owner}/${repo}/releases/${releaseId}/assets`, {
+      method: 'POST',
+      body: fd,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    return res.json();
+  },
+
+  async deleteReleaseAsset(owner: string, repo: string, releaseId: number, assetId: number) {
+    return fetchJSON<{ deleted: boolean }>(`/api/v1/repos/${owner}/${repo}/releases/${releaseId}/assets/${assetId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  getReleaseAssetDownloadUrl(owner: string, repo: string, releaseId: number, assetId: number) {
+    return `/api/v1/repos/${owner}/${repo}/releases/${releaseId}/assets/${assetId}/download`;
   },
 
   // Built-in CI/CD Actions & Repository Secrets
@@ -1632,6 +1692,105 @@ export const api = {
       method: 'POST',
     });
   },
+
+  // Built-in Package Artifactory (Generic / Maven / npm / PyPI / Go)
+  async listArtifactPackages(params?: { owner?: string; type?: string; repo?: string; q?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.owner) qs.set('owner', params.owner);
+    if (params?.type && params.type !== 'all') qs.set('type', params.type);
+    if (params?.repo) qs.set('repo', params.repo);
+    if (params?.q) qs.set('q', params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return fetchJSON<{ packages: ArtifactPackage[]; count: number }>(`/api/v1/artifacts/packages${suffix}`);
+  },
+
+  async getArtifactPackage(id: number) {
+    return fetchJSON<{
+      package: ArtifactPackage;
+      versions: ArtifactPackageVersion[];
+      linked_repo_name: string;
+      can_write: boolean;
+      can_admin: boolean;
+    }>(`/api/v1/artifacts/packages/${id}`);
+  },
+
+  async updateArtifactPackageVisibility(id: number, visibility: 'private' | 'internal' | 'public', linkedRepoId?: number) {
+    return fetchJSON<ArtifactPackage>(`/api/v1/artifacts/packages/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ visibility, linked_repo_id: linkedRepoId }),
+    });
+  },
+
+  async deleteArtifactPackage(id: number) {
+    return fetchJSON<{ deleted: boolean; gc?: PackageGCReport }>(`/api/v1/artifacts/packages/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async deleteArtifactPackageVersion(id: number, version: string) {
+    return fetchJSON<{ deleted: boolean; gc?: PackageGCReport }>(
+      `/api/v1/artifacts/packages/${id}/versions/${encodeURIComponent(version)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  async runAdminPackagesGC() {
+    return fetchJSON<PackageGCReport>('/api/v1/admin/packages/gc', {
+      method: 'POST',
+    });
+  },
+
+  // Admin Storage, Database, Hot Backup Archives & Restore
+  async getAdminStorage() {
+    return fetchJSON<AdminStorageReport>('/api/v1/admin/storage');
+  },
+
+  async createAdminBackup(opts?: { include_registry?: boolean; include_packages?: boolean; include_config?: boolean }) {
+    return fetchJSON<BackupEntry>('/api/v1/admin/backups', {
+      method: 'POST',
+      body: JSON.stringify(opts || { include_registry: true, include_packages: true, include_config: true }),
+    });
+  },
+
+  async uploadAdminBackup(file: File): Promise<BackupEntry> {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch('/api/v1/admin/backups/upload', {
+      method: 'POST',
+      body: fd,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    return res.json();
+  },
+
+  async deleteAdminBackup(name: string) {
+    return fetchJSON<{ deleted: boolean }>(`/api/v1/admin/backups/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async restoreAdminBackup(name: string) {
+    return fetchJSON<{ restored: boolean; filename: string; manifest?: BackupManifest }>(
+      `/api/v1/admin/backups/${encodeURIComponent(name)}/restore`,
+      { method: 'POST' }
+    );
+  },
+
+  async updateAdminBackupSchedule(schedule: {
+    enabled: boolean;
+    interval_hours: number;
+    keep_last: number;
+    include_registry: boolean;
+    include_packages: boolean;
+  }) {
+    return fetchJSON<BackupSchedule>('/api/v1/admin/backups/schedule', {
+      method: 'PUT',
+      body: JSON.stringify(schedule),
+    });
+  },
 };
 
 export interface ContainerTag {
@@ -1695,6 +1854,58 @@ export interface RegistryGCReport {
   blobs_removed: number;
   uploads_removed: number;
   bytes_reclaimed: number;
+}
+
+export interface ArtifactPackageFile {
+  id: number;
+  version_id: number;
+  filename: string;
+  blob_digest: string;
+  sha1: string;
+  md5: string;
+  content_type: string;
+  size_bytes: number;
+  download_count: number;
+  created_at: string;
+}
+
+export interface ArtifactPackageVersion {
+  id: number;
+  package_id: number;
+  version: string;
+  metadata_json: string;
+  total_size_bytes: number;
+  download_count: number;
+  commit_sha?: string;
+  workflow_run_id?: number;
+  file_count?: number;
+  files?: ArtifactPackageFile[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ArtifactPackage {
+  id: number;
+  owner_name: string;
+  pkg_type: 'generic' | 'maven' | 'npm' | 'pypi' | 'go' | string;
+  name: string;
+  full_name: string;
+  visibility: 'private' | 'internal' | 'public';
+  linked_repo_id: number;
+  description: string;
+  download_count: number;
+  version_count?: number;
+  latest_version?: string;
+  total_bytes?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PackageGCReport {
+  blobs_checked: number;
+  blobs_deleted: number;
+  bytes_freed: number;
+  duration_ms: number;
 }
 
 export interface ActionTemplate {
@@ -1913,5 +2124,63 @@ export interface AdminGitInspectResponse {
     has_wiki: boolean;
     wiki_size_bytes: number;
   };
+}
+
+export interface BackupManifest {
+  version: string;
+  created_at: string;
+  trigger: string;
+  db_sha256: string;
+  db_size_bytes: number;
+  repositories_count: number;
+  users_count: number;
+  includes_registry: boolean;
+  includes_packages: boolean;
+}
+
+export interface BackupEntry {
+  filename: string;
+  size_bytes: number;
+  created_at: string;
+  manifest?: BackupManifest;
+  verified: boolean;
+}
+
+export interface BackupSchedule {
+  enabled: boolean;
+  interval_hours: number;
+  keep_last: number;
+  include_registry: boolean;
+  include_packages: boolean;
+  last_run_at?: string;
+  next_run_at?: string;
+  last_status?: string;
+  last_archive?: string;
+}
+
+export interface AdminStorageReport {
+  data_root: string;
+  backups_dir: string;
+  database_path: string;
+  database_bytes: number;
+  wal_bytes: number;
+  shm_bytes: number;
+  database_journal_mode: string;
+  database_page_size: number;
+  database_page_count: number;
+  database_freelist: number;
+  repositories_path: string;
+  repositories_bytes: number;
+  repositories_files: number;
+  registry_bytes: number;
+  artifactory_bytes: number;
+  actions_bytes: number;
+  backups_bytes: number;
+  backups_count: number;
+  total_progit_bytes: number;
+  filesystem_total_bytes: number;
+  filesystem_free_bytes: number;
+  schedule: BackupSchedule;
+  backups: BackupEntry[];
 }
 

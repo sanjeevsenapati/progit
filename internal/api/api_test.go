@@ -19,6 +19,7 @@ import (
 
 	"progit.io/progit/internal/actions"
 	"progit.io/progit/internal/auth"
+	"progit.io/progit/internal/backup"
 	"progit.io/progit/internal/config"
 	"progit.io/progit/internal/database"
 	"progit.io/progit/internal/git"
@@ -4284,6 +4285,426 @@ func TestRegistryManagementAPIsAndRetention(t *testing.T) {
 	// 5. Delete container repository
 	if rr := doReq("DELETE", fmt.Sprintf("/api/v1/registry/repos/%d", crepo.ID), ownerTok, nil); rr.Code != http.StatusOK {
 		t.Fatalf("delete container repo failed: %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestArtifactPackageManagementAndGCAPI(t *testing.T) {
+	router, cleanup := setupTestRouter(t)
+	defer cleanup()
+
+	passHash, _ := auth.HashPassword("StrongPass123!")
+	owner, _ := database.CreateUser("art_owner", "art_owner@example.com", passHash, "Owner", false)
+	stranger, _ := database.CreateUser("art_stranger", "art_stranger@example.com", passHash, "Stranger", false)
+	admin, _ := database.CreateUser("art_admin", "art_admin@example.com", passHash, "Admin", true)
+
+	ownerTok := "pgt_art_owner"
+	strangerTok := "pgt_art_stranger"
+	adminTok := "pgt_art_admin"
+	_, _ = database.CreateAccessToken(owner.ID, "tok", ownerTok, "repo,user")
+	_, _ = database.CreateAccessToken(stranger.ID, "tok", strangerTok, "repo,user")
+	_, _ = database.CreateAccessToken(admin.ID, "tok", adminTok, "repo,user,admin")
+
+	_, _ = database.CreateRepository(owner.ID, "payments-api", "Private Java API", true)
+
+	doReq := func(method, path, token string, body any) *httptest.ResponseRecorder {
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Upload a Maven JAR via protocol endpoint
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/packages/art_owner/maven/com/acme/payments-api/2.0.1/payments-api-2.0.1.jar", strings.NewReader("JAR_PAYLOAD_201"))
+	putReq.Header.Set("Authorization", "Bearer "+ownerTok)
+	putRec := httptest.NewRecorder()
+	router.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusCreated {
+		t.Fatalf("protocol Maven PUT failed: %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	// List packages: hidden from stranger while private, visible to owner
+	if rr := doReq("GET", "/api/v1/artifacts/packages?owner=art_owner", strangerTok, nil); rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "payments-api") {
+		t.Fatalf("private package leaked to stranger: %d %s", rr.Code, rr.Body.String())
+	}
+	rrOwnerList := doReq("GET", "/api/v1/artifacts/packages?owner=art_owner&type=maven&q=payments", ownerTok, nil)
+	if rrOwnerList.Code != http.StatusOK || !strings.Contains(rrOwnerList.Body.String(), "com.acme:payments-api") {
+		t.Fatalf("expected owner to list maven package, got %d %s", rrOwnerList.Code, rrOwnerList.Body.String())
+	}
+
+	var listResp struct {
+		Packages []database.Package `json:"packages"`
+	}
+	_ = json.Unmarshal(rrOwnerList.Body.Bytes(), &listResp)
+	pkgID := listResp.Packages[0].ID
+
+	// Update visibility to internal -> logged-in stranger can read, anonymous cannot
+	if rr := doReq("PATCH", fmt.Sprintf("/api/v1/artifacts/packages/%d", pkgID), ownerTok, map[string]string{"visibility": "internal"}); rr.Code != http.StatusOK {
+		t.Fatalf("update visibility failed: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq("GET", fmt.Sprintf("/api/v1/artifacts/packages/%d", pkgID), strangerTok, nil); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "payments-api-2.0.1.jar") {
+		t.Fatalf("expected logged-in user to view internal package, got %d %s", rr.Code, rr.Body.String())
+	}
+
+	// Delete version & trigger Admin Packages GC
+	if rr := doReq("DELETE", fmt.Sprintf("/api/v1/artifacts/packages/%d/versions/2.0.1", pkgID), ownerTok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("delete version failed: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq("POST", "/api/v1/admin/packages/gc", strangerTok, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin package GC, got %d", rr.Code)
+	}
+	if rr := doReq("POST", "/api/v1/admin/packages/gc", adminTok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("admin package GC failed: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq("DELETE", fmt.Sprintf("/api/v1/artifacts/packages/%d", pkgID), ownerTok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("delete package failed: %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestRegistryAndArtifactoryFeatureToggles(t *testing.T) {
+	router, cleanup := setupTestRouter(t)
+	defer cleanup()
+
+	doReq := func(method, path, token string, body any) *httptest.ResponseRecorder {
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Before installation, install status exposes enable_registry & enable_artifactory
+	rrStatus := doReq("GET", "/api/v1/install/status", "", nil)
+	if rrStatus.Code != http.StatusOK || !strings.Contains(rrStatus.Body.String(), `"enable_registry":true`) || !strings.Contains(rrStatus.Body.String(), `"enable_artifactory":true`) {
+		t.Fatalf("expected install status to expose registry/artifactory toggles, got %d %s", rrStatus.Code, rrStatus.Body.String())
+	}
+
+	// 2. Install with Registry disabled and Artifactory enabled
+	rrInstall := doReq("POST", "/api/v1/install", "", map[string]any{
+		"app_name":           "ProGit",
+		"domain":             "localhost",
+		"http_port":          3000,
+		"protocol":           "http",
+		"root_url":           "http://localhost:3000/",
+		"admin_username":     "toggleadmin",
+		"admin_email":        "toggleadmin@example.com",
+		"admin_password":     "TogglePass123!",
+		"enable_registry":    false,
+		"enable_artifactory": true,
+	})
+	if rrInstall.Code != http.StatusOK {
+		t.Fatalf("install failed: %d %s", rrInstall.Code, rrInstall.Body.String())
+	}
+	adminUser, err := database.GetUserByUsername("toggleadmin")
+	if err != nil {
+		t.Fatalf("GetUserByUsername: %v", err)
+	}
+	adminTok := "pgt_toggle_admin"
+	_, _ = database.CreateAccessToken(adminUser.ID, "tok", adminTok, "repo,user,admin")
+
+	// 3. Features endpoint reflects registry_enabled=false, artifactory_enabled=true
+	rrFeat := doReq("GET", "/api/v1/features", "", nil)
+	if rrFeat.Code != http.StatusOK || !strings.Contains(rrFeat.Body.String(), `"registry_enabled":false`) || !strings.Contains(rrFeat.Body.String(), `"artifactory_enabled":true`) {
+		t.Fatalf("unexpected /api/v1/features: %d %s", rrFeat.Code, rrFeat.Body.String())
+	}
+
+	// Registry API returns 403 while disabled; Artifactory works
+	if rr := doReq("GET", "/api/v1/registry/images", adminTok, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when registry disabled, got %d", rr.Code)
+	}
+	if rr := doReq("GET", "/api/v1/artifacts/packages", adminTok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 for artifactory when enabled, got %d %s", rr.Code, rr.Body.String())
+	}
+
+	// 4. Re-enable Registry and disable Artifactory via Admin Settings API
+	rrCfg := doReq("PUT", "/api/v1/admin/config", adminTok, map[string]any{
+		"enable_registry":    true,
+		"enable_artifactory": false,
+	})
+	if rrCfg.Code != http.StatusOK || !strings.Contains(rrCfg.Body.String(), `"enable_registry":true`) || !strings.Contains(rrCfg.Body.String(), `"enable_artifactory":false`) {
+		t.Fatalf("unexpected updateAdminConfig response: %d %s", rrCfg.Code, rrCfg.Body.String())
+	}
+
+	if rr := doReq("GET", "/api/v1/registry/images", adminTok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 for registry after re-enabling, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq("GET", "/api/v1/artifacts/packages", adminTok, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for artifactory when disabled, got %d", rr.Code)
+	}
+	if rr := doReq("POST", "/api/v1/admin/packages/gc", adminTok, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for artifactory GC when disabled, got %d", rr.Code)
+	}
+}
+
+func TestAdminStorageBackupArchiveAndRestoreAPI(t *testing.T) {
+	router, cleanup := setupTestRouter(t)
+	defer cleanup()
+
+	passHash, _ := auth.HashPassword("StrongPass123!")
+	adminUser, _ := database.CreateUser("bk_api_admin", "bkadmin@example.com", passHash, "Backup Admin", true)
+	nonAdmin, _ := database.CreateUser("bk_api_user", "bkuser@example.com", passHash, "Regular", false)
+	adminTok := "pgt_bk_api_admin"
+	userTok := "pgt_bk_api_user"
+	_, _ = database.CreateAccessToken(adminUser.ID, "tok", adminTok, "repo,user,admin")
+	_, _ = database.CreateAccessToken(nonAdmin.ID, "tok", userTok, "repo,user")
+
+	doReq := func(method, path, token string, body any) *httptest.ResponseRecorder {
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Non-admin blocked
+	if rr := doReq("GET", "/api/v1/admin/storage", userTok, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin storage inspect, got %d", rr.Code)
+	}
+
+	// Create backup archive
+	rrCreate := doReq("POST", "/api/v1/admin/backups", adminTok, map[string]bool{
+		"include_registry": true,
+		"include_packages": true,
+	})
+	if rrCreate.Code != http.StatusCreated {
+		t.Fatalf("create backup failed: %d %s", rrCreate.Code, rrCreate.Body.String())
+	}
+	var created backup.BackupEntry
+	_ = json.Unmarshal(rrCreate.Body.Bytes(), &created)
+	if !created.Verified || created.Filename == "" {
+		t.Fatalf("expected verified backup entry, got %+v", created)
+	}
+
+	// Download archive
+	rrDl := doReq("GET", "/api/v1/admin/backups/"+created.Filename+"/download", adminTok, nil)
+	if rrDl.Code != http.StatusOK || rrDl.Body.Len() == 0 {
+		t.Fatalf("download backup failed: %d len=%d", rrDl.Code, rrDl.Body.Len())
+	}
+	dlBytes := rrDl.Body.Bytes()
+
+	// Upload archive under new valid name
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("file", "uploaded-snapshot.tar.gz")
+	_, _ = fw.Write(dlBytes)
+	_ = mw.Close()
+	upReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/backups/upload", &buf)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upReq.Header.Set("Authorization", "Bearer "+adminTok)
+	upRec := httptest.NewRecorder()
+	router.ServeHTTP(upRec, upReq)
+	if upRec.Code != http.StatusCreated {
+		t.Fatalf("upload backup failed: %d %s", upRec.Code, upRec.Body.String())
+	}
+
+	// Schedule update
+	rrSched := doReq("PUT", "/api/v1/admin/backups/schedule", adminTok, map[string]any{
+		"enabled":          true,
+		"interval_hours":   12,
+		"keep_last":        5,
+		"include_registry": true,
+		"include_packages": true,
+	})
+	if rrSched.Code != http.StatusOK || !strings.Contains(rrSched.Body.String(), `"interval_hours":12`) {
+		t.Fatalf("update schedule failed: %d %s", rrSched.Code, rrSched.Body.String())
+	}
+
+	// Live restore from uploaded snapshot after adding another user
+	_, _ = database.CreateUser("transient_user", "tr@example.com", passHash, "Transient", false)
+	if rr := doReq("POST", "/api/v1/admin/backups/uploaded-snapshot.tar.gz/restore", adminTok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("restore backup failed: %d %s", rr.Code, rr.Body.String())
+	}
+	cnt, _ := database.CountUsers()
+	if cnt != 2 {
+		t.Fatalf("expected restored DB user count=2, got %d", cnt)
+	}
+
+	// Inspect storage telemetry & delete uploaded archive
+	if rr := doReq("GET", "/api/v1/admin/storage", adminTok, nil); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "database_journal_mode") {
+		t.Fatalf("admin storage report unexpected: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq("DELETE", "/api/v1/admin/backups/uploaded-snapshot.tar.gz", adminTok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("delete uploaded backup failed: %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestReleaseCreateAutoTagUpdateAndDeleteAsset(t *testing.T) {
+	router, cleanup := setupTestRouter(t)
+	defer cleanup()
+
+	passHash, _ := auth.HashPassword("StrongPass123!")
+	owner, _ := database.CreateUser("rel_owner", "rel@example.com", passHash, "Release Owner", false)
+	tok := "pgt_rel_owner"
+	_, _ = database.CreateAccessToken(owner.ID, "tok", tok, "repo,user")
+
+	doReq := func(method, path, token string, body any) *httptest.ResponseRecorder {
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rr := doReq("POST", "/api/v1/repos", tok, map[string]any{"name": "release-app", "auto_init": true}); rr.Code != http.StatusCreated {
+		t.Fatalf("create repo failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// Publish release with brand new tag v1.0.0 -> should create Git tag automatically
+	rrPub := doReq("POST", "/api/v1/repos/rel_owner/release-app/releases", tok, map[string]any{
+		"tag_name":      "v1.0.0",
+		"target":        "main",
+		"title":         "Initial Release",
+		"note":          "## Changes\n- First release",
+		"is_draft":      false,
+		"is_prerelease": false,
+	})
+	if rrPub.Code != http.StatusCreated {
+		t.Fatalf("create release failed: %d %s", rrPub.Code, rrPub.Body.String())
+	}
+	var rel database.Release
+	_ = json.Unmarshal(rrPub.Body.Bytes(), &rel)
+
+	rrTags := doReq("GET", "/api/v1/repos/rel_owner/release-app/tags", tok, nil)
+	if rrTags.Code != http.StatusOK || !strings.Contains(rrTags.Body.String(), "v1.0.0") {
+		t.Fatalf("expected auto-created git tag v1.0.0, got %d %s", rrTags.Code, rrTags.Body.String())
+	}
+
+	// Upload asset & verify download
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("file", "release-app.jar")
+	_, _ = fw.Write([]byte("JAR_ASSET_CONTENT"))
+	_ = mw.Close()
+	upReq := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/repos/rel_owner/release-app/releases/%d/assets", rel.ID), &buf)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upReq.Header.Set("Authorization", "Bearer "+tok)
+	upRec := httptest.NewRecorder()
+	router.ServeHTTP(upRec, upReq)
+	if upRec.Code != http.StatusCreated {
+		t.Fatalf("upload asset failed: %d %s", upRec.Code, upRec.Body.String())
+	}
+	var asset database.ReleaseAsset
+	_ = json.Unmarshal(upRec.Body.Bytes(), &asset)
+
+	// Edit release title & delete asset
+	rrEdit := doReq("PATCH", fmt.Sprintf("/api/v1/repos/rel_owner/release-app/releases/%d", rel.ID), tok, map[string]any{
+		"title":         "Initial Release v1.0.0",
+		"note":          "Updated notes",
+		"is_draft":      false,
+		"is_prerelease": true,
+	})
+	if rrEdit.Code != http.StatusOK || !strings.Contains(rrEdit.Body.String(), "Initial Release v1.0.0") {
+		t.Fatalf("patch release failed: %d %s", rrEdit.Code, rrEdit.Body.String())
+	}
+	if rrDelA := doReq("DELETE", fmt.Sprintf("/api/v1/repos/rel_owner/release-app/releases/%d/assets/%d", rel.ID, asset.ID), tok, nil); rrDelA.Code != http.StatusOK {
+		t.Fatalf("delete asset failed: %d %s", rrDelA.Code, rrDelA.Body.String())
+	}
+}
+
+func TestPullRequestHeadBranchExistsState(t *testing.T) {
+	router, cleanup := setupTestRouter(t)
+	defer cleanup()
+
+	passHash, _ := auth.HashPassword("StrongPass123!")
+	owner, _ := database.CreateUser("pr_del_owner", "prdel@example.com", passHash, "PR Owner", false)
+	tok := "pgt_pr_del_owner"
+	_, _ = database.CreateAccessToken(owner.ID, "tok", tok, "repo,user")
+
+	doReq := func(method, path, token string, body any) *httptest.ResponseRecorder {
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rr := doReq("POST", "/api/v1/repos", tok, map[string]any{"name": "pr-branch-test", "auto_init": true}); rr.Code != http.StatusCreated {
+		t.Fatalf("create repo failed: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq("POST", "/api/v1/repos/pr_del_owner/pr-branch-test/contents/note.txt", tok, map[string]any{
+		"branch":     "main",
+		"new_branch": "feature-patch-1",
+		"content":    "hello PR\n",
+		"message":    "Add note on feature branch",
+	}); rr.Code != http.StatusOK && rr.Code != http.StatusCreated {
+		t.Fatalf("create commit on feature branch failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	if rr := doReq("POST", "/api/v1/repos/pr_del_owner/pr-branch-test/pulls", tok, map[string]any{
+		"title":       "Merge feature-patch-1",
+		"head_branch": "feature-patch-1",
+		"base_branch": "main",
+	}); rr.Code != http.StatusCreated {
+		t.Fatalf("create PR failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// Before merge & branch deletion: head_branch_exists must be true
+	if rr := doReq("GET", "/api/v1/repos/pr_del_owner/pr-branch-test/pulls/1", tok, nil); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"head_branch_exists":true`) {
+		t.Fatalf("expected head_branch_exists=true, got %d %s", rr.Code, rr.Body.String())
+	}
+
+	// Merge PR, then delete feature-patch-1
+	if rr := doReq("POST", "/api/v1/repos/pr_del_owner/pr-branch-test/pulls/1/merge", tok, map[string]string{"style": "merge"}); rr.Code != http.StatusOK {
+		t.Fatalf("merge PR failed: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq("DELETE", "/api/v1/repos/pr_del_owner/pr-branch-test/branches/feature-patch-1", tok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("delete branch failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// After deletion: GET /pulls/1 must persist head_branch_exists=false
+	rrAfter := doReq("GET", "/api/v1/repos/pr_del_owner/pr-branch-test/pulls/1", tok, nil)
+	if rrAfter.Code != http.StatusOK || !strings.Contains(rrAfter.Body.String(), `"head_branch_exists":false`) || !strings.Contains(rrAfter.Body.String(), `"is_merged":true`) {
+		t.Fatalf("expected is_merged=true & head_branch_exists=false after deleting branch, got %d %s", rrAfter.Code, rrAfter.Body.String())
 	}
 }
 

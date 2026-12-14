@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, User, Repository, Activity, Organization } from '../lib/api';
 import { Packages } from './Packages';
 import { useAuth } from '../lib/theme';
+import { usePlatformFeatures } from '../lib/useFeatures';
 import { OrgView } from './OrgView';
 import { showToast } from '../components/ModalDialog';
 import { 
@@ -60,6 +61,9 @@ function guessLanguage(name: string, desc: string): string {
 
 export const UserProfile: React.FC<UserProfileProps> = ({ username }) => {
   const { user: currentUser } = useAuth();
+  const { registryEnabled, artifactoryEnabled } = usePlatformFeatures();
+  const showPackagesTab = registryEnabled || artifactoryEnabled;
+  const packagesTabLabel = !registryEnabled && artifactoryEnabled ? 'Artifactory' : 'Packages';
   const isSelf = currentUser && currentUser.username === username;
   const [profile, setProfile] = useState<User | null>(() => (isSelf ? currentUser : null));
   const [repos, setRepos] = useState<Repository[]>([]);
@@ -256,17 +260,19 @@ export const UserProfile: React.FC<UserProfileProps> = ({ username }) => {
               </span>
             </button>
 
-            <button
-              onClick={() => setActiveTab('packages')}
-              className={`flex items-center space-x-2 py-3 px-3 border-b-2 transition-colors whitespace-nowrap ${
-                activeTab === 'packages'
-                  ? 'border-emerald-500 text-gray-900 dark:text-white font-semibold'
-                  : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
-              }`}
-            >
-              <Package className="w-4 h-4 text-gray-400" />
-              <span>Packages</span>
-            </button>
+            {showPackagesTab && (
+              <button
+                onClick={() => setActiveTab('packages')}
+                className={`flex items-center space-x-2 py-3 px-3 border-b-2 transition-colors whitespace-nowrap ${
+                  activeTab === 'packages'
+                    ? 'border-emerald-500 text-gray-900 dark:text-white font-semibold'
+                    : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
+                }`}
+              >
+                <Package className="w-4 h-4 text-gray-400" />
+                <span>{packagesTabLabel}</span>
+              </button>
+            )}
 
             <button
               onClick={() => setActiveTab('starred')}

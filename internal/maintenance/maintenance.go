@@ -15,6 +15,7 @@ import (
 	"progit.io/progit/internal/database"
 	"progit.io/progit/internal/git"
 	"progit.io/progit/internal/metrics"
+	"progit.io/progit/internal/packages"
 	"progit.io/progit/internal/registry"
 )
 
@@ -163,6 +164,7 @@ func RunOnce(cfg *config.Config) (*Report, error) {
 
 	report.DurationMs = time.Since(start).Milliseconds()
 	_, _ = registry.RunGarbageCollection(cfg, false)
+	_, _ = packages.RunPackageGarbageCollection(cfg)
 	return report, nil
 }
 

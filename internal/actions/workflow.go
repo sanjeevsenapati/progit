@@ -970,5 +970,34 @@ jobs:
             -d "{\"repo\":\"$PROGIT_OWNER/$PROGIT_REPO\",\"sha\":\"$PROGIT_SHA\",\"branch\":\"$PROGIT_BRANCH\"}"
 `,
 		},
+		{
+			ID:          "maven-artifactory",
+			Name:        "Java Maven Build & Publish to ProGit Artifactory",
+			Category:    "Packages",
+			Description: "Builds a Maven JAR inside maven:3.9-eclipse-temurin-17 and publishes the versioned artifact to ProGit's built-in Package Artifactory.",
+			Filename:    ".progit/workflows/maven-artifactory.yml",
+			Content: `name: Maven Build & Artifactory Publish
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-publish:
+    name: Maven Build & Publish Package
+    container: maven:3.9-eclipse-temurin-17
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Build & test with Maven
+        run: mvn -B test package
+      - name: Publish JAR to ProGit Artifactory
+        uses: progit/publish-package@v1
+        with:
+          type: generic
+          version: 1.0.${{ github.run_number }}
+          path: target/*.jar
+`,
+		},
 	}
 }

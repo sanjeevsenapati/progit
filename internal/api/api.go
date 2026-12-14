@@ -25,17 +25,19 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 	"progit.io/progit/internal/actions"
 	"progit.io/progit/internal/auth"
+	"progit.io/progit/internal/backup"
 	"progit.io/progit/internal/config"
 	"progit.io/progit/internal/database"
 	"progit.io/progit/internal/git"
 	"progit.io/progit/internal/maintenance"
 	"progit.io/progit/internal/metrics"
+	"progit.io/progit/internal/packages"
 	"progit.io/progit/internal/registry"
 )
 
 var (
 	startTime = time.Now()
-	Version   = "2.0.1-LTS"
+	Version   = "3.8.0"
 )
 
 type ipRateLimiter struct {
@@ -205,7 +207,7 @@ func shouldSkipGzipPath(req *http.Request) bool {
 	if strings.HasSuffix(p, ".git") || strings.Contains(p, ".git/") || strings.HasPrefix(p, "/pages/") {
 		return true
 	}
-	if strings.HasSuffix(p, "/raw") || strings.Contains(p, "/raw/") || strings.Contains(p, "/archive/") || strings.Contains(p, "/releases/") {
+	if strings.HasSuffix(p, "/raw") || strings.Contains(p, "/raw/") || strings.Contains(p, "/archive/") || strings.Contains(p, "/releases/") || strings.HasPrefix(p, "/api/v1/packages/") || strings.HasPrefix(p, "/api/v1/admin/backups/") {
 		return true
 	}
 	return false
@@ -389,11 +391,27 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
+	// Feature gates for optional Container Registry and Artifactory subsystems
+	if !r.cfg.Features.EnableRegistry && (strings.HasPrefix(req.URL.Path, "/api/v1/registry/") || req.URL.Path == "/api/v1/admin/registry/gc") {
+		jsonError(w, http.StatusForbidden, "OCI Container Registry feature is disabled by administrator")
+		return
+	}
+	if !r.cfg.Features.EnableArtifactory && (strings.HasPrefix(req.URL.Path, "/api/v1/packages/") || strings.HasPrefix(req.URL.Path, "/api/v1/artifacts/") || req.URL.Path == "/api/v1/admin/packages/gc") {
+		jsonError(w, http.StatusForbidden, "Artifactory feature is disabled by administrator")
+		return
+	}
+
 	// Bounded body reader for API requests to mitigate memory exhaustion DoS
 	if strings.HasPrefix(req.URL.Path, "/api/") && req.Method != http.MethodGet && req.Method != http.MethodHead && req.Method != http.MethodOptions {
 		maxBody := int64(10 * 1024 * 1024) // 10MB default for JSON API bodies
 		if strings.Contains(req.URL.Path, "/contents/upload") || strings.Contains(req.URL.Path, "/releases/") {
 			maxBody = 64 * 1024 * 1024 // 64MB for file uploads
+		}
+		if strings.HasPrefix(req.URL.Path, "/api/v1/packages/") {
+			maxBody = packages.MaxPackageUploadBytes // 512MB for artifact package uploads
+		}
+		if req.URL.Path == "/api/v1/admin/backups/upload" {
+			maxBody = 2 * 1024 * 1024 * 1024 // 2GB for backup restore archive upload
 		}
 		req.Body = http.MaxBytesReader(w, req.Body, maxBody)
 	}
@@ -486,8 +504,10 @@ func (r *Router) registerRoutes() {
 	// Releases & Assets (P3)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/releases", r.handleListReleases)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/releases", r.handleCreateRelease)
+	r.mux.HandleFunc("PATCH /api/v1/repos/{owner}/{repo}/releases/{id}", r.handleUpdateRelease)
 	r.mux.HandleFunc("DELETE /api/v1/repos/{owner}/{repo}/releases/{id}", r.handleDeleteRelease)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/releases/{id}/assets", r.handleUploadReleaseAsset)
+	r.mux.HandleFunc("DELETE /api/v1/repos/{owner}/{repo}/releases/{id}/assets/{asset_id}", r.handleDeleteReleaseAsset)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/releases/{id}/assets/{asset_id}/download", r.handleDownloadReleaseAsset)
 
 	// Built-in CI/CD Actions, Workflow Runs, Artifacts & Encrypted Secrets
@@ -512,6 +532,15 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("GET /api/v1/registry/retention/{owner}", r.handleGetRegistryRetention)
 	r.mux.HandleFunc("PUT /api/v1/registry/retention/{owner}", r.handleUpdateRegistryRetention)
 	r.mux.HandleFunc("POST /api/v1/admin/registry/gc", r.handleAdminRegistryGC)
+
+	// Built-in Package Artifactory Protocol Endpoints (Generic, Maven, npm, PyPI, Go) & Management APIs
+	r.mux.HandleFunc("/api/v1/packages/", packages.Handler(r.cfg))
+	r.mux.HandleFunc("GET /api/v1/artifacts/packages", r.handleListArtifactPackages)
+	r.mux.HandleFunc("GET /api/v1/artifacts/packages/{id}", r.handleGetArtifactPackage)
+	r.mux.HandleFunc("PATCH /api/v1/artifacts/packages/{id}", r.handleUpdateArtifactPackage)
+	r.mux.HandleFunc("DELETE /api/v1/artifacts/packages/{id}", r.handleDeleteArtifactPackage)
+	r.mux.HandleFunc("DELETE /api/v1/artifacts/packages/{id}/versions/{version...}", r.handleDeleteArtifactVersion)
+	r.mux.HandleFunc("POST /api/v1/admin/packages/gc", r.handleAdminPackagesGC)
 
 	// Online File Operations (Create, Edit, Delete, Upload)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/contents/{path...}", r.handleSaveFile)
@@ -642,6 +671,15 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("GET /api/v1/admin/oidc", r.handleAdminGetOIDCConfig)
 	r.mux.HandleFunc("PUT /api/v1/admin/oidc", r.handleAdminUpdateOIDCConfig)
 	r.mux.HandleFunc("POST /api/v1/admin/oidc/discover", r.handleAdminTestOIDCDiscovery)
+
+	// Admin Storage, Database, Hot Backup Archives, Restore & Scheduled Backups
+	r.mux.HandleFunc("GET /api/v1/admin/storage", r.handleAdminGetStorage)
+	r.mux.HandleFunc("POST /api/v1/admin/backups", r.handleAdminCreateBackup)
+	r.mux.HandleFunc("POST /api/v1/admin/backups/upload", r.handleAdminUploadBackup)
+	r.mux.HandleFunc("PUT /api/v1/admin/backups/schedule", r.handleAdminUpdateBackupSchedule)
+	r.mux.HandleFunc("GET /api/v1/admin/backups/{name}/download", r.handleAdminDownloadBackup)
+	r.mux.HandleFunc("DELETE /api/v1/admin/backups/{name}", r.handleAdminDeleteBackup)
+	r.mux.HandleFunc("POST /api/v1/admin/backups/{name}/restore", r.handleAdminRestoreBackup)
 }
 
 // Helpers
@@ -3218,6 +3256,23 @@ func (r *Router) handleGetPull(w http.ResponseWriter, req *http.Request) {
 	}
 
 	pr.Issue = issue
+	headOwner := owner
+	headRepoName := repoName
+	if pr.HeadRepoID > 0 && pr.HeadRepoID != repo.ID {
+		if hr, hrErr := database.GetRepositoryByID(pr.HeadRepoID); hrErr == nil && hr != nil {
+			headOwner = hr.OwnerName
+			headRepoName = hr.Name
+		}
+	}
+	headRepoDir := filepath.Join(r.cfg.Repository.Root, headOwner, headRepoName+".git")
+	if branches, bErr := git.GetBranches(headRepoDir); bErr == nil {
+		for _, b := range branches {
+			if b == pr.HeadBranch {
+				pr.HeadBranchExists = true
+				break
+			}
+		}
+	}
 	jsonResponse(w, http.StatusOK, pr)
 }
 
@@ -4830,9 +4885,11 @@ func (r *Router) handleInstallStatus(w http.ResponseWriter, req *http.Request) {
 		"https_port":        r.cfg.Server.HTTPSPort,
 		"protocol":          r.cfg.Server.Protocol,
 		"root_url":          r.cfg.Server.RootURL,
-		"database_path":     r.cfg.Database.Path,
-		"repositories_path": r.cfg.Repository.Root,
-		"ssh_port":          r.cfg.SSH.Port,
+		"database_path":       r.cfg.Database.Path,
+		"repositories_path":   r.cfg.Repository.Root,
+		"ssh_port":            r.cfg.SSH.Port,
+		"enable_registry":     r.cfg.Features.EnableRegistry,
+		"enable_artifactory":  r.cfg.Features.EnableArtifactory,
 	})
 }
 
@@ -4844,15 +4901,17 @@ func (r *Router) handleInstall(w http.ResponseWriter, req *http.Request) {
 	}
 
 	var body struct {
-		AppName       string `json:"app_name"`
-		Domain        string `json:"domain"`
-		HTTPPort      int    `json:"http_port"`
-		HTTPSPort     int    `json:"https_port"`
-		Protocol      string `json:"protocol"`
-		RootURL       string `json:"root_url"`
-		AdminUsername string `json:"admin_username"`
-		AdminEmail    string `json:"admin_email"`
-		AdminPassword string `json:"admin_password"`
+		AppName           string `json:"app_name"`
+		Domain            string `json:"domain"`
+		HTTPPort          int    `json:"http_port"`
+		HTTPSPort         int    `json:"https_port"`
+		Protocol          string `json:"protocol"`
+		RootURL           string `json:"root_url"`
+		AdminUsername     string `json:"admin_username"`
+		AdminEmail        string `json:"admin_email"`
+		AdminPassword     string `json:"admin_password"`
+		EnableRegistry    *bool  `json:"enable_registry"`
+		EnableArtifactory *bool  `json:"enable_artifactory"`
 	}
 
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
@@ -4896,6 +4955,12 @@ func (r *Router) handleInstall(w http.ResponseWriter, req *http.Request) {
 	}
 	if body.RootURL != "" {
 		r.cfg.Server.RootURL = body.RootURL
+	}
+	if body.EnableRegistry != nil {
+		r.cfg.Features.EnableRegistry = *body.EnableRegistry
+	}
+	if body.EnableArtifactory != nil {
+		r.cfg.Features.EnableArtifactory = *body.EnableArtifactory
 	}
 	r.cfg.Security.InstallLock = true
 	_ = config.Save("conf/app.ini", r.cfg)
@@ -4984,6 +5049,8 @@ func (r *Router) handleAdminStats(w http.ResponseWriter, req *http.Request) {
 		"default_branch":                  defaultBranch,
 		"default_repo_max_creation_limit": r.cfg.Repository.MaxCreationLimit,
 		"default_org_max_creation_limit":  r.cfg.Organization.MaxCreationLimit,
+		"enable_registry":                 r.cfg.Features.EnableRegistry,
+		"enable_artifactory":              r.cfg.Features.EnableArtifactory,
 	})
 }
 
@@ -5647,6 +5714,8 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 		DefaultBranch               *string `json:"default_branch"`
 		DefaultRepoMaxCreationLimit *int    `json:"default_repo_max_creation_limit"`
 		DefaultOrgMaxCreationLimit  *int    `json:"default_org_max_creation_limit"`
+		EnableRegistry              *bool   `json:"enable_registry"`
+		EnableArtifactory           *bool   `json:"enable_artifactory"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		jsonError(w, http.StatusBadRequest, "Invalid request body")
@@ -5690,6 +5759,12 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 	if body.DefaultOrgMaxCreationLimit != nil {
 		r.cfg.Organization.MaxCreationLimit = *body.DefaultOrgMaxCreationLimit
 	}
+	if body.EnableRegistry != nil {
+		r.cfg.Features.EnableRegistry = *body.EnableRegistry
+	}
+	if body.EnableArtifactory != nil {
+		r.cfg.Features.EnableArtifactory = *body.EnableArtifactory
+	}
 
 	// Persist to configuration file if standard directory exists
 	configPaths := []string{
@@ -5723,6 +5798,8 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 		"default_branch":                  defaultBranch,
 		"default_repo_max_creation_limit": r.cfg.Repository.MaxCreationLimit,
 		"default_org_max_creation_limit":  r.cfg.Organization.MaxCreationLimit,
+		"enable_registry":                 r.cfg.Features.EnableRegistry,
+		"enable_artifactory":              r.cfg.Features.EnableArtifactory,
 	})
 }
 
@@ -7679,6 +7756,8 @@ func (r *Router) handleGetFeatures(w http.ResponseWriter, req *http.Request) {
 		"messaging_enabled":   r.cfg.Features.EnableMessaging,
 		"toolbox_enabled":     r.cfg.Features.EnableToolbox,
 		"toolbox_dns_enabled": r.cfg.Features.EnableToolbox && r.cfg.Features.EnableToolboxDNS,
+		"registry_enabled":    r.cfg.Features.EnableRegistry,
+		"artifactory_enabled": r.cfg.Features.EnableArtifactory,
 	})
 }
 
@@ -8027,6 +8106,7 @@ func (r *Router) handleCreateRelease(w http.ResponseWriter, req *http.Request) {
 
 	var body struct {
 		TagName      string `json:"tag_name"`
+		Target       string `json:"target"`
 		Title        string `json:"title"`
 		Note         string `json:"note"`
 		IsDraft      bool   `json:"is_draft"`
@@ -8045,6 +8125,27 @@ func (r *Router) handleCreateRelease(w http.ResponseWriter, req *http.Request) {
 		body.Title = body.TagName
 	}
 
+	// Create the underlying Git tag automatically on target branch when publishing a new release tag
+	if !body.IsDraft {
+		repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")
+		if tags, err := git.GetTags(repoDir); err == nil {
+			tagExists := false
+			for _, t := range tags {
+				if t == body.TagName {
+					tagExists = true
+					break
+				}
+			}
+			if !tagExists {
+				target := strings.TrimSpace(body.Target)
+				if target == "" {
+					target = repo.DefaultBranch
+				}
+				_ = git.CreateTag(repoDir, body.TagName, target)
+			}
+		}
+	}
+
 	rel, err := database.CreateRelease(repo.ID, user.ID, body.TagName, body.Title, body.Note, body.IsDraft, body.IsPrerelease)
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, err.Error())
@@ -8053,6 +8154,50 @@ func (r *Router) handleCreateRelease(w http.ResponseWriter, req *http.Request) {
 
 	database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "release", fmt.Sprintf("Published release %s in %s/%s", rel.TagName, owner, repoName))
 	jsonResponse(w, http.StatusCreated, rel)
+}
+
+func (r *Router) handleUpdateRelease(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, err := database.GetRepositoryByName(owner, repoName)
+	if err != nil || repo == nil {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+	if !database.CanUserAccessRepo(user, repo, true) {
+		jsonError(w, http.StatusForbidden, "Write permission required")
+		return
+	}
+	id, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	rel, err := database.GetReleaseByID(id)
+	if err != nil || rel == nil || rel.RepoID != repo.ID {
+		jsonError(w, http.StatusNotFound, "Release not found")
+		return
+	}
+	var body struct {
+		Title        string `json:"title"`
+		Note         string `json:"note"`
+		IsDraft      bool   `json:"is_draft"`
+		IsPrerelease bool   `json:"is_prerelease"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	if strings.TrimSpace(body.Title) == "" {
+		body.Title = rel.TagName
+	}
+	updated, err := database.UpdateRelease(rel.ID, strings.TrimSpace(body.Title), body.Note, body.IsDraft, body.IsPrerelease)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, updated)
 }
 
 func (r *Router) handleDeleteRelease(w http.ResponseWriter, req *http.Request) {
@@ -8148,6 +8293,45 @@ func (r *Router) handleUploadReleaseAsset(w http.ResponseWriter, req *http.Reque
 	}
 
 	jsonResponse(w, http.StatusCreated, asset)
+}
+
+func (r *Router) handleDeleteReleaseAsset(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, err := database.GetRepositoryByName(owner, repoName)
+	if err != nil || repo == nil {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+	if !database.CanUserAccessRepo(user, repo, true) {
+		jsonError(w, http.StatusForbidden, "Write permission required")
+		return
+	}
+	releaseID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	rel, err := database.GetReleaseByID(releaseID)
+	if err != nil || rel == nil || rel.RepoID != repo.ID {
+		jsonError(w, http.StatusNotFound, "Release not found")
+		return
+	}
+	assetID, _ := strconv.ParseInt(req.PathValue("asset_id"), 10, 64)
+	asset, err := database.GetReleaseAsset(assetID)
+	if err != nil || asset == nil || asset.ReleaseID != rel.ID {
+		jsonError(w, http.StatusNotFound, "Release asset not found")
+		return
+	}
+	if asset.FilePath != "" {
+		_ = os.Remove(asset.FilePath)
+	}
+	if err := database.DeleteReleaseAsset(assetID); err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
 func (r *Router) handleDownloadReleaseAsset(w http.ResponseWriter, req *http.Request) {
@@ -8708,5 +8892,447 @@ func (r *Router) handleAdminRegistryGC(w http.ResponseWriter, req *http.Request)
 		return
 	}
 	jsonResponse(w, http.StatusOK, report)
+}
+
+func (r *Router) handleListArtifactPackages(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	owner := strings.TrimSpace(req.URL.Query().Get("owner"))
+	pkgType := strings.TrimSpace(req.URL.Query().Get("type"))
+	repoParam := strings.TrimSpace(req.URL.Query().Get("repo"))
+	q := strings.TrimSpace(req.URL.Query().Get("q"))
+
+	var linkedRepoID int64
+	if owner != "" && repoParam != "" {
+		if repoObj, err := database.GetRepositoryByName(owner, repoParam); err == nil && repoObj != nil {
+			linkedRepoID = repoObj.ID
+		}
+	}
+
+	list, err := database.ListPackages(owner, pkgType, linkedRepoID, q, 200)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	visible := make([]database.Package, 0, len(list))
+	for _, p := range list {
+		pCopy := p
+		if _, _, ok := packages.CanUserAccessPackageNamespace(user, p.OwnerName, p.Name, &pCopy, false, false); ok {
+			visible = append(visible, p)
+		}
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"packages": visible,
+		"count":    len(visible),
+	})
+}
+
+func (r *Router) handleGetArtifactPackage(w http.ResponseWriter, req *http.Request) {
+	id, err := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		jsonError(w, http.StatusBadRequest, "Invalid package id")
+		return
+	}
+	pkg, err := database.GetPackageByID(id)
+	if err != nil || pkg == nil {
+		jsonError(w, http.StatusNotFound, "Package not found")
+		return
+	}
+	user := auth.AuthenticateRequest(req)
+	_, _, canRead := packages.CanUserAccessPackageNamespace(user, pkg.OwnerName, pkg.Name, pkg, false, false)
+	if !canRead {
+		jsonError(w, http.StatusForbidden, "Forbidden")
+		return
+	}
+	_, _, canAdmin := packages.CanUserAccessPackageNamespace(user, pkg.OwnerName, pkg.Name, pkg, true, true)
+	_, _, canWrite := packages.CanUserAccessPackageNamespace(user, pkg.OwnerName, pkg.Name, pkg, true, false)
+
+	vers, err := database.ListPackageVersions(pkg.ID, true)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var linkedRepoName string
+	if pkg.LinkedRepoID > 0 {
+		if rp, err := database.GetRepositoryByID(pkg.LinkedRepoID); err == nil && rp != nil {
+			linkedRepoName = rp.OwnerName + "/" + rp.Name
+		}
+	}
+	pkg.VersionCount = len(vers)
+	if len(vers) > 0 {
+		pkg.LatestVersion = vers[0].Version
+	}
+	var totalBytes int64
+	for _, v := range vers {
+		totalBytes += v.TotalSizeBytes
+	}
+	pkg.TotalBytes = totalBytes
+
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"package":          pkg,
+		"versions":         vers,
+		"linked_repo_name": linkedRepoName,
+		"can_write":        canWrite,
+		"can_admin":        canAdmin,
+	})
+}
+
+func (r *Router) handleUpdateArtifactPackage(w http.ResponseWriter, req *http.Request) {
+	id, err := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		jsonError(w, http.StatusBadRequest, "Invalid package id")
+		return
+	}
+	pkg, err := database.GetPackageByID(id)
+	if err != nil || pkg == nil {
+		jsonError(w, http.StatusNotFound, "Package not found")
+		return
+	}
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	_, _, canAdmin := packages.CanUserAccessPackageNamespace(user, pkg.OwnerName, pkg.Name, pkg, true, true)
+	if !canAdmin {
+		jsonError(w, http.StatusForbidden, "Admin permissions required")
+		return
+	}
+	var body struct {
+		Visibility   string `json:"visibility"`
+		LinkedRepoID *int64 `json:"linked_repo_id"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	vis := strings.ToLower(strings.TrimSpace(body.Visibility))
+	if vis != "private" && vis != "internal" && vis != "public" {
+		jsonError(w, http.StatusBadRequest, "visibility must be private, internal, or public")
+		return
+	}
+	if err := database.UpdatePackageVisibility(pkg.ID, vis, body.LinkedRepoID); err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	updated, _ := database.GetPackageByID(pkg.ID)
+	jsonResponse(w, http.StatusOK, updated)
+}
+
+func (r *Router) handleDeleteArtifactPackage(w http.ResponseWriter, req *http.Request) {
+	id, err := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		jsonError(w, http.StatusBadRequest, "Invalid package id")
+		return
+	}
+	pkg, err := database.GetPackageByID(id)
+	if err != nil || pkg == nil {
+		jsonError(w, http.StatusNotFound, "Package not found")
+		return
+	}
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	_, _, canAdmin := packages.CanUserAccessPackageNamespace(user, pkg.OwnerName, pkg.Name, pkg, true, true)
+	if !canAdmin {
+		jsonError(w, http.StatusForbidden, "Admin permissions required")
+		return
+	}
+	if err := database.DeletePackage(pkg.ID); err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	gcReport, _ := packages.RunPackageGarbageCollection(r.cfg)
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"deleted": true,
+		"gc":      gcReport,
+	})
+}
+
+func (r *Router) handleDeleteArtifactVersion(w http.ResponseWriter, req *http.Request) {
+	id, err := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		jsonError(w, http.StatusBadRequest, "Invalid package id")
+		return
+	}
+	version := strings.TrimSpace(req.PathValue("version"))
+	if version == "" {
+		jsonError(w, http.StatusBadRequest, "Version required")
+		return
+	}
+	pkg, err := database.GetPackageByID(id)
+	if err != nil || pkg == nil {
+		jsonError(w, http.StatusNotFound, "Package not found")
+		return
+	}
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	_, _, canWrite := packages.CanUserAccessPackageNamespace(user, pkg.OwnerName, pkg.Name, pkg, true, false)
+	if !canWrite {
+		jsonError(w, http.StatusForbidden, "Write permissions required")
+		return
+	}
+	if err := database.DeletePackageVersion(pkg.ID, version); err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	gcReport, _ := packages.RunPackageGarbageCollection(r.cfg)
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"deleted": true,
+		"gc":      gcReport,
+	})
+}
+
+func (r *Router) handleAdminPackagesGC(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil || !user.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Site administrator required")
+		return
+	}
+	report, err := packages.RunPackageGarbageCollection(r.cfg)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, report)
+}
+
+// ============================================================================
+// Admin Storage, Database, Hot Backup Archives, Restore & Scheduled Backups
+// ============================================================================
+
+func (r *Router) handleAdminGetStorage(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil || !user.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Administrator privileges required")
+		return
+	}
+	report, err := backup.InspectStorage(r.cfg)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, report)
+}
+
+func (r *Router) handleAdminCreateBackup(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil || !user.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Administrator privileges required")
+		return
+	}
+	var body struct {
+		IncludeRegistry *bool `json:"include_registry"`
+		IncludePackages *bool `json:"include_packages"`
+		IncludeConfig   *bool `json:"include_config"`
+	}
+	if req.Body != nil {
+		_ = json.NewDecoder(req.Body).Decode(&body)
+	}
+	opts := backup.BackupOptions{
+		Trigger:         "manual",
+		IncludeRegistry: true,
+		IncludePackages: true,
+		IncludeConfig:   true,
+		Version:         Version,
+	}
+	if body.IncludeRegistry != nil {
+		opts.IncludeRegistry = *body.IncludeRegistry
+	}
+	if body.IncludePackages != nil {
+		opts.IncludePackages = *body.IncludePackages
+	}
+	if body.IncludeConfig != nil {
+		opts.IncludeConfig = *body.IncludeConfig
+	}
+	entry, err := backup.CreateBackup(r.cfg, opts)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	database.CreateActivity(user.ID, user.Username, nil, "", "admin_backup", fmt.Sprintf("Created backup archive %s (%d bytes)", entry.Filename, entry.SizeBytes))
+	jsonResponse(w, http.StatusCreated, entry)
+}
+
+func (r *Router) handleAdminUploadBackup(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil || !user.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Administrator privileges required")
+		return
+	}
+	if err := req.ParseMultipartForm(64 << 20); err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid multipart upload: "+err.Error())
+		return
+	}
+	file, hdr, err := req.FormFile("file")
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, "Missing 'file' field")
+		return
+	}
+	defer file.Close()
+
+	filename := filepath.Base(strings.TrimSpace(hdr.Filename))
+	if !backup.IsValidBackupFilename(filename) {
+		jsonError(w, http.StatusBadRequest, "Backup filename must end with .tar.gz and contain no path separators")
+		return
+	}
+	dir := backup.BackupsDir(r.cfg)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	dest := filepath.Join(dir, filename)
+	tmpDest := dest + ".upload.tmp"
+	out, err := os.Create(tmpDest)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if _, err := io.Copy(out, file); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmpDest)
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = out.Close()
+
+	manifest, err := backup.InspectArchiveManifest(tmpDest)
+	if err != nil {
+		_ = os.Remove(tmpDest)
+		jsonError(w, http.StatusBadRequest, "Invalid ProGit backup archive: "+err.Error())
+		return
+	}
+	if err := os.Rename(tmpDest, dest); err != nil {
+		_ = os.Remove(tmpDest)
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	fi, _ := os.Stat(dest)
+	var size int64
+	if fi != nil {
+		size = fi.Size()
+	}
+	jsonResponse(w, http.StatusCreated, backup.BackupEntry{
+		Filename:  filename,
+		SizeBytes: size,
+		CreatedAt: manifest.CreatedAt,
+		Manifest:  manifest,
+		Verified:  manifest.DBSHA256 != "",
+	})
+}
+
+func (r *Router) handleAdminDownloadBackup(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil || !user.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Administrator privileges required")
+		return
+	}
+	name := req.PathValue("name")
+	if !backup.IsValidBackupFilename(name) {
+		jsonError(w, http.StatusBadRequest, "Invalid backup filename")
+		return
+	}
+	full := filepath.Join(backup.BackupsDir(r.cfg), name)
+	f, err := os.Open(full)
+	if err != nil {
+		jsonError(w, http.StatusNotFound, "Backup archive not found")
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		jsonError(w, http.StatusNotFound, "Backup archive not found")
+		return
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+	http.ServeContent(w, req, name, st.ModTime(), f)
+}
+
+func (r *Router) handleAdminDeleteBackup(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil || !user.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Administrator privileges required")
+		return
+	}
+	name := req.PathValue("name")
+	if !backup.IsValidBackupFilename(name) {
+		jsonError(w, http.StatusBadRequest, "Invalid backup filename")
+		return
+	}
+	if err := backup.DeleteBackup(r.cfg, name); err != nil {
+		if os.IsNotExist(err) {
+			jsonError(w, http.StatusNotFound, "Backup archive not found")
+			return
+		}
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+func (r *Router) handleAdminRestoreBackup(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil || !user.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Administrator privileges required")
+		return
+	}
+	name := req.PathValue("name")
+	if !backup.IsValidBackupFilename(name) {
+		jsonError(w, http.StatusBadRequest, "Invalid backup filename")
+		return
+	}
+	full := filepath.Join(backup.BackupsDir(r.cfg), name)
+	if _, err := os.Stat(full); err != nil {
+		jsonError(w, http.StatusNotFound, "Backup archive not found")
+		return
+	}
+	manifest, err := backup.RestoreFromArchive(r.cfg, full)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	database.CreateActivity(user.ID, user.Username, nil, "", "admin_restore", fmt.Sprintf("Restored ProGit snapshot from %s", name))
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"restored": true,
+		"filename": name,
+		"manifest": manifest,
+	})
+}
+
+func (r *Router) handleAdminUpdateBackupSchedule(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil || !user.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Administrator privileges required")
+		return
+	}
+	var body struct {
+		Enabled         bool `json:"enabled"`
+		IntervalHours   int  `json:"interval_hours"`
+		KeepLast        int  `json:"keep_last"`
+		IncludeRegistry bool `json:"include_registry"`
+		IncludePackages bool `json:"include_packages"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	current := backup.LoadSchedule(r.cfg)
+	current.Enabled = body.Enabled
+	current.IntervalHours = body.IntervalHours
+	current.KeepLast = body.KeepLast
+	current.IncludeRegistry = body.IncludeRegistry
+	current.IncludePackages = body.IncludePackages
+
+	saved, err := backup.SaveSchedule(r.cfg, current)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, saved)
 }
 

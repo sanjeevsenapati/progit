@@ -3768,6 +3768,31 @@ func DeleteRelease(releaseID int64) error {
 	return err
 }
 
+// UpdateRelease updates release metadata fields and returns the refreshed release row.
+func UpdateRelease(releaseID int64, title, note string, isDraft, isPrerelease bool) (*Release, error) {
+	if DB == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	_, err := DB.Exec(`
+		UPDATE releases
+		SET title = ?, note = ?, is_draft = ?, is_prerelease = ?
+		WHERE id = ?
+	`, title, note, isDraft, isPrerelease, releaseID)
+	if err != nil {
+		return nil, err
+	}
+	return GetReleaseByID(releaseID)
+}
+
+// DeleteReleaseAsset deletes an uploaded release asset record by ID.
+func DeleteReleaseAsset(assetID int64) error {
+	if DB == nil {
+		return nil
+	}
+	_, err := DB.Exec(`DELETE FROM release_assets WHERE id = ?`, assetID)
+	return err
+}
+
 func CreateReleaseAsset(releaseID int64, name string, sizeBytes int64, filePath, contentType string) (*ReleaseAsset, error) {
 	if DB == nil {
 		return nil, fmt.Errorf("database not initialized")

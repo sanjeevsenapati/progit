@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, User, Repository, AdminGitOverview, AdminGitInspectResponse } from '../lib/api';
 import { showModalConfirm } from '../components/ModalDialog';
 import { ThemedSelect } from '../components/ThemedSelect';
+import { AdminStorageBackupPanel } from '../components/AdminStorageBackupPanel';
 import {
   Shield,
   Users,
@@ -59,7 +60,7 @@ export const AdminDashboard: React.FC = () => {
   const [inspectLoadingId, setInspectLoadingId] = useState<number | null>(null);
   const [gitBusyKey, setGitBusyKey] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'users' | 'repos' | 'oidc' | 'system'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'storage' | 'users' | 'repos' | 'oidc' | 'system'>('overview');
   const [loading, setLoading] = useState(true);
 
   // User search & filter
@@ -107,6 +108,8 @@ export const AdminDashboard: React.FC = () => {
   const [cfgDefaultBranch, setCfgDefaultBranch] = useState('main');
   const [cfgDefaultRepoLimit, setCfgDefaultRepoLimit] = useState(-1);
   const [cfgDefaultOrgLimit, setCfgDefaultOrgLimit] = useState(-1);
+  const [cfgEnableRegistry, setCfgEnableRegistry] = useState(true);
+  const [cfgEnableArtifactory, setCfgEnableArtifactory] = useState(true);
   const [cfgLoading, setCfgLoading] = useState(false);
 
   // OIDC / SSO Configuration state
@@ -471,6 +474,8 @@ export const AdminDashboard: React.FC = () => {
       setCfgDefaultBranch(stats.default_branch || 'main');
       setCfgDefaultRepoLimit(stats.default_repo_max_creation_limit ?? -1);
       setCfgDefaultOrgLimit(stats.default_org_max_creation_limit ?? -1);
+      setCfgEnableRegistry(stats.enable_registry !== false);
+      setCfgEnableArtifactory(stats.enable_artifactory !== false);
     }
     setShowEditConfigModal(true);
   };
@@ -487,8 +492,11 @@ export const AdminDashboard: React.FC = () => {
         default_branch: cfgDefaultBranch.trim() || 'main',
         default_repo_max_creation_limit: Number(cfgDefaultRepoLimit),
         default_org_max_creation_limit: Number(cfgDefaultOrgLimit),
+        enable_registry: cfgEnableRegistry,
+        enable_artifactory: cfgEnableArtifactory,
       });
       setShowEditConfigModal(false);
+      window.dispatchEvent(new CustomEvent('progit:features-updated'));
       setStatusMsg({ type: 'success', text: res.message || 'Server configuration updated successfully.' });
       loadData();
     } catch (err: any) {
@@ -664,65 +672,129 @@ export const AdminDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Tabs */}
-      <div className="flex space-x-4 border-b border-gray-200 dark:border-dark-border text-sm font-semibold">
-        <button
-          onClick={() => setActiveTab('overview')}
-          className={`pb-2 border-b-2 transition-colors ${
-            activeTab === 'overview'
-              ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
-              : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
-          }`}
-        >
-          System Overview
-        </button>
-        <button
-          onClick={() => setActiveTab('users')}
-          className={`pb-2 border-b-2 transition-colors ${
-            activeTab === 'users'
-              ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
-              : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
-          }`}
-        >
-          Users ({stats?.users_count ?? users.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('repos')}
-          className={`pb-2 border-b-2 transition-colors ${
-            activeTab === 'repos'
-              ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
-              : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
-          }`}
-        >
-          Repositories ({stats?.repositories_count ?? repos.length})
-        </button>
-        <button
-          onClick={() => setActiveTab('oidc')}
-          className={`pb-2 border-b-2 transition-colors flex items-center space-x-1.5 ${
-            activeTab === 'oidc'
-              ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
-              : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
-          }`}
-        >
-          <span>SSO / OIDC</span>
-          <span
-            className={`inline-block w-2 h-2 rounded-full ${
-              oidcActive ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-gray-600'
-            }`}
-            title={oidcActive ? 'OIDC SSO Active' : 'OIDC SSO Disabled'}
-          />
-        </button>
-        <button
-          onClick={() => setActiveTab('system')}
-          className={`pb-2 border-b-2 transition-colors ${
-            activeTab === 'system'
-              ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
-              : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
-          }`}
-        >
-          Configuration
-        </button>
-      </div>
+      {/* Left Side Menu + Content Pane */}
+      <div className="flex flex-col lg:flex-row gap-6 items-start">
+        <aside className="w-full lg:w-64 shrink-0 lg:sticky lg:top-20 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-3 shadow-sm">
+          <div className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0">
+            <div className="hidden lg:block px-3 pt-1 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+              Platform
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('overview')}
+              className={`shrink-0 lg:w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === 'overview'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/60'
+                  : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover border border-transparent'
+              }`}
+            >
+              <span className="flex items-center space-x-2.5">
+                <Activity className="w-4 h-4 shrink-0" />
+                <span>System Overview</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('storage')}
+              className={`shrink-0 lg:w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === 'storage'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/60'
+                  : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover border border-transparent'
+              }`}
+            >
+              <span className="flex items-center space-x-2.5">
+                <HardDrive className="w-4 h-4 shrink-0" />
+                <span>Storage, DB &amp; Backups</span>
+              </span>
+            </button>
+
+            <div className="hidden lg:block px-3 pt-3 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+              Management
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('users')}
+              className={`shrink-0 lg:w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === 'users'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/60'
+                  : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover border border-transparent'
+              }`}
+            >
+              <span className="flex items-center space-x-2.5">
+                <Users className="w-4 h-4 shrink-0" />
+                <span>Users</span>
+              </span>
+              <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 dark:bg-dark-hover text-gray-700 dark:text-dark-text">
+                {stats?.users_count ?? users.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('repos')}
+              className={`shrink-0 lg:w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === 'repos'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/60'
+                  : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover border border-transparent'
+              }`}
+            >
+              <span className="flex items-center space-x-2.5">
+                <FolderGit2 className="w-4 h-4 shrink-0" />
+                <span>Repositories</span>
+              </span>
+              <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 dark:bg-dark-hover text-gray-700 dark:text-dark-text">
+                {stats?.repositories_count ?? repos.length}
+              </span>
+            </button>
+
+            <div className="hidden lg:block px-3 pt-3 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400">
+              Security &amp; Settings
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('oidc')}
+              className={`shrink-0 lg:w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === 'oidc'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/60'
+                  : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover border border-transparent'
+              }`}
+            >
+              <span className="flex items-center space-x-2.5">
+                <KeyRound className="w-4 h-4 shrink-0" />
+                <span>SSO / OIDC</span>
+              </span>
+              <span
+                className={`ml-2 w-2 h-2 rounded-full ${
+                  oidcActive ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-gray-600'
+                }`}
+                title={oidcActive ? 'OIDC SSO Active' : 'OIDC SSO Disabled'}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('system')}
+              className={`shrink-0 lg:w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === 'system'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/60'
+                  : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover border border-transparent'
+              }`}
+            >
+              <span className="flex items-center space-x-2.5">
+                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                <span>Configuration</span>
+              </span>
+            </button>
+          </div>
+        </aside>
+
+        <div className="flex-1 min-w-0 w-full space-y-6">
+
+      {/* Storage, DB, Archives & Scheduled Backups Tab */}
+      {activeTab === 'storage' && (
+        <AdminStorageBackupPanel
+          onStatus={(type, text) => setStatusMsg({ type, text })}
+          onRefreshOverview={loadData}
+        />
+      )}
 
       {/* Overview Tab */}
       {activeTab === 'overview' && stats && (
@@ -1769,6 +1841,18 @@ export const AdminDashboard: React.FC = () => {
               </span>
             </div>
             <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-hover flex justify-between">
+              <span className="text-gray-500">OCI Container Registry:</span>
+              <span className={`font-bold ${stats.enable_registry !== false ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                {stats.enable_registry !== false ? 'Enabled' : 'Disabled'}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-hover flex justify-between">
+              <span className="text-gray-500">Artifactory (Maven / Generic / npm / PyPI / Go):</span>
+              <span className={`font-bold ${stats.enable_artifactory !== false ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                {stats.enable_artifactory !== false ? 'Enabled' : 'Disabled'}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-hover flex justify-between">
               <span className="text-gray-500">Installation Lock Status:</span>
               <span className="font-bold text-emerald-600 dark:text-emerald-400">
                 {stats.install_locked ? 'Locked (Production Safe)' : 'Unlocked'}
@@ -1777,6 +1861,8 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
       )}
+        </div>
+      </div>
 
       {/* Add User Modal */}
       {showAddUserModal && (
@@ -2036,6 +2122,33 @@ export const AdminDashboard: React.FC = () => {
                     Global maximum organizations per user.
                   </p>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-100 dark:border-dark-border">
+                <label className="flex items-start space-x-2.5 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cfgEnableRegistry}
+                    onChange={e => setCfgEnableRegistry(e.target.checked)}
+                    className="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span className="text-xs">
+                    <span className="block font-bold text-gray-900 dark:text-white">Enable Container Registry</span>
+                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Docker &amp; Podman OCI `/v2` endpoints</span>
+                  </span>
+                </label>
+                <label className="flex items-start space-x-2.5 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cfgEnableArtifactory}
+                    onChange={e => setCfgEnableArtifactory(e.target.checked)}
+                    className="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span className="text-xs">
+                    <span className="block font-bold text-gray-900 dark:text-white">Enable Artifactory</span>
+                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Maven, Generic, npm, PyPI &amp; Go</span>
+                  </span>
+                </label>
               </div>
 
               <div className="flex justify-end space-x-2 pt-4 border-t border-gray-100 dark:border-dark-border">

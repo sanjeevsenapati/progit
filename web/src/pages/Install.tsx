@@ -12,6 +12,8 @@ export const Install: React.FC = () => {
   const [httpPort, setHttpPort] = useState(3000);
   const [httpsPort, setHttpsPort] = useState(3443);
   const [rootUrl, setRootUrl] = useState('https://progit.local/');
+  const [enableRegistry, setEnableRegistry] = useState(true);
+  const [enableArtifactory, setEnableArtifactory] = useState(true);
   const [adminUsername, setAdminUsername] = useState('admin');
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
@@ -39,6 +41,8 @@ export const Install: React.FC = () => {
         if (s.http_port) setHttpPort(s.http_port);
         if (s.https_port) setHttpsPort(s.https_port);
         if (s.root_url) setRootUrl(s.root_url);
+        if (typeof s.enable_registry === 'boolean') setEnableRegistry(s.enable_registry);
+        if (typeof s.enable_artifactory === 'boolean') setEnableArtifactory(s.enable_artifactory);
       } catch {
         navigate('/login');
       } finally {
@@ -105,6 +109,8 @@ export const Install: React.FC = () => {
         admin_username: adminUsername,
         admin_email: adminEmail,
         admin_password: adminPassword,
+        enable_registry: enableRegistry,
+        enable_artifactory: enableArtifactory,
       });
 
       setSuccess(true);
@@ -256,6 +262,38 @@ export const Install: React.FC = () => {
                   HTTPS enabled: Automatic ECDSA self-signed certificate or Let's Encrypt ACME with HSTS.
                 </p>
               )}
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-gray-100 dark:border-dark-border space-y-3">
+            <h3 className="text-xs font-bold text-gray-700 dark:text-dark-text uppercase tracking-wider">
+              Built-in Package &amp; Registry Features
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="flex items-start space-x-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/70 dark:bg-dark-bg cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={enableRegistry}
+                  onChange={e => setEnableRegistry(e.target.checked)}
+                  className="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <div className="text-xs">
+                  <div className="font-bold text-gray-900 dark:text-white">Container Registry (OCI)</div>
+                  <div className="text-gray-500 dark:text-dark-muted">Built-in Docker &amp; Podman v2 image registry.</div>
+                </div>
+              </label>
+              <label className="flex items-start space-x-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/70 dark:bg-dark-bg cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={enableArtifactory}
+                  onChange={e => setEnableArtifactory(e.target.checked)}
+                  className="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <div className="text-xs">
+                  <div className="font-bold text-gray-900 dark:text-white">Artifactory</div>
+                  <div className="text-gray-500 dark:text-dark-muted">Host Maven, Generic, npm, PyPI &amp; Go packages.</div>
+                </div>
+              </label>
             </div>
           </div>
         </div>

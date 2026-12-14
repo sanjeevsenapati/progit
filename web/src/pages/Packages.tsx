@@ -17,6 +17,8 @@ import {
   ArrowLeft,
   AlertCircle,
   CheckCircle2,
+  Archive,
+  Box,
 } from 'lucide-react';
 import {
   api,
@@ -27,7 +29,9 @@ import {
   ContainerManifest,
 } from '../lib/api';
 import { RepoNav } from '../components/RepoNav';
+import { ArtifactPackagesPanel } from '../components/ArtifactPackagesPanel';
 import { useAuth } from '../lib/theme';
+import { usePlatformFeatures } from '../lib/useFeatures';
 
 interface PackagesProps {
   owner?: string;
@@ -45,6 +49,8 @@ function formatBytes(bytes: number): string {
 
 export const Packages: React.FC<PackagesProps> = ({ owner, repo: repoName, embedded }) => {
   const { user } = useAuth();
+  const features = usePlatformFeatures();
+  const { registryEnabled, artifactoryEnabled } = features;
   const registryHost = typeof window !== 'undefined' ? window.location.host : 'localhost:3000';
 
   const [repoData, setRepoData] = useState<Repository | null>(null);
@@ -67,6 +73,15 @@ export const Packages: React.FC<PackagesProps> = ({ owner, repo: repoName, embed
   const [cliTool, setCliTool] = useState<'docker' | 'podman'>('docker');
   const [selectedTag, setSelectedTag] = useState<string>('');
   const [copiedText, setCopiedText] = useState('');
+  const [activeRegistryTab, setActiveRegistryTab] = useState<'containers' | 'artifacts'>('containers');
+
+  useEffect(() => {
+    if (!registryEnabled && artifactoryEnabled) {
+      setActiveRegistryTab('artifacts');
+    } else if (registryEnabled && !artifactoryEnabled) {
+      setActiveRegistryTab('containers');
+    }
+  }, [registryEnabled, artifactoryEnabled]);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -218,7 +233,55 @@ export const Packages: React.FC<PackagesProps> = ({ owner, repo: repoName, embed
 
   const body = (
     <div className={embedded ? 'space-y-5' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6'}>
-      {toast && (
+      {/* Unified Phase 1 & Phase 2 Tab Bar */}
+      {(registryEnabled || artifactoryEnabled) && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 dark:border-dark-border pb-3">
+          {registryEnabled && (
+            <button
+              type="button"
+              onClick={() => setActiveRegistryTab('containers')}
+              className={`inline-flex items-center space-x-2 px-3.5 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                activeRegistryTab === 'containers'
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  : 'bg-white dark:bg-dark-surface text-gray-700 dark:text-dark-text border-gray-200 dark:border-dark-border hover:border-emerald-400'
+              }`}
+            >
+              <Box className="w-4 h-4" />
+              <span>Container Images (OCI)</span>
+            </button>
+          )}
+          {artifactoryEnabled && (
+            <button
+              type="button"
+              onClick={() => setActiveRegistryTab('artifacts')}
+              className={`inline-flex items-center space-x-2 px-3.5 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                activeRegistryTab === 'artifacts'
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  : 'bg-white dark:bg-dark-surface text-gray-700 dark:text-dark-text border-gray-200 dark:border-dark-border hover:border-emerald-400'
+              }`}
+            >
+              <Archive className="w-4 h-4" />
+              <span>Artifactory (Maven / Generic / npm / PyPI / Go)</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {features.loaded && !registryEnabled && !artifactoryEnabled ? (
+        <div className="p-10 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 text-center space-y-2">
+          <Package className="w-9 h-9 text-amber-500 mx-auto" />
+          <div className="text-sm font-bold text-amber-900 dark:text-amber-200">
+            Container Registry &amp; Artifactory Disabled
+          </div>
+          <p className="text-xs text-amber-800 dark:text-amber-300 max-w-md mx-auto">
+            Both OCI Container Registry and Artifactory are disabled by the site administrator. Enable them under Administration &rarr; Configuration.
+          </p>
+        </div>
+      ) : activeRegistryTab === 'artifacts' && artifactoryEnabled ? (
+        <ArtifactPackagesPanel owner={owner} repo={repoName} registryHost={registryHost} />
+      ) : (
+        <>
+          {toast && (
         <div
           className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg shadow-lg text-xs font-semibold flex items-center space-x-2 border ${
             toast.type === 'error'
@@ -665,6 +728,8 @@ export const Packages: React.FC<PackagesProps> = ({ owner, repo: repoName, embed
             </div>
           )}
         </div>
+      )}
+        </>
       )}
     </div>
   );
