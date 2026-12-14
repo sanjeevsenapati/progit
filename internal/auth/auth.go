@@ -25,7 +25,37 @@ type Session struct {
 var (
 	sessions   = make(map[string]*Session)
 	sessionsMu sync.RWMutex
+	jobTokens  sync.Map // token -> jobTokenEntry
 )
+
+type jobTokenEntry struct {
+	userID    int64
+	expiresAt time.Time
+}
+
+// IssueEphemeralJobToken creates a short-lived in-memory bearer token for CI/CD jobs.
+func IssueEphemeralJobToken(userID int64, ttl time.Duration) string {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	tok := "pgj_" + hex.EncodeToString(b)
+	if ttl <= 0 {
+		ttl = 30 * time.Minute
+	}
+	jobTokens.Store(tok, jobTokenEntry{
+		userID:    userID,
+		expiresAt: time.Now().Add(ttl),
+	})
+	return tok
+}
+
+// RevokeEphemeralJobToken removes a temporary CI/CD job token immediately on job completion.
+func RevokeEphemeralJobToken(tok string) {
+	if tok != "" {
+		jobTokens.Delete(tok)
+	}
+}
 
 // HashPassword hashes a raw password using bcrypt.
 func HashPassword(password string) (string, error) {
@@ -133,20 +163,62 @@ func PruneExpiredSessions() int {
 	return removed
 }
 
-// AuthenticateRequest extracts the user from Session Cookie or Bearer Token.
-func AuthenticateRequest(r *http.Request) *database.User {
-	// 1. Try Bearer token (PAT or session token)
-	authHeader := r.Header.Get("Authorization")
-	if strings.HasPrefix(authHeader, "Bearer ") {
-		token := strings.TrimPrefix(authHeader, "Bearer ")
-		user, err := database.GetUserByAccessToken(token)
-		if err == nil && user != nil && user.IsActive {
+// AuthenticateToken validates a PAT, ephemeral job token, or session token.
+func AuthenticateToken(token string) *database.User {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return nil
+	}
+	if user, err := database.GetUserByAccessToken(token); err == nil && user != nil && user.IsActive {
+		return user
+	}
+	if val, ok := jobTokens.Load(token); ok {
+		if entry, valid := val.(jobTokenEntry); valid {
+			if time.Now().Before(entry.expiresAt) {
+				if user, err := database.GetUserByID(entry.userID); err == nil && user != nil && user.IsActive {
+					return user
+				}
+			} else {
+				jobTokens.Delete(token)
+			}
+		}
+	}
+	if sess := GetSession(token); sess != nil {
+		if user, err := database.GetUserByID(sess.UserID); err == nil && user != nil && user.IsActive {
 			return user
 		}
-		if sess := GetSession(token); sess != nil {
-			if user, err := database.GetUserByID(sess.UserID); err == nil && user != nil && user.IsActive {
-				return user
-			}
+	}
+	return nil
+}
+
+// AuthenticateBasicCredentials validates username + password/PAT/job-token credentials.
+func AuthenticateBasicCredentials(username, secret string) *database.User {
+	username = strings.TrimSpace(username)
+	if username == "" || secret == "" {
+		return nil
+	}
+	if u := AuthenticateToken(secret); u != nil {
+		if strings.EqualFold(u.Username, username) || strings.HasPrefix(secret, "pgj_") {
+			return u
+		}
+	}
+	user, err := database.GetUserByUsername(username)
+	if err != nil || user == nil || !user.IsActive {
+		return nil
+	}
+	if CheckPassword(secret, user.PasswordHash) {
+		return user
+	}
+	return nil
+}
+
+// AuthenticateRequest extracts the user from Session Cookie or Bearer Token.
+func AuthenticateRequest(r *http.Request) *database.User {
+	// 1. Try Bearer token (PAT, job token, or session token)
+	authHeader := r.Header.Get("Authorization")
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		if user := AuthenticateToken(strings.TrimPrefix(authHeader, "Bearer ")); user != nil {
+			return user
 		}
 	}
 

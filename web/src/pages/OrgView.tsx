@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api, Organization, OrgMember, Team, Repository } from '../lib/api';
+import { Packages } from './Packages';
 import { showToast, showModalConfirm } from '../components/ModalDialog';
 import { 
   Building2, 
@@ -15,6 +16,7 @@ import {
   Trash2, 
   UserPlus, 
   Settings, 
+  Package,
   Edit3,
   Check, 
   X 
@@ -31,7 +33,7 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
   const [repos, setRepos] = useState<Repository[]>([]);
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
-  const [activeTab, setActiveTab] = useState<'repos' | 'members' | 'teams' | 'settings'>('repos');
+  const [activeTab, setActiveTab] = useState<'repos' | 'packages' | 'members' | 'teams' | 'settings'>('repos');
   const [loading, setLoading] = useState(true);
 
   // Edit organization state
@@ -278,6 +280,18 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
             </button>
 
             <button
+              onClick={() => setActiveTab('packages')}
+              className={`flex items-center space-x-1.5 py-2 px-3 rounded-lg transition-colors cursor-pointer ${
+                activeTab === 'packages'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 font-bold'
+                  : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover'
+              }`}
+            >
+              <Package className="w-4 h-4" />
+              <span>Packages</span>
+            </button>
+
+            <button
               onClick={() => setActiveTab('members')}
               className={`flex items-center space-x-1.5 py-2 px-3 rounded-lg transition-colors cursor-pointer ${
                 activeTab === 'members'
@@ -391,6 +405,11 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
               )}
             </div>
           </div>
+        )}
+
+        {/* Packages Tab */}
+        {activeTab === 'packages' && (
+          <Packages embedded owner={org.name} />
         )}
 
         {/* Members Tab */}

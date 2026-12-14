@@ -1514,7 +1514,270 @@ export const api = {
       method: 'DELETE',
     });
   },
+
+  // Built-in CI/CD Actions & Repository Secrets
+  async listActionTemplates() {
+    return fetchJSON<{ templates: ActionTemplate[] }>('/api/v1/actions/templates');
+  },
+
+  async listRepoWorkflows(owner: string, repo: string, ref?: string) {
+    const qs = ref ? `?ref=${encodeURIComponent(ref)}` : '';
+    return fetchJSON<{ workflows: WorkflowSummary[] }>(`/api/v1/repos/${owner}/${repo}/actions/workflows${qs}`);
+  },
+
+  async listWorkflowRuns(owner: string, repo: string, params?: { branch?: string; sha?: string; pr?: number; limit?: number }) {
+    const sp = new URLSearchParams();
+    if (params?.branch) sp.set('branch', params.branch);
+    if (params?.sha) sp.set('sha', params.sha);
+    if (params?.pr && params.pr > 0) sp.set('pr', String(params.pr));
+    if (params?.limit && params.limit > 0) sp.set('limit', String(params.limit));
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    return fetchJSON<{ runs: WorkflowRun[] }>(`/api/v1/repos/${owner}/${repo}/actions/runs${qs}`);
+  },
+
+  async dispatchWorkflow(owner: string, repo: string, workflowPath: string, branch?: string) {
+    return fetchJSON<WorkflowRun>(`/api/v1/repos/${owner}/${repo}/actions/dispatch`, {
+      method: 'POST',
+      body: JSON.stringify({ workflow_path: workflowPath, branch: branch || '' }),
+    });
+  },
+
+  async getWorkflowRun(owner: string, repo: string, runId: number) {
+    return fetchJSON<{ run: WorkflowRun; jobs: WorkflowJob[]; artifacts: WorkflowArtifact[] }>(
+      `/api/v1/repos/${owner}/${repo}/actions/runs/${runId}`
+    );
+  },
+
+  async cancelWorkflowRun(owner: string, repo: string, runId: number) {
+    return fetchJSON<WorkflowRun>(`/api/v1/repos/${owner}/${repo}/actions/runs/${runId}/cancel`, {
+      method: 'POST',
+    });
+  },
+
+  async rerunWorkflow(owner: string, repo: string, runId: number) {
+    return fetchJSON<WorkflowRun>(`/api/v1/repos/${owner}/${repo}/actions/runs/${runId}/rerun`, {
+      method: 'POST',
+    });
+  },
+
+  async listRepoSecrets(owner: string, repo: string) {
+    return fetchJSON<{ secrets: RepoSecret[] }>(`/api/v1/repos/${owner}/${repo}/actions/secrets`);
+  },
+
+  async setRepoSecret(owner: string, repo: string, name: string, value: string) {
+    return fetchJSON<{ message: string; name: string }>(`/api/v1/repos/${owner}/${repo}/actions/secrets`, {
+      method: 'POST',
+      body: JSON.stringify({ name, value }),
+    });
+  },
+
+  async deleteRepoSecret(owner: string, repo: string, name: string) {
+    return fetchJSON<{ message: string }>(`/api/v1/repos/${owner}/${repo}/actions/secrets/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Built-in OCI Container Registry APIs
+  async listRegistryImages(params?: { owner?: string; repo?: string; q?: string }) {
+    const sp = new URLSearchParams();
+    if (params?.owner) sp.set('owner', params.owner);
+    if (params?.repo) sp.set('repo', params.repo);
+    if (params?.q) sp.set('q', params.q);
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    return fetchJSON<{ images: ContainerRepository[] }>(`/api/v1/registry/images${qs}`);
+  },
+
+  async getRegistryRepo(id: number) {
+    return fetchJSON<{
+      image: ContainerRepository;
+      tags: ContainerTag[];
+      manifests: ContainerManifest[];
+      can_write: boolean;
+      can_admin: boolean;
+    }>(`/api/v1/registry/repos/${id}`);
+  },
+
+  async updateRegistryRepoVisibility(id: number, visibility: 'public' | 'private') {
+    return fetchJSON<ContainerRepository>(`/api/v1/registry/repos/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ visibility }),
+    });
+  },
+
+  async deleteRegistryRepo(id: number) {
+    return fetchJSON<{ message: string; gc?: RegistryGCReport }>(`/api/v1/registry/repos/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async deleteRegistryTag(id: number, tag: string) {
+    return fetchJSON<{ message: string }>(`/api/v1/registry/repos/${id}/tags/${encodeURIComponent(tag)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getRegistryRetention(owner: string) {
+    return fetchJSON<ContainerRetentionPolicy>(`/api/v1/registry/retention/${encodeURIComponent(owner)}`);
+  },
+
+  async updateRegistryRetention(owner: string, keepLastTags: number, expireUntaggedDays: number) {
+    return fetchJSON<ContainerRetentionPolicy>(`/api/v1/registry/retention/${encodeURIComponent(owner)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ keep_last_tags: keepLastTags, expire_untagged_days: expireUntaggedDays }),
+    });
+  },
+
+  async runAdminRegistryGC(pruneAll = false) {
+    return fetchJSON<RegistryGCReport>(`/api/v1/admin/registry/gc${pruneAll ? '?prune_all=1' : ''}`, {
+      method: 'POST',
+    });
+  },
 };
+
+export interface ContainerTag {
+  id: number;
+  container_repo_id: number;
+  tag: string;
+  digest: string;
+  manifest_id: number;
+  architecture: string;
+  os: string;
+  size_bytes: number;
+  pushed_by: string;
+  updated_at: string;
+}
+
+export interface ContainerRepository {
+  id: number;
+  owner_name: string;
+  owner_id: number;
+  repo_id: number;
+  repo_name?: string;
+  name: string;
+  full_name: string;
+  visibility: 'public' | 'private';
+  pull_count: number;
+  tag_count: number;
+  total_size_bytes: number;
+  created_at: string;
+  updated_at: string;
+  tags?: ContainerTag[];
+}
+
+export interface ContainerManifest {
+  id: number;
+  container_repo_id: number;
+  digest: string;
+  media_type: string;
+  schema_version: number;
+  config_digest: string;
+  total_size_bytes: number;
+  architecture: string;
+  os: string;
+  is_index: boolean;
+  pushed_by: string;
+  commit_sha: string;
+  workflow_run_id: number;
+  created_at: string;
+}
+
+export interface ContainerRetentionPolicy {
+  id: number;
+  owner_name: string;
+  keep_last_tags: number;
+  expire_untagged_days: number;
+  updated_at: string;
+}
+
+export interface RegistryGCReport {
+  expired_manifests: number;
+  pruned_tags: number;
+  blobs_removed: number;
+  uploads_removed: number;
+  bytes_reclaimed: number;
+}
+
+export interface ActionTemplate {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  filename: string;
+  content: string;
+}
+
+export interface WorkflowSummary {
+  name: string;
+  path: string;
+  triggers: string[];
+  job_count: number;
+  parse_error?: string;
+}
+
+export interface WorkflowStep {
+  id: number;
+  job_id: number;
+  run_id: number;
+  step_order: number;
+  name: string;
+  status: string;
+  conclusion: string;
+  command: string;
+  log_output: string;
+  started_at?: string;
+  completed_at?: string;
+}
+
+export interface WorkflowJob {
+  id: number;
+  run_id: number;
+  repo_id: number;
+  job_key: string;
+  job_name: string;
+  status: string;
+  conclusion: string;
+  runner_name: string;
+  started_at?: string;
+  completed_at?: string;
+  steps?: WorkflowStep[];
+}
+
+export interface WorkflowRun {
+  id: number;
+  repo_id: number;
+  run_number: number;
+  workflow_name: string;
+  workflow_path: string;
+  event: string;
+  status: string;
+  conclusion: string;
+  branch: string;
+  head_sha: string;
+  commit_message: string;
+  actor: string;
+  pr_index: number;
+  started_at?: string;
+  completed_at?: string;
+  created_at: string;
+}
+
+export interface WorkflowArtifact {
+  id: number;
+  run_id: number;
+  repo_id: number;
+  name: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface RepoSecret {
+  id: number;
+  repo_id: number;
+  name: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface RecentPush {
   branch: string;

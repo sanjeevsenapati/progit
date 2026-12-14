@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
+	"progit.io/progit/internal/actions"
 	"progit.io/progit/internal/api"
 	"progit.io/progit/internal/auth"
 	"progit.io/progit/internal/config"
@@ -31,6 +32,7 @@ import (
 	"progit.io/progit/internal/git"
 	"progit.io/progit/internal/https"
 	"progit.io/progit/internal/maintenance"
+	"progit.io/progit/internal/registry"
 	"progit.io/progit/internal/ssh"
 	"progit.io/progit/internal/ui"
 )
@@ -131,14 +133,24 @@ func runWeb(args []string) {
 	// Initialize API Router
 	apiRouter := api.NewRouter(cfg)
 
+	// Start built-in CI/CD Actions runner & register Git/PR triggers
+	actions.Start(cfg)
+
 	// Start Autonomous Zero-Ops Maintenance Worker (runs hourly WAL checkpoint, auto-GC, and query planner optimization)
 	maintenance.Start(cfg, 1*time.Hour)
 
-	// Combine Git Smart HTTP, API, and Web SPA
+	// Combine Git Smart HTTP, Container Registry v2, API, and Web SPA
 	distDir := filepath.Join(".", "web", "dist")
 	spaHandler := ui.Handler(distDir)
+	registryHandler := registry.Handler(cfg)
 
 	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 0. OCI / Docker Container Registry HTTP API v2
+		if r.URL.Path == "/v2" || strings.HasPrefix(r.URL.Path, "/v2/") {
+			registryHandler(w, r)
+			return
+		}
+
 		// 1. Try Git Smart HTTP
 		if strings.Contains(r.URL.Path, ".git") {
 			if handled := git.HandleSmartHTTP(w, r, cfg); handled {
@@ -275,7 +287,8 @@ func runWeb(args []string) {
 	<-quit
 	log.Printf("[ProGit] Shutting down gracefully...")
 
-	// Stop background maintenance worker
+	// Stop background maintenance worker & CI/CD runner
+	actions.Stop()
 	maintenance.Stop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

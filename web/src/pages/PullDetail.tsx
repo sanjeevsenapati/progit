@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, Repository, RepoResponse, PullRequest, Comment, FileDiff, PullReview, PullReviewComment } from '../lib/api';
+import { api, Repository, RepoResponse, PullRequest, Comment, FileDiff, PullReview, PullReviewComment, WorkflowRun } from '../lib/api';
 import { useAuth } from '../lib/theme';
 import { RepoNav } from '../components/RepoNav';
 import { 
@@ -22,7 +22,8 @@ import {
   Split,
   Ban,
   Maximize2,
-  Minimize2
+  Minimize2,
+  PlayCircle
 } from 'lucide-react';
 import { detectLanguage, highlightCode } from '../lib/codeEditor';
 
@@ -130,6 +131,7 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
   const [reviews, setReviews] = useState<PullReview[]>([]);
   const [reviewComments, setReviewComments] = useState<PullReviewComment[]>([]);
   const [files, setFiles] = useState<FileDiff[]>([]);
+  const [prRuns, setPrRuns] = useState<WorkflowRun[]>([]);
   const [activeTab, setActiveTab] = useState<'conversation' | 'files'>('conversation');
   const [newComment, setNewComment] = useState('');
   const [mergeStyle, setMergeStyle] = useState<'merge' | 'squash' | 'rebase'>('merge');
@@ -190,12 +192,13 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
         return;
       }
 
-      const [p, cList, revList, revComments, diffData] = await Promise.all([
+      const [p, cList, revList, revComments, diffData, prRunData] = await Promise.all([
         api.getPull(owner, repoName, index),
         api.listComments(owner, repoName, index).catch(() => []),
         api.listPullReviews(owner, repoName, index).catch(() => []),
         api.listPullReviewComments(owner, repoName, index).catch(() => []),
         api.getPullDiff(owner, repoName, index).catch(() => ({ base_branch: '', head_branch: '', files: [], mergeable: true })),
+        api.listWorkflowRuns(owner, repoName, { pr: index, limit: 10 }).catch(() => ({ runs: [] })),
       ]);
 
       setPull(p);
@@ -203,6 +206,7 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
       setReviews(revList || []);
       setReviewComments(revComments || []);
       setFiles(diffData.files || []);
+      setPrRuns(prRunData.runs || []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -519,6 +523,50 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
                 </div>
               </div>
             ))}
+
+            {/* CI/CD Pipeline Checks Box */}
+            {prRuns.length > 0 && (
+              <div className="p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-xs space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2">
+                    <PlayCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-xs font-bold text-gray-900 dark:text-white">
+                      ProGit Actions Checks ({prRuns.length})
+                    </span>
+                  </div>
+                  <a
+                    href={`/${owner}/${repoName}/actions`}
+                    className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                  >
+                    View all runs
+                  </a>
+                </div>
+                <div className="divide-y divide-gray-100 dark:divide-dark-border">
+                  {prRuns.slice(0, 5).map(run => (
+                    <a
+                      key={run.id}
+                      href={`/${owner}/${repoName}/actions/${run.id}`}
+                      className="py-2 flex items-center justify-between text-xs hover:text-emerald-600 dark:hover:text-emerald-400"
+                    >
+                      <span className="font-medium text-gray-800 dark:text-dark-text">
+                        {run.workflow_name} #{run.run_number}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          run.status !== 'completed'
+                            ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                            : run.conclusion === 'success'
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                            : 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'
+                        }`}
+                      >
+                        {run.status !== 'completed' ? run.status : run.conclusion || 'completed'}
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Merge Action Box */}
             {!pull.is_merged && !issue.is_closed && (

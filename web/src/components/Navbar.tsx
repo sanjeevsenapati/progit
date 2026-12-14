@@ -21,7 +21,8 @@ import {
   Loader2,
   X,
   DownloadCloud,
-  Wrench
+  Wrench,
+  Package
 } from 'lucide-react';
 
 export const Navbar: React.FC = () => {
@@ -191,6 +192,10 @@ export const Navbar: React.FC = () => {
               <a href="/explore" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">
                 <Compass className="w-4 h-4 text-gray-500 dark:text-dark-muted" />
                 <span>Explore</span>
+              </a>
+              <a href="/packages" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">
+                <Package className="w-4 h-4 text-gray-500 dark:text-dark-muted" />
+                <span>Packages</span>
               </a>
               {toolboxEnabled && (
                 <a href="/toolbox" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">

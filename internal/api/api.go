@@ -23,12 +23,14 @@ import (
 	"time"
 
 	gossh "golang.org/x/crypto/ssh"
+	"progit.io/progit/internal/actions"
 	"progit.io/progit/internal/auth"
 	"progit.io/progit/internal/config"
 	"progit.io/progit/internal/database"
 	"progit.io/progit/internal/git"
 	"progit.io/progit/internal/maintenance"
 	"progit.io/progit/internal/metrics"
+	"progit.io/progit/internal/registry"
 )
 
 var (
@@ -487,6 +489,29 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("DELETE /api/v1/repos/{owner}/{repo}/releases/{id}", r.handleDeleteRelease)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/releases/{id}/assets", r.handleUploadReleaseAsset)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/releases/{id}/assets/{asset_id}/download", r.handleDownloadReleaseAsset)
+
+	// Built-in CI/CD Actions, Workflow Runs, Artifacts & Encrypted Secrets
+	r.mux.HandleFunc("GET /api/v1/actions/templates", r.handleListActionTemplates)
+	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/actions/workflows", r.handleListRepoWorkflows)
+	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/actions/runs", r.handleListWorkflowRuns)
+	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/actions/dispatch", r.handleDispatchWorkflow)
+	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/actions/runs/{runId}", r.handleGetWorkflowRun)
+	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/actions/runs/{runId}/cancel", r.handleCancelWorkflowRun)
+	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/actions/runs/{runId}/rerun", r.handleRerunWorkflow)
+	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/actions/artifacts/{artifactId}/download", r.handleDownloadWorkflowArtifact)
+	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/actions/secrets", r.handleListRepoSecrets)
+	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/actions/secrets", r.handleSetRepoSecret)
+	r.mux.HandleFunc("DELETE /api/v1/repos/{owner}/{repo}/actions/secrets/{name}", r.handleDeleteRepoSecret)
+
+	// Built-in OCI Container Registry Management & Retention APIs
+	r.mux.HandleFunc("GET /api/v1/registry/images", r.handleListRegistryImages)
+	r.mux.HandleFunc("GET /api/v1/registry/repos/{id}", r.handleGetRegistryRepo)
+	r.mux.HandleFunc("PATCH /api/v1/registry/repos/{id}", r.handleUpdateRegistryRepo)
+	r.mux.HandleFunc("DELETE /api/v1/registry/repos/{id}", r.handleDeleteRegistryRepo)
+	r.mux.HandleFunc("DELETE /api/v1/registry/repos/{id}/tags/{tag...}", r.handleDeleteRegistryTag)
+	r.mux.HandleFunc("GET /api/v1/registry/retention/{owner}", r.handleGetRegistryRetention)
+	r.mux.HandleFunc("PUT /api/v1/registry/retention/{owner}", r.handleUpdateRegistryRetention)
+	r.mux.HandleFunc("POST /api/v1/admin/registry/gc", r.handleAdminRegistryGC)
 
 	// Online File Operations (Create, Edit, Delete, Upload)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/contents/{path...}", r.handleSaveFile)
@@ -2558,6 +2583,7 @@ func (r *Router) handleSaveFile(w http.ResponseWriter, req *http.Request) {
 		},
 		"sender": user,
 	})
+	database.DispatchWorkflowTrigger(repo.ID, "push", targetBranch, commitSHA, user.Username, 0)
 
 	jsonResponse(w, http.StatusOK, map[string]any{
 		"message":    "File saved successfully",
@@ -2626,6 +2652,7 @@ func (r *Router) handleDeleteFile(w http.ResponseWriter, req *http.Request) {
 	}
 
 	database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "push", fmt.Sprintf("Deleted file '%s' from branch '%s'", filePath, targetBranch))
+	database.DispatchWorkflowTrigger(repo.ID, "push", targetBranch, commitSHA, user.Username, 0)
 
 	jsonResponse(w, http.StatusOK, map[string]any{
 		"message":    "File deleted successfully",
@@ -2725,6 +2752,7 @@ func (r *Router) handleUploadFiles(w http.ResponseWriter, req *http.Request) {
 	}
 
 	database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "push", fmt.Sprintf("Uploaded %d files to branch '%s'", len(files), targetBranch))
+	database.DispatchWorkflowTrigger(repo.ID, "push", targetBranch, commitSHA, user.Username, 0)
 
 	jsonResponse(w, http.StatusOK, map[string]any{
 		"message":    fmt.Sprintf("Successfully uploaded %d files", len(files)),
@@ -3153,6 +3181,12 @@ func (r *Router) handleCreatePull(w http.ResponseWriter, req *http.Request) {
 		"repository":   repo,
 		"sender":       user,
 	})
+	prHeadSHA := ""
+	repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")
+	if commits, err := git.GetCommits(repoDir, pr.HeadBranch, 1, 0); err == nil && len(commits) > 0 {
+		prHeadSHA = commits[0].SHA
+	}
+	database.DispatchWorkflowTrigger(repo.ID, "pull_request", pr.BaseBranch, prHeadSHA, user.Username, pr.Issue.IndexNumber)
 
 	jsonResponse(w, http.StatusCreated, pr)
 }
@@ -8153,5 +8187,526 @@ func (r *Router) handleDownloadReleaseAsset(w http.ResponseWriter, req *http.Req
 	w.Header().Set("Content-Type", asset.ContentType)
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", asset.SizeBytes))
 	http.ServeFile(w, req, asset.FilePath)
+}
+
+// ==============================================================================
+// Built-in CI/CD Actions & Repository Secrets Endpoints
+// ==============================================================================
+
+func (r *Router) handleListActionTemplates(w http.ResponseWriter, req *http.Request) {
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"templates": actions.StarterTemplates(),
+	})
+}
+
+func (r *Router) handleListRepoWorkflows(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, _, ok := r.getRepoWithAccess(w, req, owner, repoName, false)
+	if !ok {
+		return
+	}
+
+	ref := req.URL.Query().Get("ref")
+	if ref == "" {
+		ref = repo.DefaultBranch
+	}
+	if ref == "" {
+		ref = "HEAD"
+	}
+
+	repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")
+	workflows, err := actions.DiscoverWorkflows(repoDir, ref)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if workflows == nil {
+		workflows = []actions.WorkflowSummary{}
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"workflows": workflows,
+	})
+}
+
+func (r *Router) handleListWorkflowRuns(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, _, ok := r.getRepoWithAccess(w, req, owner, repoName, false)
+	if !ok {
+		return
+	}
+
+	branch := req.URL.Query().Get("branch")
+	sha := req.URL.Query().Get("sha")
+	prIndex, _ := strconv.ParseInt(req.URL.Query().Get("pr"), 10, 64)
+	limit, _ := strconv.Atoi(req.URL.Query().Get("limit"))
+
+	runs, err := database.ListWorkflowRuns(repo.ID, branch, sha, prIndex, limit)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if runs == nil {
+		runs = []database.WorkflowRun{}
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"runs": runs,
+	})
+}
+
+func (r *Router) handleDispatchWorkflow(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, user, ok := r.getRepoWithAccess(w, req, owner, repoName, true)
+	if !ok {
+		return
+	}
+
+	var body struct {
+		WorkflowPath string `json:"workflow_path"`
+		Branch       string `json:"branch"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil || strings.TrimSpace(body.WorkflowPath) == "" {
+		jsonError(w, http.StatusBadRequest, "workflow_path is required")
+		return
+	}
+
+	run, err := actions.DispatchWorkflow(repo, strings.TrimSpace(body.WorkflowPath), strings.TrimSpace(body.Branch), user.Username)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusCreated, run)
+}
+
+func (r *Router) handleGetWorkflowRun(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, _, ok := r.getRepoWithAccess(w, req, owner, repoName, false)
+	if !ok {
+		return
+	}
+
+	runID, _ := strconv.ParseInt(req.PathValue("runId"), 10, 64)
+	run, err := database.GetWorkflowRun(runID)
+	if err != nil || run == nil || run.RepoID != repo.ID {
+		jsonError(w, http.StatusNotFound, "Workflow run not found")
+		return
+	}
+
+	jobs, err := database.ListWorkflowJobs(run.ID)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if jobs == nil {
+		jobs = []database.WorkflowJob{}
+	}
+
+	artifacts, _ := database.ListWorkflowArtifacts(run.ID)
+	if artifacts == nil {
+		artifacts = []database.WorkflowArtifact{}
+	}
+
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"run":       run,
+		"jobs":      jobs,
+		"artifacts": artifacts,
+	})
+}
+
+func (r *Router) handleCancelWorkflowRun(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, _, ok := r.getRepoWithAccess(w, req, owner, repoName, true)
+	if !ok {
+		return
+	}
+
+	runID, _ := strconv.ParseInt(req.PathValue("runId"), 10, 64)
+	run, err := database.GetWorkflowRun(runID)
+	if err != nil || run == nil || run.RepoID != repo.ID {
+		jsonError(w, http.StatusNotFound, "Workflow run not found")
+		return
+	}
+
+	actions.CancelRun(run.ID)
+	updated, _ := database.GetWorkflowRun(run.ID)
+	jsonResponse(w, http.StatusOK, updated)
+}
+
+func (r *Router) handleRerunWorkflow(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, user, ok := r.getRepoWithAccess(w, req, owner, repoName, true)
+	if !ok {
+		return
+	}
+
+	runID, _ := strconv.ParseInt(req.PathValue("runId"), 10, 64)
+	oldRun, err := database.GetWorkflowRun(runID)
+	if err != nil || oldRun == nil || oldRun.RepoID != repo.ID {
+		jsonError(w, http.StatusNotFound, "Workflow run not found")
+		return
+	}
+
+	newRun, err := actions.RerunWorkflow(repo, oldRun, user.Username)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusCreated, newRun)
+}
+
+func (r *Router) handleDownloadWorkflowArtifact(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, user, ok := r.getRepoWithAccess(w, req, owner, repoName, false)
+	if !ok {
+		return
+	}
+	perms := database.GetRepoPermissions(user, repo)
+	if !perms.Download {
+		jsonError(w, http.StatusForbidden, "Download is restricted for your account or this repository")
+		return
+	}
+
+	artifactID, _ := strconv.ParseInt(req.PathValue("artifactId"), 10, 64)
+	art, err := database.GetWorkflowArtifact(artifactID)
+	if err != nil || art == nil || art.RepoID != repo.ID {
+		jsonError(w, http.StatusNotFound, "Artifact not found")
+		return
+	}
+	if _, err := os.Stat(art.FilePath); os.IsNotExist(err) {
+		jsonError(w, http.StatusNotFound, "Artifact file missing from disk")
+		return
+	}
+
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", art.Name))
+	w.Header().Set("Content-Type", "application/zip")
+	http.ServeFile(w, req, art.FilePath)
+}
+
+func (r *Router) handleListRepoSecrets(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, user, ok := r.getRepoWithAccess(w, req, owner, repoName, false)
+	if !ok {
+		return
+	}
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	if !r.canAdminRepo(user, repo) {
+		jsonError(w, http.StatusForbidden, "Repository admin required to manage secrets")
+		return
+	}
+
+	secrets, err := database.ListRepoSecrets(repo.ID)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if secrets == nil {
+		secrets = []database.RepoSecret{}
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"secrets": secrets,
+	})
+}
+
+func (r *Router) handleSetRepoSecret(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, user, ok := r.getRepoWithAccess(w, req, owner, repoName, false)
+	if !ok {
+		return
+	}
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	if !r.canAdminRepo(user, repo) {
+		jsonError(w, http.StatusForbidden, "Repository admin required to manage secrets")
+		return
+	}
+
+	var body struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	cleanName := strings.ToUpper(strings.TrimSpace(body.Name))
+	if cleanName == "" || strings.ContainsAny(cleanName, " \t\n=$") {
+		jsonError(w, http.StatusBadRequest, "Valid secret name required (e.g. DEPLOY_TOKEN)")
+		return
+	}
+	if err := database.SetRepoSecret(repo.ID, cleanName, body.Value, user.Username); err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"message": "Secret saved",
+		"name":    cleanName,
+	})
+}
+
+func (r *Router) handleDeleteRepoSecret(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, user, ok := r.getRepoWithAccess(w, req, owner, repoName, false)
+	if !ok {
+		return
+	}
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	if !r.canAdminRepo(user, repo) {
+		jsonError(w, http.StatusForbidden, "Repository admin required to manage secrets")
+		return
+	}
+
+	name := req.PathValue("name")
+	if err := database.DeleteRepoSecret(repo.ID, name); err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"message": "Secret deleted",
+	})
+}
+
+// ==============================================================================
+// Container Registry Management, Tags, Retention & Garbage Collection APIs
+// ==============================================================================
+
+func (r *Router) handleListRegistryImages(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	ownerFilter := strings.TrimSpace(req.URL.Query().Get("owner"))
+	search := strings.TrimSpace(req.URL.Query().Get("q"))
+	repoID, _ := strconv.ParseInt(req.URL.Query().Get("repo_id"), 10, 64)
+
+	// Optional owner+repo convenience lookup (?owner=alice&repo=app)
+	repoName := strings.TrimSpace(req.URL.Query().Get("repo"))
+	var targetRepo *database.Repository
+	if repoID == 0 && ownerFilter != "" && repoName != "" {
+		if rp, err := database.GetRepositoryByName(ownerFilter, repoName); err == nil && rp != nil {
+			repoID = rp.ID
+			targetRepo = rp
+		}
+	}
+
+	all, err := database.ListContainerRepos(ownerFilter, 0, search)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	visible := make([]database.ContainerRepository, 0, len(all))
+	for _, item := range all {
+		if repoID > 0 && item.RepoID != repoID && !(targetRepo != nil && strings.EqualFold(item.OwnerName, ownerFilter) && (strings.EqualFold(item.Name, repoName) || strings.HasPrefix(strings.ToLower(item.Name), strings.ToLower(repoName)+"/"))) {
+			continue
+		}
+		_, _, _, allowed := registry.CanUserAccessContainerNamespace(user, item.OwnerName, item.Name, false, false)
+		if allowed {
+			visible = append(visible, item)
+		}
+	}
+
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"images": visible,
+	})
+}
+
+func (r *Router) handleGetRegistryRepo(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	id, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	crepo, err := database.GetContainerRepoByID(id)
+	if err != nil || crepo == nil {
+		jsonError(w, http.StatusNotFound, "Container image not found")
+		return
+	}
+	_, _, _, allowed := registry.CanUserAccessContainerNamespace(user, crepo.OwnerName, crepo.Name, false, false)
+	if !allowed {
+		jsonError(w, http.StatusNotFound, "Container image not found")
+		return
+	}
+	_, _, _, canWrite := registry.CanUserAccessContainerNamespace(user, crepo.OwnerName, crepo.Name, true, false)
+	_, _, _, canAdmin := registry.CanUserAccessContainerNamespace(user, crepo.OwnerName, crepo.Name, true, true)
+
+	tags, _ := database.ListContainerTags(crepo.ID)
+	manifests, _ := database.ListContainerManifests(crepo.ID)
+	if tags == nil {
+		tags = []database.ContainerTag{}
+	}
+	if manifests == nil {
+		manifests = []database.ContainerManifest{}
+	}
+
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"image":     crepo,
+		"tags":      tags,
+		"manifests": manifests,
+		"can_write": canWrite,
+		"can_admin": canAdmin,
+	})
+}
+
+func (r *Router) handleUpdateRegistryRepo(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	id, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	crepo, err := database.GetContainerRepoByID(id)
+	if err != nil || crepo == nil {
+		jsonError(w, http.StatusNotFound, "Container image not found")
+		return
+	}
+	_, _, _, canAdmin := registry.CanUserAccessContainerNamespace(user, crepo.OwnerName, crepo.Name, true, true)
+	if !canAdmin {
+		jsonError(w, http.StatusForbidden, "Admin permissions required")
+		return
+	}
+
+	var body struct {
+		Visibility string `json:"visibility"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	if err := database.UpdateContainerRepoVisibility(crepo.ID, strings.ToLower(strings.TrimSpace(body.Visibility))); err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	updated, _ := database.GetContainerRepoByID(crepo.ID)
+	jsonResponse(w, http.StatusOK, updated)
+}
+
+func (r *Router) handleDeleteRegistryRepo(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	id, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	crepo, err := database.GetContainerRepoByID(id)
+	if err != nil || crepo == nil {
+		jsonError(w, http.StatusNotFound, "Container image not found")
+		return
+	}
+	_, _, _, canAdmin := registry.CanUserAccessContainerNamespace(user, crepo.OwnerName, crepo.Name, true, true)
+	if !canAdmin {
+		jsonError(w, http.StatusForbidden, "Admin permissions required")
+		return
+	}
+	if err := database.DeleteContainerRepo(crepo.ID); err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	gcReport, _ := registry.RunGarbageCollection(r.cfg, true)
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"message": "Container image deleted",
+		"gc":      gcReport,
+	})
+}
+
+func (r *Router) handleDeleteRegistryTag(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	id, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	tag := req.PathValue("tag")
+	crepo, err := database.GetContainerRepoByID(id)
+	if err != nil || crepo == nil {
+		jsonError(w, http.StatusNotFound, "Container image not found")
+		return
+	}
+	_, _, _, canWrite := registry.CanUserAccessContainerNamespace(user, crepo.OwnerName, crepo.Name, true, false)
+	if !canWrite {
+		jsonError(w, http.StatusForbidden, "Write permissions required")
+		return
+	}
+	if err := database.DeleteContainerRef(crepo.ID, tag); err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"message": "Tag deleted",
+	})
+}
+
+func (r *Router) handleGetRegistryRetention(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	_, _, _, canAdmin := registry.CanUserAccessContainerNamespace(user, owner, "policy-check", true, true)
+	if !canAdmin {
+		jsonError(w, http.StatusForbidden, "Admin permissions required")
+		return
+	}
+	pol, err := database.GetContainerRetentionPolicy(owner)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, pol)
+}
+
+func (r *Router) handleUpdateRegistryRetention(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	_, _, _, canAdmin := registry.CanUserAccessContainerNamespace(user, owner, "policy-check", true, true)
+	if !canAdmin {
+		jsonError(w, http.StatusForbidden, "Admin permissions required")
+		return
+	}
+
+	var body struct {
+		KeepLastTags       int `json:"keep_last_tags"`
+		ExpireUntaggedDays int `json:"expire_untagged_days"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	pol, err := database.SetContainerRetentionPolicy(owner, body.KeepLastTags, body.ExpireUntaggedDays)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, pol)
+}
+
+func (r *Router) handleAdminRegistryGC(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil || !user.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Site administrator required")
+		return
+	}
+	pruneAll := req.URL.Query().Get("prune_all") == "1" || req.URL.Query().Get("prune_all") == "true"
+	report, err := registry.RunGarbageCollection(r.cfg, pruneAll)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	jsonResponse(w, http.StatusOK, report)
 }
 

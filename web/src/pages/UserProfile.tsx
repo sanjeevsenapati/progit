@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api, User, Repository, Activity, Organization } from '../lib/api';
+import { Packages } from './Packages';
 import { useAuth } from '../lib/theme';
 import { OrgView } from './OrgView';
 import { showToast } from '../components/ModalDialog';
@@ -22,7 +23,8 @@ import {
   ChevronDown,
   UserPlus,
   UserCheck,
-  Loader2
+  Loader2,
+  Package
 } from 'lucide-react';
 
 interface UserProfileProps {
@@ -77,9 +79,9 @@ export const UserProfile: React.FC<UserProfileProps> = ({ username }) => {
   const [followersLoading, setFollowersLoading] = useState(false);
   const [followingLoading, setFollowingLoading] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'repositories' | 'starred' | 'organizations' | 'followers' | 'following'>(() => {
+  const [activeTab, setActiveTab] = useState<'overview' | 'repositories' | 'packages' | 'starred' | 'organizations' | 'followers' | 'following'>(() => {
     const urlTab = new URLSearchParams(window.location.search).get('tab');
-    if (urlTab === 'organizations' || urlTab === 'repositories' || urlTab === 'starred' || urlTab === 'followers' || urlTab === 'following') return urlTab;
+    if (urlTab === 'organizations' || urlTab === 'repositories' || urlTab === 'packages' || urlTab === 'starred' || urlTab === 'followers' || urlTab === 'following') return urlTab;
     return 'overview';
   });
   const [repoSearch, setRepoSearch] = useState('');
@@ -252,6 +254,18 @@ export const UserProfile: React.FC<UserProfileProps> = ({ username }) => {
               <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 dark:bg-dark-border text-gray-600 dark:text-dark-text font-bold">
                 {repos.length}
               </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('packages')}
+              className={`flex items-center space-x-2 py-3 px-3 border-b-2 transition-colors whitespace-nowrap ${
+                activeTab === 'packages'
+                  ? 'border-emerald-500 text-gray-900 dark:text-white font-semibold'
+                  : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
+              }`}
+            >
+              <Package className="w-4 h-4 text-gray-400" />
+              <span>Packages</span>
             </button>
 
             <button
@@ -773,6 +787,11 @@ export const UserProfile: React.FC<UserProfileProps> = ({ username }) => {
                   )}
                 </div>
               </div>
+            )}
+
+            {/* PACKAGES TAB */}
+            {activeTab === 'packages' && (
+              <Packages embedded owner={username} />
             )}
 
             {/* STARS TAB */}

@@ -17,10 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"progit.io/progit/internal/actions"
 	"progit.io/progit/internal/auth"
 	"progit.io/progit/internal/config"
 	"progit.io/progit/internal/database"
 	"progit.io/progit/internal/git"
+	"progit.io/progit/internal/registry"
 )
 
 func setupTestRouter(t *testing.T) (*Router, func()) {
@@ -4020,6 +4022,268 @@ func TestIPRateLimiterPruning(t *testing.T) {
 	rl.mu.Unlock()
 	if remaining != 1 {
 		t.Fatalf("expected expired IPs to be pruned leaving 1 active entry, got %d", remaining)
+	}
+}
+
+func TestActionsAPIWorkflowAndSecrets(t *testing.T) {
+	router, cleanup := setupTestRouter(t)
+	defer cleanup()
+
+	config.App = router.cfg
+	actions.Start(router.cfg)
+	defer actions.Stop()
+
+	owner, _ := database.CreateUser("act_owner", "act@example.com", "hash", "Actions Owner", false)
+	stranger, _ := database.CreateUser("act_stranger", "stranger@example.com", "hash", "Stranger", false)
+	ownerTok := "pgt_act_owner_tok"
+	strangerTok := "pgt_act_stranger_tok"
+	_, _ = database.CreateAccessToken(owner.ID, "tok", ownerTok, "repo,user")
+	_, _ = database.CreateAccessToken(stranger.ID, "tok", strangerTok, "repo,user")
+
+	doReq := func(method, target, tok string, payload any) *httptest.ResponseRecorder {
+		var body io.Reader
+		if payload != nil {
+			b, _ := json.Marshal(payload)
+			body = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, target, body)
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		return rr
+	}
+
+	// 1. Starter templates endpoint
+	recTmpl := doReq("GET", "/api/v1/actions/templates", ownerTok, nil)
+	if recTmpl.Code != http.StatusOK || !strings.Contains(recTmpl.Body.String(), "go-ci") {
+		t.Fatalf("GET templates failed: %d %s", recTmpl.Code, recTmpl.Body.String())
+	}
+
+	// 2. Create repository
+	if rr := doReq("POST", "/api/v1/repos", ownerTok, map[string]any{
+		"name":           "actions-demo",
+		"auto_init":      true,
+		"default_branch": "main",
+	}); rr.Code != http.StatusCreated {
+		t.Fatalf("create repo: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// 3. Secrets authz & CRUD
+	if rr := doReq("POST", "/api/v1/repos/act_owner/actions-demo/actions/secrets", strangerTok, map[string]any{
+		"name":  "DEPLOY_KEY",
+		"value": "secret-123",
+	}); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for stranger setting secret, got %d", rr.Code)
+	}
+	if rr := doReq("POST", "/api/v1/repos/act_owner/actions-demo/actions/secrets", ownerTok, map[string]any{
+		"name":  "DEPLOY_KEY",
+		"value": "super-deploy-secret-777",
+	}); rr.Code != http.StatusOK {
+		t.Fatalf("set secret: %d %s", rr.Code, rr.Body.String())
+	}
+	recListSec := doReq("GET", "/api/v1/repos/act_owner/actions-demo/actions/secrets", ownerTok, nil)
+	if recListSec.Code != http.StatusOK || !strings.Contains(recListSec.Body.String(), "DEPLOY_KEY") || strings.Contains(recListSec.Body.String(), "super-deploy-secret-777") {
+		t.Fatalf("secrets list invalid (leaked or missing): %d %s", recListSec.Code, recListSec.Body.String())
+	}
+
+	// 4. Commit workflow via online contents API -> auto-triggers push run
+	wfYAML := `name: API E2E Pipeline
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    name: Build Package
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & print masked secret
+        env:
+          DK: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          mkdir -p pkg
+          echo "artifact-ok" > pkg/out.txt
+          echo "key=$DK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-zip
+          path: pkg/out.txt
+`
+	if rr := doReq("POST", "/api/v1/repos/act_owner/actions-demo/contents/.progit/workflows/ci.yml", ownerTok, map[string]any{
+		"branch":  "main",
+		"content": wfYAML,
+		"message": "Add CI pipeline",
+	}); rr.Code != http.StatusOK {
+		t.Fatalf("save workflow: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// 5. Discover workflow
+	recWFs := doReq("GET", "/api/v1/repos/act_owner/actions-demo/actions/workflows", ownerTok, nil)
+	if recWFs.Code != http.StatusOK || !strings.Contains(recWFs.Body.String(), "API E2E Pipeline") {
+		t.Fatalf("list workflows failed: %d %s", recWFs.Code, recWFs.Body.String())
+	}
+
+	// 6. Dispatch manually and wait for completion
+	recDisp := doReq("POST", "/api/v1/repos/act_owner/actions-demo/actions/dispatch", ownerTok, map[string]any{
+		"workflow_path": ".progit/workflows/ci.yml",
+		"branch":        "main",
+	})
+	if recDisp.Code != http.StatusCreated {
+		t.Fatalf("dispatch workflow: %d %s", recDisp.Code, recDisp.Body.String())
+	}
+	var dispRun database.WorkflowRun
+	_ = json.Unmarshal(recDisp.Body.Bytes(), &dispRun)
+
+	deadline := time.Now().Add(20 * time.Second)
+	var detail struct {
+		Run       database.WorkflowRun        `json:"run"`
+		Jobs      []database.WorkflowJob      `json:"jobs"`
+		Artifacts []database.WorkflowArtifact `json:"artifacts"`
+	}
+	for time.Now().Before(deadline) {
+		rr := doReq("GET", fmt.Sprintf("/api/v1/repos/act_owner/actions-demo/actions/runs/%d", dispRun.ID), ownerTok, nil)
+		if rr.Code == http.StatusOK {
+			_ = json.Unmarshal(rr.Body.Bytes(), &detail)
+			if detail.Run.Status == "completed" {
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if detail.Run.Status != "completed" || detail.Run.Conclusion != "success" {
+		t.Fatalf("dispatched run did not succeed: status=%q conclusion=%q", detail.Run.Status, detail.Run.Conclusion)
+	}
+	if len(detail.Artifacts) != 1 {
+		t.Fatalf("expected 1 artifact, got %+v", detail.Artifacts)
+	}
+	if strings.Contains(detail.Jobs[0].Steps[1].LogOutput, "super-deploy-secret-777") {
+		t.Fatalf("secret leaked in API response logs")
+	}
+
+	// 7. Download artifact & delete secret
+	recDL := doReq("GET", fmt.Sprintf("/api/v1/repos/act_owner/actions-demo/actions/artifacts/%d/download", detail.Artifacts[0].ID), ownerTok, nil)
+	if recDL.Code != http.StatusOK || recDL.Body.Len() == 0 {
+		t.Fatalf("download artifact failed: %d", recDL.Code)
+	}
+	if rr := doReq("DELETE", "/api/v1/repos/act_owner/actions-demo/actions/secrets/DEPLOY_KEY", ownerTok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("delete secret failed: %d", rr.Code)
+	}
+}
+
+func TestRegistryManagementAPIsAndRetention(t *testing.T) {
+	router, cleanup := setupTestRouter(t)
+	defer cleanup()
+	config.App = router.cfg
+
+	admin, _ := database.CreateUser("reg_admin_api", "ra@example.com", "hash", "Reg Admin", true)
+	owner, _ := database.CreateUser("reg_api_owner", "ro@example.com", "hash", "Reg Owner", false)
+	stranger, _ := database.CreateUser("reg_api_stranger", "rs@example.com", "hash", "Reg Stranger", false)
+
+	adminTok := "pgt_reg_admin_api_tok"
+	ownerTok := "pgt_reg_api_owner_tok"
+	strangerTok := "pgt_reg_api_stranger_tok"
+	_, _ = database.CreateAccessToken(admin.ID, "tok", adminTok, "repo,user")
+	_, _ = database.CreateAccessToken(owner.ID, "tok", ownerTok, "repo,user")
+	_, _ = database.CreateAccessToken(stranger.ID, "tok", strangerTok, "repo,user")
+
+	doReq := func(method, target, tok string, payload any) *httptest.ResponseRecorder {
+		var body io.Reader
+		if payload != nil {
+			b, _ := json.Marshal(payload)
+			body = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, target, body)
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		return rr
+	}
+
+	// Push one image via registry handler into router.cfg
+	repo, _ := database.CreateRepository(owner.ID, "web-svc", "Service", true)
+	crepo, err := database.GetOrCreateContainerRepo(owner.Username, owner.ID, repo.ID, "web-svc", "private")
+	if err != nil {
+		t.Fatalf("GetOrCreateContainerRepo: %v", err)
+	}
+	_, err = database.SaveContainerManifest(
+		crepo.ID,
+		"sha256:"+strings.Repeat("a", 64),
+		"application/vnd.oci.image.manifest.v1+json",
+		2,
+		"sha256:"+strings.Repeat("b", 64),
+		2048,
+		"amd64",
+		"linux",
+		false,
+		`{"schemaVersion":2}`,
+		owner.Username,
+		"",
+		0,
+		[]database.BlobRefEntry{{Digest: "sha256:" + strings.Repeat("b", 64), Size: 2048}},
+		"1.2.3",
+	)
+	if err != nil {
+		t.Fatalf("SaveContainerManifest: %v", err)
+	}
+
+	// 1. Private image hidden from stranger, visible to owner
+	rrAnonList := doReq("GET", "/api/v1/registry/images?owner=reg_api_owner", strangerTok, nil)
+	if rrAnonList.Code != http.StatusOK || strings.Contains(rrAnonList.Body.String(), "web-svc") {
+		t.Fatalf("expected private image hidden from stranger, got %d %s", rrAnonList.Code, rrAnonList.Body.String())
+	}
+	rrOwnerList := doReq("GET", "/api/v1/registry/images?owner=reg_api_owner&repo=web-svc", ownerTok, nil)
+	if rrOwnerList.Code != http.StatusOK || !strings.Contains(rrOwnerList.Body.String(), "web-svc") {
+		t.Fatalf("expected owner to see image, got %d %s", rrOwnerList.Code, rrOwnerList.Body.String())
+	}
+
+	// 2. Detail + visibility update authz
+	if rr := doReq("PATCH", fmt.Sprintf("/api/v1/registry/repos/%d", crepo.ID), strangerTok, map[string]string{"visibility": "public"}); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for stranger visibility change, got %d", rr.Code)
+	}
+	if rr := doReq("PATCH", fmt.Sprintf("/api/v1/registry/repos/%d", crepo.ID), ownerTok, map[string]string{"visibility": "public"}); rr.Code != http.StatusOK {
+		t.Fatalf("owner visibility update failed: %d %s", rr.Code, rr.Body.String())
+	}
+	rrDetail := doReq("GET", fmt.Sprintf("/api/v1/registry/repos/%d", crepo.ID), strangerTok, nil)
+	if rrDetail.Code != http.StatusOK || !strings.Contains(rrDetail.Body.String(), "1.2.3") {
+		t.Fatalf("expected public image detail visible to stranger, got %d %s", rrDetail.Code, rrDetail.Body.String())
+	}
+
+	// 3. Retention policy API
+	if rr := doReq("PUT", "/api/v1/registry/retention/reg_api_owner", ownerTok, map[string]int{"keep_last_tags": 15, "expire_untagged_days": 3}); rr.Code != http.StatusOK {
+		t.Fatalf("update retention failed: %d %s", rr.Code, rr.Body.String())
+	}
+	rrPol := doReq("GET", "/api/v1/registry/retention/reg_api_owner", ownerTok, nil)
+	if rrPol.Code != http.StatusOK || !strings.Contains(rrPol.Body.String(), `"keep_last_tags":15`) {
+		t.Fatalf("unexpected retention response: %d %s", rrPol.Code, rrPol.Body.String())
+	}
+
+	// 4. Tag delete & Admin GC endpoint
+	if rr := doReq("DELETE", fmt.Sprintf("/api/v1/registry/repos/%d/tags/1.2.3", crepo.ID), ownerTok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("delete tag failed: %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := doReq("POST", "/api/v1/admin/registry/gc?prune_all=1", strangerTok, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin GC, got %d", rr.Code)
+	}
+	rrGC := doReq("POST", "/api/v1/admin/registry/gc?prune_all=1", adminTok, nil)
+	if rrGC.Code != http.StatusOK {
+		t.Fatalf("admin GC failed: %d %s", rrGC.Code, rrGC.Body.String())
+	}
+	var gcOut registry.GCReport
+	_ = json.Unmarshal(rrGC.Body.Bytes(), &gcOut)
+	if gcOut.ExpiredManifests < 1 {
+		t.Fatalf("expected GC to expire untagged manifest after tag delete, got %+v", gcOut)
+	}
+
+	// 5. Delete container repository
+	if rr := doReq("DELETE", fmt.Sprintf("/api/v1/registry/repos/%d", crepo.ID), ownerTok, nil); rr.Code != http.StatusOK {
+		t.Fatalf("delete container repo failed: %d %s", rr.Code, rr.Body.String())
 	}
 }
 

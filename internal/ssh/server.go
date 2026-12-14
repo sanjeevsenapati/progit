@@ -260,6 +260,11 @@ func (s *Server) executeGitCommand(channel gossh.Channel, req *gossh.Request, ra
 		}
 	}()
 
+	var beforeTips []git.BranchTip
+	if gitService == "receive-pack" && repo != nil {
+		beforeTips, _ = git.GetBranchTips(repoPath)
+	}
+
 	cmd := exec.CommandContext(ctx, "git", "-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false", gitService, repoPath)
 	git.ConfigureGitCmd(cmd)
 	cmd.Dir = repoPath
@@ -334,6 +339,8 @@ func (s *Server) executeGitCommand(channel gossh.Channel, req *gossh.Request, ra
 			},
 			"sender": authUser,
 		})
+		afterTips, _ := git.GetBranchTips(repoPath)
+		git.DispatchUpdatedBranchTriggers(repo.ID, authUser.Username, repo.DefaultBranch, beforeTips, afterTips)
 	}
 	_, _ = channel.SendRequest("exit-status", false, gossh.Marshal(&status))
 }
