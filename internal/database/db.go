@@ -2,10 +2,16 @@ package database
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -506,6 +512,189 @@ func runMigrations(db *sql.DB) error {
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE INDEX IF NOT EXISTS idx_release_assets_release ON release_assets(release_id);
+
+	CREATE TABLE IF NOT EXISTS repo_secrets (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		repo_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		encrypted_value TEXT NOT NULL,
+		created_by TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(repo_id, name)
+	);
+	CREATE INDEX IF NOT EXISTS idx_repo_secrets_repo ON repo_secrets(repo_id, name);
+
+	CREATE TABLE IF NOT EXISTS workflow_runs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		repo_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+		run_number INTEGER NOT NULL DEFAULT 1,
+		workflow_name TEXT NOT NULL,
+		workflow_path TEXT NOT NULL,
+		event TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'queued',
+		conclusion TEXT NOT NULL DEFAULT '',
+		branch TEXT NOT NULL DEFAULT '',
+		head_sha TEXT NOT NULL DEFAULT '',
+		commit_message TEXT NOT NULL DEFAULT '',
+		actor TEXT NOT NULL DEFAULT '',
+		pr_index INTEGER NOT NULL DEFAULT 0,
+		started_at DATETIME,
+		completed_at DATETIME,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_workflow_runs_repo ON workflow_runs(repo_id, id DESC);
+	CREATE INDEX IF NOT EXISTS idx_workflow_runs_sha ON workflow_runs(repo_id, head_sha);
+
+	CREATE TABLE IF NOT EXISTS workflow_jobs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		run_id INTEGER NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+		repo_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+		job_key TEXT NOT NULL,
+		job_name TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'queued',
+		conclusion TEXT NOT NULL DEFAULT '',
+		runner_name TEXT NOT NULL DEFAULT 'progit-local',
+		started_at DATETIME,
+		completed_at DATETIME
+	);
+	CREATE INDEX IF NOT EXISTS idx_workflow_jobs_run ON workflow_jobs(run_id, id ASC);
+
+	CREATE TABLE IF NOT EXISTS workflow_steps (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		job_id INTEGER NOT NULL REFERENCES workflow_jobs(id) ON DELETE CASCADE,
+		run_id INTEGER NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+		step_order INTEGER NOT NULL DEFAULT 1,
+		name TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'queued',
+		conclusion TEXT NOT NULL DEFAULT '',
+		command TEXT NOT NULL DEFAULT '',
+		log_output TEXT NOT NULL DEFAULT '',
+		started_at DATETIME,
+		completed_at DATETIME
+	);
+	CREATE INDEX IF NOT EXISTS idx_workflow_steps_job ON workflow_steps(job_id, step_order ASC);
+
+	CREATE TABLE IF NOT EXISTS workflow_artifacts (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		run_id INTEGER NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+		repo_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		file_path TEXT NOT NULL,
+		size_bytes INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_workflow_artifacts_run ON workflow_artifacts(run_id, id ASC);
+
+	CREATE TABLE IF NOT EXISTS container_repositories (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_name TEXT NOT NULL COLLATE NOCASE,
+		owner_id INTEGER NOT NULL DEFAULT 0,
+		repo_id INTEGER NOT NULL DEFAULT 0,
+		name TEXT NOT NULL COLLATE NOCASE,
+		visibility TEXT NOT NULL DEFAULT 'private',
+		pull_count INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(owner_name, name)
+	);
+	CREATE INDEX IF NOT EXISTS idx_container_repos_owner ON container_repositories(owner_name, updated_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_container_repos_repo ON container_repositories(repo_id);
+
+	CREATE TABLE IF NOT EXISTS container_manifests (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		container_repo_id INTEGER NOT NULL REFERENCES container_repositories(id) ON DELETE CASCADE,
+		digest TEXT NOT NULL,
+		media_type TEXT NOT NULL DEFAULT '',
+		schema_version INTEGER NOT NULL DEFAULT 2,
+		config_digest TEXT NOT NULL DEFAULT '',
+		total_size_bytes INTEGER NOT NULL DEFAULT 0,
+		architecture TEXT NOT NULL DEFAULT '',
+		os TEXT NOT NULL DEFAULT '',
+		is_index BOOLEAN NOT NULL DEFAULT 0,
+		raw_json TEXT NOT NULL,
+		pushed_by TEXT NOT NULL DEFAULT '',
+		commit_sha TEXT NOT NULL DEFAULT '',
+		workflow_run_id INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(container_repo_id, digest)
+	);
+	CREATE INDEX IF NOT EXISTS idx_container_manifests_repo ON container_manifests(container_repo_id, created_at DESC);
+
+	CREATE TABLE IF NOT EXISTS container_tags (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		container_repo_id INTEGER NOT NULL REFERENCES container_repositories(id) ON DELETE CASCADE,
+		tag TEXT NOT NULL,
+		digest TEXT NOT NULL,
+		manifest_id INTEGER NOT NULL REFERENCES container_manifests(id) ON DELETE CASCADE,
+		pushed_by TEXT NOT NULL DEFAULT '',
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(container_repo_id, tag)
+	);
+	CREATE INDEX IF NOT EXISTS idx_container_tags_repo ON container_tags(container_repo_id, updated_at DESC);
+
+	CREATE TABLE IF NOT EXISTS container_manifest_refs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		container_repo_id INTEGER NOT NULL REFERENCES container_repositories(id) ON DELETE CASCADE,
+		manifest_id INTEGER NOT NULL REFERENCES container_manifests(id) ON DELETE CASCADE,
+		blob_digest TEXT NOT NULL,
+		blob_size INTEGER NOT NULL DEFAULT 0,
+		UNIQUE(manifest_id, blob_digest)
+	);
+	CREATE INDEX IF NOT EXISTS idx_container_refs_digest ON container_manifest_refs(blob_digest);
+
+	CREATE TABLE IF NOT EXISTS container_retention_policies (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+		keep_last_tags INTEGER NOT NULL DEFAULT 20,
+		expire_untagged_days INTEGER NOT NULL DEFAULT 7,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE TABLE IF NOT EXISTS packages (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_name TEXT NOT NULL COLLATE NOCASE,
+		pkg_type TEXT NOT NULL,
+		name TEXT NOT NULL COLLATE NOCASE,
+		full_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+		visibility TEXT NOT NULL DEFAULT 'private',
+		linked_repo_id INTEGER NOT NULL DEFAULT 0,
+		description TEXT NOT NULL DEFAULT '',
+		download_count INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_packages_owner_type ON packages(owner_name, pkg_type);
+	CREATE INDEX IF NOT EXISTS idx_packages_linked_repo ON packages(linked_repo_id);
+	CREATE TABLE IF NOT EXISTS package_versions (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		package_id INTEGER NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+		version TEXT NOT NULL,
+		metadata_json TEXT NOT NULL DEFAULT '{}',
+		total_size_bytes INTEGER NOT NULL DEFAULT 0,
+		download_count INTEGER NOT NULL DEFAULT 0,
+		commit_sha TEXT NOT NULL DEFAULT '',
+		workflow_run_id INTEGER NOT NULL DEFAULT 0,
+		publisher_id INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(package_id, version)
+	);
+	CREATE INDEX IF NOT EXISTS idx_package_versions_pkg ON package_versions(package_id, updated_at DESC);
+	CREATE TABLE IF NOT EXISTS package_files (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		version_id INTEGER NOT NULL REFERENCES package_versions(id) ON DELETE CASCADE,
+		filename TEXT NOT NULL,
+		blob_digest TEXT NOT NULL,
+		sha1 TEXT NOT NULL DEFAULT '',
+		md5 TEXT NOT NULL DEFAULT '',
+		content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+		size_bytes INTEGER NOT NULL DEFAULT 0,
+		download_count INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(version_id, filename)
+	);
+	CREATE INDEX IF NOT EXISTS idx_package_files_version ON package_files(version_id);
+	CREATE INDEX IF NOT EXISTS idx_package_files_digest ON package_files(blob_digest);
 	`
 
 	if _, err := db.Exec(schema); err != nil {
@@ -2638,6 +2827,7 @@ func ListUserOrganizations(userID int64) ([]Organization, error) {
 	return list, nil
 }
 
+
 func ListAllOrganizations() ([]Organization, error) {
 	rows, err := DB.Query(`
 		SELECT id, name, full_name, description, avatar_url, location, website, created_at, updated_at
@@ -2661,6 +2851,7 @@ func ListAllOrganizations() ([]Organization, error) {
 	}
 	return list, nil
 }
+
 
 func AddOrgMember(orgID, userID int64, role string) error {
 	if role == "" {
@@ -2701,6 +2892,15 @@ func ListOrgMembers(orgID int64) ([]OrgMember, error) {
 		members = append(members, m)
 	}
 	return members, nil
+}
+
+func IsOrgMember(orgID, userID int64) bool {
+	if DB == nil || userID <= 0 {
+		return false
+	}
+	var cnt int
+	_ = DB.QueryRow(`SELECT COUNT(*) FROM org_members WHERE org_id = ? AND user_id = ?`, orgID, userID).Scan(&cnt)
+	return cnt > 0
 }
 
 func IsOrgAdmin(orgID, userID int64) bool {
@@ -3104,6 +3304,7 @@ func ListInboxMessages(userID int64) ([]Message, error) {
 	return list, nil
 }
 
+
 func ListSentMessages(userID int64) ([]Message, error) {
 	rows, err := DB.Query(`
 		SELECT m.id, m.sender_id, su.username, su.full_name, su.avatar_url,
@@ -3132,6 +3333,7 @@ func ListSentMessages(userID int64) ([]Message, error) {
 	}
 	return list, nil
 }
+
 
 func GetMessageByID(messageID, userID int64) (*Message, error) {
 	var m Message
@@ -3426,6 +3628,7 @@ func ListBranchProtections(repoID int64) ([]BranchProtection, error) {
 	return list, nil
 }
 
+
 func SetBranchProtection(repoID int64, branchName string, requirePR bool, requiredApprovals int, preventForcePush bool) (*BranchProtection, error) {
 	if DB == nil {
 		return nil, fmt.Errorf("database not initialized")
@@ -3556,11 +3759,37 @@ func ListReleases(repoID int64) ([]Release, error) {
 	return list, nil
 }
 
+
 func DeleteRelease(releaseID int64) error {
 	if DB == nil {
 		return nil
 	}
 	_, err := DB.Exec(`DELETE FROM releases WHERE id = ?`, releaseID)
+	return err
+}
+
+// UpdateRelease updates release metadata fields and returns the refreshed release row.
+func UpdateRelease(releaseID int64, title, note string, isDraft, isPrerelease bool) (*Release, error) {
+	if DB == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	_, err := DB.Exec(`
+		UPDATE releases
+		SET title = ?, note = ?, is_draft = ?, is_prerelease = ?
+		WHERE id = ?
+	`, title, note, isDraft, isPrerelease, releaseID)
+	if err != nil {
+		return nil, err
+	}
+	return GetReleaseByID(releaseID)
+}
+
+// DeleteReleaseAsset deletes an uploaded release asset record by ID.
+func DeleteReleaseAsset(assetID int64) error {
+	if DB == nil {
+		return nil
+	}
+	_, err := DB.Exec(`DELETE FROM release_assets WHERE id = ?`, assetID)
 	return err
 }
 
@@ -3621,12 +3850,1517 @@ func ListReleaseAssets(releaseID int64) ([]ReleaseAsset, error) {
 	return list, nil
 }
 
+
 func IncrementReleaseAssetDownloads(assetID int64) error {
 	if DB == nil {
 		return nil
 	}
 	_, err := DB.Exec(`UPDATE release_assets SET download_count = download_count + 1 WHERE id = ?`, assetID)
 	return err
+}
+
+// ==============================================================================
+// Built-in CI/CD Actions, Runs, Steps, Artifacts & Encrypted Secrets
+// ==============================================================================
+
+// WorkflowTriggerFunc is invoked asynchronously on push and pull_request events.
+type WorkflowTriggerFunc func(repoID int64, event, branch, sha, actor string, prIndex int64)
+
+var (
+	workflowTriggerMu sync.RWMutex
+	workflowTriggerFn WorkflowTriggerFunc
+)
+
+// RegisterWorkflowTrigger registers the Actions engine hook without creating package cycles.
+func RegisterWorkflowTrigger(fn WorkflowTriggerFunc) {
+	workflowTriggerMu.Lock()
+	workflowTriggerFn = fn
+	workflowTriggerMu.Unlock()
+}
+
+// DispatchWorkflowTrigger notifies the registered Actions engine asynchronously.
+func DispatchWorkflowTrigger(repoID int64, event, branch, sha, actor string, prIndex int64) {
+	workflowTriggerMu.RLock()
+	fn := workflowTriggerFn
+	workflowTriggerMu.RUnlock()
+	if fn == nil {
+		return
+	}
+	go fn(repoID, event, branch, sha, actor, prIndex)
+}
+
+type RepoSecret struct {
+	ID        int64     `json:"id"`
+	RepoID    int64     `json:"repo_id"`
+	Name      string    `json:"name"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type WorkflowRun struct {
+	ID            int64      `json:"id"`
+	RepoID        int64      `json:"repo_id"`
+	RunNumber     int64      `json:"run_number"`
+	WorkflowName  string     `json:"workflow_name"`
+	WorkflowPath  string     `json:"workflow_path"`
+	Event         string     `json:"event"`
+	Status        string     `json:"status"`
+	Conclusion    string     `json:"conclusion"`
+	Branch        string     `json:"branch"`
+	HeadSHA       string     `json:"head_sha"`
+	CommitMessage string     `json:"commit_message"`
+	Actor         string     `json:"actor"`
+	PRIndex       int64      `json:"pr_index"`
+	StartedAt     *time.Time `json:"started_at"`
+	CompletedAt   *time.Time `json:"completed_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+type WorkflowJob struct {
+	ID          int64          `json:"id"`
+	RunID       int64          `json:"run_id"`
+	RepoID      int64          `json:"repo_id"`
+	JobKey      string         `json:"job_key"`
+	JobName     string         `json:"job_name"`
+	Status      string         `json:"status"`
+	Conclusion  string         `json:"conclusion"`
+	RunnerName  string         `json:"runner_name"`
+	StartedAt   *time.Time     `json:"started_at"`
+	CompletedAt *time.Time     `json:"completed_at"`
+	Steps       []WorkflowStep `json:"steps,omitempty"`
+}
+
+type WorkflowStep struct {
+	ID          int64      `json:"id"`
+	JobID       int64      `json:"job_id"`
+	RunID       int64      `json:"run_id"`
+	StepOrder   int        `json:"step_order"`
+	Name        string     `json:"name"`
+	Status      string     `json:"status"`
+	Conclusion  string     `json:"conclusion"`
+	Command     string     `json:"command"`
+	LogOutput   string     `json:"log_output"`
+	StartedAt   *time.Time `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at"`
+}
+
+type WorkflowArtifact struct {
+	ID        int64     `json:"id"`
+	RunID     int64     `json:"run_id"`
+	RepoID    int64     `json:"repo_id"`
+	Name      string    `json:"name"`
+	FilePath  string    `json:"-"`
+	SizeBytes int64     `json:"size_bytes"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func secretEncryptionKey() []byte {
+	raw := "progit_actions_default_key"
+	if config.App != nil && strings.TrimSpace(config.App.Security.SecretKey) != "" {
+		raw = config.App.Security.SecretKey
+	}
+	sum := sha256.Sum256([]byte("progit-actions-secrets:" + raw))
+	return sum[:]
+}
+
+func encryptSecretValue(plaintext string) (string, error) {
+	block, err := aes.NewCipher(secretEncryptionKey())
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return "", err
+	}
+	sealed := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
+	return base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+func decryptSecretValue(ciphertext string) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(ciphertext)
+	if err != nil {
+		return "", err
+	}
+	block, err := aes.NewCipher(secretEncryptionKey())
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	if len(raw) < gcm.NonceSize() {
+		return "", errors.New("corrupt encrypted secret")
+	}
+	nonce := raw[:gcm.NonceSize()]
+	plain, err := gcm.Open(nil, nonce, raw[gcm.NonceSize():], nil)
+	if err != nil {
+		return "", err
+	}
+	return string(plain), nil
+}
+
+// SetRepoSecret creates or updates an AES-256-GCM encrypted repository secret.
+func SetRepoSecret(repoID int64, name, value, actor string) error {
+	if DB == nil {
+		return errors.New("database not initialized")
+	}
+	cleanName := strings.ToUpper(strings.TrimSpace(name))
+	if cleanName == "" {
+		return errors.New("secret name required")
+	}
+	enc, err := encryptSecretValue(value)
+	if err != nil {
+		return err
+	}
+	_, err = DB.Exec(`
+		INSERT INTO repo_secrets (repo_id, name, encrypted_value, created_by)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(repo_id, name) DO UPDATE SET
+			encrypted_value = excluded.encrypted_value,
+			created_by = excluded.created_by,
+			updated_at = CURRENT_TIMESTAMP
+	`, repoID, cleanName, enc, actor)
+	return err
+}
+
+// ListRepoSecrets returns non-sensitive secret metadata for a repository.
+func ListRepoSecrets(repoID int64) ([]RepoSecret, error) {
+	if DB == nil {
+		return nil, nil
+	}
+	rows, err := DB.Query(`
+		SELECT id, repo_id, name, created_by, created_at, updated_at
+		FROM repo_secrets
+		WHERE repo_id = ?
+		ORDER BY name ASC
+	`, repoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	list := make([]RepoSecret, 0)
+	for rows.Next() {
+		var s RepoSecret
+		if err := rows.Scan(&s.ID, &s.RepoID, &s.Name, &s.CreatedBy, &s.CreatedAt, &s.UpdatedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, s)
+	}
+	return list, nil
+}
+
+
+// DeleteRepoSecret removes a secret from a repository.
+func DeleteRepoSecret(repoID int64, name string) error {
+	if DB == nil {
+		return nil
+	}
+	cleanName := strings.ToUpper(strings.TrimSpace(name))
+	_, err := DB.Exec(`DELETE FROM repo_secrets WHERE repo_id = ? AND name = ?`, repoID, cleanName)
+	return err
+}
+
+// GetDecryptedRepoSecrets loads decrypted secrets for workflow execution only.
+func GetDecryptedRepoSecrets(repoID int64) (map[string]string, error) {
+	out := make(map[string]string)
+	if DB == nil {
+		return out, nil
+	}
+	rows, err := DB.Query(`SELECT name, encrypted_value FROM repo_secrets WHERE repo_id = ?`, repoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, enc string
+		if err := rows.Scan(&name, &enc); err != nil {
+			continue
+		}
+		if plain, err := decryptSecretValue(enc); err == nil {
+			out[name] = plain
+		}
+	}
+	return out, nil
+}
+
+// CreateWorkflowRun inserts a queued workflow run with an auto-incrementing per-repo run_number.
+func CreateWorkflowRun(repoID int64, workflowName, workflowPath, event, branch, headSHA, commitMessage, actor string, prIndex int64) (*WorkflowRun, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	res, err := DB.Exec(`
+		INSERT INTO workflow_runs (repo_id, run_number, workflow_name, workflow_path, event, status, conclusion, branch, head_sha, commit_message, actor, pr_index)
+		SELECT ?, COALESCE(MAX(run_number), 0) + 1, ?, ?, ?, 'queued', '', ?, ?, ?, ?, ?
+		FROM workflow_runs
+		WHERE repo_id = ?
+	`, repoID, workflowName, workflowPath, event, branch, headSHA, commitMessage, actor, prIndex, repoID)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	return GetWorkflowRun(id)
+}
+
+func scanWorkflowRun(row interface{ Scan(...any) error }) (*WorkflowRun, error) {
+	var r WorkflowRun
+	var started, completed sql.NullTime
+	err := row.Scan(
+		&r.ID, &r.RepoID, &r.RunNumber, &r.WorkflowName, &r.WorkflowPath,
+		&r.Event, &r.Status, &r.Conclusion, &r.Branch, &r.HeadSHA,
+		&r.CommitMessage, &r.Actor, &r.PRIndex, &started, &completed, &r.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if started.Valid {
+		t := started.Time
+		r.StartedAt = &t
+	}
+	if completed.Valid {
+		t := completed.Time
+		r.CompletedAt = &t
+	}
+	return &r, nil
+}
+
+// GetWorkflowRun returns a single workflow run by ID.
+func GetWorkflowRun(runID int64) (*WorkflowRun, error) {
+	if DB == nil {
+		return nil, sql.ErrNoRows
+	}
+	row := DB.QueryRow(`
+		SELECT id, repo_id, run_number, workflow_name, workflow_path, event, status, conclusion,
+		       branch, head_sha, commit_message, actor, pr_index, started_at, completed_at, created_at
+		FROM workflow_runs
+		WHERE id = ?
+	`, runID)
+	return scanWorkflowRun(row)
+}
+
+// ListWorkflowRuns returns recent workflow runs for a repository with optional filters.
+func ListWorkflowRuns(repoID int64, branch, headSHA string, prIndex int64, limit int) ([]WorkflowRun, error) {
+	if DB == nil {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+
+	query := `
+		SELECT id, repo_id, run_number, workflow_name, workflow_path, event, status, conclusion,
+		       branch, head_sha, commit_message, actor, pr_index, started_at, completed_at, created_at
+		FROM workflow_runs
+		WHERE repo_id = ?
+	`
+	args := []any{repoID}
+	if branch != "" {
+		query += ` AND branch = ?`
+		args = append(args, branch)
+	}
+	if headSHA != "" {
+		query += ` AND head_sha = ?`
+		args = append(args, headSHA)
+	}
+	if prIndex > 0 {
+		query += ` AND pr_index = ?`
+		args = append(args, prIndex)
+	}
+	query += ` ORDER BY id DESC LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := DB.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	list := make([]WorkflowRun, 0)
+	for rows.Next() {
+		r, err := scanWorkflowRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, *r)
+	}
+	return list, nil
+}
+
+
+// UpdateWorkflowRunStatus updates run lifecycle timestamps and status/conclusion.
+func UpdateWorkflowRunStatus(runID int64, status, conclusion string) error {
+	if DB == nil {
+		return nil
+	}
+	switch status {
+	case "in_progress":
+		_, err := DB.Exec(`
+			UPDATE workflow_runs
+			SET status = ?, conclusion = ?, started_at = COALESCE(started_at, CURRENT_TIMESTAMP)
+			WHERE id = ?
+		`, status, conclusion, runID)
+		return err
+	case "completed":
+		_, err := DB.Exec(`
+			UPDATE workflow_runs
+			SET status = ?, conclusion = ?,
+			    started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+			    completed_at = CURRENT_TIMESTAMP
+			WHERE id = ?
+		`, status, conclusion, runID)
+		return err
+	default:
+		_, err := DB.Exec(`UPDATE workflow_runs SET status = ?, conclusion = ? WHERE id = ?`, status, conclusion, runID)
+		return err
+	}
+}
+
+func CreateWorkflowJob(runID, repoID int64, jobKey, jobName string) (*WorkflowJob, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	res, err := DB.Exec(`
+		INSERT INTO workflow_jobs (run_id, repo_id, job_key, job_name, status, conclusion)
+		VALUES (?, ?, ?, ?, 'queued', '')
+	`, runID, repoID, jobKey, jobName)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	return &WorkflowJob{
+		ID:         id,
+		RunID:      runID,
+		RepoID:     repoID,
+		JobKey:     jobKey,
+		JobName:    jobName,
+		Status:     "queued",
+		RunnerName: "progit-local",
+	}, nil
+}
+
+func SetWorkflowJobRunner(jobID int64, runnerName string) error {
+	if DB == nil || strings.TrimSpace(runnerName) == "" {
+		return nil
+	}
+	_, err := DB.Exec(`UPDATE workflow_jobs SET runner_name = ? WHERE id = ?`, runnerName, jobID)
+	return err
+}
+
+func UpdateWorkflowJobStatus(jobID int64, status, conclusion string) error {
+	if DB == nil {
+		return nil
+	}
+	switch status {
+	case "in_progress":
+		_, err := DB.Exec(`UPDATE workflow_jobs SET status = ?, conclusion = ?, started_at = COALESCE(started_at, CURRENT_TIMESTAMP) WHERE id = ?`, status, conclusion, jobID)
+		return err
+	case "completed":
+		_, err := DB.Exec(`UPDATE workflow_jobs SET status = ?, conclusion = ?, started_at = COALESCE(started_at, CURRENT_TIMESTAMP), completed_at = CURRENT_TIMESTAMP WHERE id = ?`, status, conclusion, jobID)
+		return err
+	default:
+		_, err := DB.Exec(`UPDATE workflow_jobs SET status = ?, conclusion = ? WHERE id = ?`, status, conclusion, jobID)
+		return err
+	}
+}
+
+func ListWorkflowJobs(runID int64) ([]WorkflowJob, error) {
+	if DB == nil {
+		return nil, nil
+	}
+	rows, err := DB.Query(`
+		SELECT id, run_id, repo_id, job_key, job_name, status, conclusion, runner_name, started_at, completed_at
+		FROM workflow_jobs
+		WHERE run_id = ?
+		ORDER BY id ASC
+	`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	jobs := make([]WorkflowJob, 0)
+	for rows.Next() {
+		var j WorkflowJob
+		var started, completed sql.NullTime
+		if err := rows.Scan(&j.ID, &j.RunID, &j.RepoID, &j.JobKey, &j.JobName, &j.Status, &j.Conclusion, &j.RunnerName, &started, &completed); err != nil {
+			return nil, err
+		}
+		if started.Valid {
+			t := started.Time
+			j.StartedAt = &t
+		}
+		if completed.Valid {
+			t := completed.Time
+			j.CompletedAt = &t
+		}
+		steps, err := ListWorkflowSteps(j.ID)
+		if err == nil {
+			j.Steps = steps
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, nil
+}
+
+func CreateWorkflowStep(jobID, runID int64, stepOrder int, name, command string) (*WorkflowStep, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	res, err := DB.Exec(`
+		INSERT INTO workflow_steps (job_id, run_id, step_order, name, status, conclusion, command, log_output)
+		VALUES (?, ?, ?, ?, 'queued', '', ?, '')
+	`, jobID, runID, stepOrder, name, command)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	return &WorkflowStep{
+		ID:        id,
+		JobID:     jobID,
+		RunID:     runID,
+		StepOrder: stepOrder,
+		Name:      name,
+		Status:    "queued",
+		Command:   command,
+	}, nil
+}
+
+func UpdateWorkflowStepStatus(stepID int64, status, conclusion string) error {
+	if DB == nil {
+		return nil
+	}
+	switch status {
+	case "in_progress":
+		_, err := DB.Exec(`UPDATE workflow_steps SET status = ?, conclusion = ?, started_at = COALESCE(started_at, CURRENT_TIMESTAMP) WHERE id = ?`, status, conclusion, stepID)
+		return err
+	case "completed":
+		_, err := DB.Exec(`UPDATE workflow_steps SET status = ?, conclusion = ?, started_at = COALESCE(started_at, CURRENT_TIMESTAMP), completed_at = CURRENT_TIMESTAMP WHERE id = ?`, status, conclusion, stepID)
+		return err
+	default:
+		_, err := DB.Exec(`UPDATE workflow_steps SET status = ?, conclusion = ? WHERE id = ?`, status, conclusion, stepID)
+		return err
+	}
+}
+
+func SetWorkflowStepLog(stepID int64, logText string) error {
+	if DB == nil {
+		return nil
+	}
+	const maxStepLogBytes = 1024 * 1024 // 1 MB per step cap
+	if len(logText) > maxStepLogBytes {
+		logText = logText[:maxStepLogBytes] + "\n... [log output truncated after 1 MB] ...\n"
+	}
+	_, err := DB.Exec(`UPDATE workflow_steps SET log_output = ? WHERE id = ?`, logText, stepID)
+	return err
+}
+
+func ListWorkflowSteps(jobID int64) ([]WorkflowStep, error) {
+	if DB == nil {
+		return nil, nil
+	}
+	rows, err := DB.Query(`
+		SELECT id, job_id, run_id, step_order, name, status, conclusion, command, log_output, started_at, completed_at
+		FROM workflow_steps
+		WHERE job_id = ?
+		ORDER BY step_order ASC, id ASC
+	`, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	steps := make([]WorkflowStep, 0)
+	for rows.Next() {
+		var s WorkflowStep
+		var started, completed sql.NullTime
+		if err := rows.Scan(&s.ID, &s.JobID, &s.RunID, &s.StepOrder, &s.Name, &s.Status, &s.Conclusion, &s.Command, &s.LogOutput, &started, &completed); err != nil {
+			return nil, err
+		}
+		if started.Valid {
+			t := started.Time
+			s.StartedAt = &t
+		}
+		if completed.Valid {
+			t := completed.Time
+			s.CompletedAt = &t
+		}
+		steps = append(steps, s)
+	}
+	return steps, nil
+}
+
+func CreateWorkflowArtifact(runID, repoID int64, name, filePath string, sizeBytes int64) (*WorkflowArtifact, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	res, err := DB.Exec(`
+		INSERT INTO workflow_artifacts (run_id, repo_id, name, file_path, size_bytes)
+		VALUES (?, ?, ?, ?, ?)
+	`, runID, repoID, name, filePath, sizeBytes)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	return GetWorkflowArtifact(id)
+}
+
+func GetWorkflowArtifact(artifactID int64) (*WorkflowArtifact, error) {
+	if DB == nil {
+		return nil, sql.ErrNoRows
+	}
+	var a WorkflowArtifact
+	err := DB.QueryRow(`
+		SELECT id, run_id, repo_id, name, file_path, size_bytes, created_at
+		FROM workflow_artifacts
+		WHERE id = ?
+	`, artifactID).Scan(&a.ID, &a.RunID, &a.RepoID, &a.Name, &a.FilePath, &a.SizeBytes, &a.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func ListWorkflowArtifacts(runID int64) ([]WorkflowArtifact, error) {
+	if DB == nil {
+		return nil, nil
+	}
+	rows, err := DB.Query(`
+		SELECT id, run_id, repo_id, name, file_path, size_bytes, created_at
+		FROM workflow_artifacts
+		WHERE run_id = ?
+		ORDER BY id ASC
+	`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	list := make([]WorkflowArtifact, 0)
+	for rows.Next() {
+		var a WorkflowArtifact
+		if err := rows.Scan(&a.ID, &a.RunID, &a.RepoID, &a.Name, &a.FilePath, &a.SizeBytes, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		list = append(list, a)
+	}
+	return list, nil
+}
+
+// ==============================================================================
+// Built-in OCI Container Registry Metadata, Tags, Blobs & Retention Policies
+// ==============================================================================
+
+type ContainerRepository struct {
+	ID             int64          `json:"id"`
+	OwnerName      string         `json:"owner_name"`
+	OwnerID        int64          `json:"owner_id"`
+	RepoID         int64          `json:"repo_id"`
+	RepoName       string         `json:"repo_name,omitempty"`
+	Name           string         `json:"name"`
+	FullName       string         `json:"full_name"`
+	Visibility     string         `json:"visibility"`
+	PullCount      int64          `json:"pull_count"`
+	TagCount       int64          `json:"tag_count"`
+	TotalSizeBytes int64          `json:"total_size_bytes"`
+	CreatedAt      time.Time      `json:"created_at"`
+	UpdatedAt      time.Time      `json:"updated_at"`
+	Tags           []ContainerTag `json:"tags,omitempty"`
+}
+
+type ContainerManifest struct {
+	ID              int64     `json:"id"`
+	ContainerRepoID int64     `json:"container_repo_id"`
+	Digest          string    `json:"digest"`
+	MediaType       string    `json:"media_type"`
+	SchemaVersion   int       `json:"schema_version"`
+	ConfigDigest    string    `json:"config_digest"`
+	TotalSizeBytes  int64     `json:"total_size_bytes"`
+	Architecture    string    `json:"architecture"`
+	OS              string    `json:"os"`
+	IsIndex         bool      `json:"is_index"`
+	RawJSON         string    `json:"-"`
+	PushedBy        string    `json:"pushed_by"`
+	CommitSHA       string    `json:"commit_sha"`
+	WorkflowRunID   int64     `json:"workflow_run_id"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+type ContainerTag struct {
+	ID              int64     `json:"id"`
+	ContainerRepoID int64     `json:"container_repo_id"`
+	Tag             string    `json:"tag"`
+	Digest          string    `json:"digest"`
+	ManifestID      int64     `json:"manifest_id"`
+	Architecture    string    `json:"architecture"`
+	OS              string    `json:"os"`
+	SizeBytes       int64     `json:"size_bytes"`
+	PushedBy        string    `json:"pushed_by"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+type ContainerRetentionPolicy struct {
+	ID                 int64     `json:"id"`
+	OwnerName          string    `json:"owner_name"`
+	KeepLastTags       int       `json:"keep_last_tags"`
+	ExpireUntaggedDays int       `json:"expire_untagged_days"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+func GetOrCreateContainerRepo(ownerName string, ownerID, repoID int64, name, defaultVisibility string) (*ContainerRepository, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	if defaultVisibility != "public" && defaultVisibility != "private" {
+		defaultVisibility = "private"
+	}
+	_, err := DB.Exec(`
+		INSERT INTO container_repositories (owner_name, owner_id, repo_id, name, visibility)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(owner_name, name) DO UPDATE SET
+			updated_at = CURRENT_TIMESTAMP
+	`, ownerName, ownerID, repoID, name, defaultVisibility)
+	if err != nil {
+		return nil, err
+	}
+	return GetContainerRepoByName(ownerName, name)
+}
+
+func scanContainerRepo(row interface{ Scan(...any) error }) (*ContainerRepository, error) {
+	var c ContainerRepository
+	err := row.Scan(
+		&c.ID, &c.OwnerName, &c.OwnerID, &c.RepoID, &c.Name, &c.Visibility, &c.PullCount, &c.CreatedAt, &c.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	c.FullName = c.OwnerName + "/" + c.Name
+	if DB != nil {
+		_ = DB.QueryRow(`SELECT COUNT(*) FROM container_tags WHERE container_repo_id = ?`, c.ID).Scan(&c.TagCount)
+		_ = DB.QueryRow(`
+			SELECT COALESCE(SUM(total_size_bytes), 0) FROM (
+				SELECT DISTINCT m.id, m.total_size_bytes
+				FROM container_manifests m
+				JOIN container_tags t ON t.manifest_id = m.id
+				WHERE m.container_repo_id = ?
+			)
+		`, c.ID).Scan(&c.TotalSizeBytes)
+		if c.RepoID > 0 {
+			_ = DB.QueryRow(`SELECT name FROM repositories WHERE id = ?`, c.RepoID).Scan(&c.RepoName)
+		}
+	}
+	return &c, nil
+}
+
+func GetContainerRepoByID(id int64) (*ContainerRepository, error) {
+	if DB == nil {
+		return nil, sql.ErrNoRows
+	}
+	row := DB.QueryRow(`
+		SELECT id, owner_name, owner_id, repo_id, name, visibility, pull_count, created_at, updated_at
+		FROM container_repositories
+		WHERE id = ?
+	`, id)
+	return scanContainerRepo(row)
+}
+
+func GetContainerRepoByName(ownerName, name string) (*ContainerRepository, error) {
+	if DB == nil {
+		return nil, sql.ErrNoRows
+	}
+	row := DB.QueryRow(`
+		SELECT id, owner_name, owner_id, repo_id, name, visibility, pull_count, created_at, updated_at
+		FROM container_repositories
+		WHERE owner_name = ? COLLATE NOCASE AND name = ? COLLATE NOCASE
+	`, ownerName, name)
+	return scanContainerRepo(row)
+}
+
+func ListContainerRepos(ownerFilter string, repoID int64, search string) ([]ContainerRepository, error) {
+	if DB == nil {
+		return nil, nil
+	}
+	query := `
+		SELECT id, owner_name, owner_id, repo_id, name, visibility, pull_count, created_at, updated_at
+		FROM container_repositories
+		WHERE 1=1
+	`
+	var args []any
+	if ownerFilter != "" {
+		query += ` AND owner_name = ? COLLATE NOCASE`
+		args = append(args, ownerFilter)
+	}
+	if repoID > 0 {
+		query += ` AND repo_id = ?`
+		args = append(args, repoID)
+	}
+	if search != "" {
+		query += ` AND (name LIKE ? OR owner_name LIKE ?)`
+		like := "%" + search + "%"
+		args = append(args, like, like)
+	}
+	query += ` ORDER BY updated_at DESC, id DESC`
+
+	rows, err := DB.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	list := make([]ContainerRepository, 0)
+	for rows.Next() {
+		c, err := scanContainerRepo(rows)
+		if err != nil {
+			return nil, err
+		}
+		tags, err := ListContainerTags(c.ID)
+		if err == nil && len(tags) > 0 {
+			if len(tags) > 5 {
+				c.Tags = tags[:5]
+			} else {
+				c.Tags = tags
+			}
+		}
+		list = append(list, *c)
+	}
+	return list, nil
+}
+
+func UpdateContainerRepoVisibility(id int64, visibility string) error {
+	if DB == nil {
+		return nil
+	}
+	if visibility != "public" && visibility != "private" {
+		return errors.New("visibility must be public or private")
+	}
+	_, err := DB.Exec(`UPDATE container_repositories SET visibility = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, visibility, id)
+	return err
+}
+
+func DeleteContainerRepo(id int64) error {
+	if DB == nil {
+		return nil
+	}
+	_, err := DB.Exec(`DELETE FROM container_repositories WHERE id = ?`, id)
+	return err
+}
+
+func IncrementContainerRepoPulls(id int64) {
+	if DB == nil {
+		return
+	}
+	_, _ = DB.Exec(`UPDATE container_repositories SET pull_count = pull_count + 1 WHERE id = ?`, id)
+}
+
+type BlobRefEntry struct {
+	Digest string
+	Size   int64
+}
+
+func SaveContainerManifest(
+	containerRepoID int64,
+	digest, mediaType string,
+	schemaVersion int,
+	configDigest string,
+	totalSize int64,
+	arch, osName string,
+	isIndex bool,
+	rawJSON, pushedBy, commitSHA string,
+	workflowRunID int64,
+	refs []BlobRefEntry,
+	tag string,
+) (*ContainerManifest, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	isIdxInt := 0
+	if isIndex {
+		isIdxInt = 1
+	}
+
+	_, err := DB.Exec(`
+		INSERT INTO container_manifests (container_repo_id, digest, media_type, schema_version, config_digest, total_size_bytes, architecture, os, is_index, raw_json, pushed_by, commit_sha, workflow_run_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(container_repo_id, digest) DO UPDATE SET
+			media_type = excluded.media_type,
+			total_size_bytes = excluded.total_size_bytes,
+			architecture = CASE WHEN excluded.architecture != '' THEN excluded.architecture ELSE container_manifests.architecture END,
+			os = CASE WHEN excluded.os != '' THEN excluded.os ELSE container_manifests.os END,
+			raw_json = excluded.raw_json
+	`, containerRepoID, digest, mediaType, schemaVersion, configDigest, totalSize, arch, osName, isIdxInt, rawJSON, pushedBy, commitSHA, workflowRunID)
+	if err != nil {
+		return nil, err
+	}
+
+	var manifestID int64
+	if err := DB.QueryRow(`SELECT id FROM container_manifests WHERE container_repo_id = ? AND digest = ?`, containerRepoID, digest).Scan(&manifestID); err != nil {
+		return nil, err
+	}
+
+	for _, ref := range refs {
+		if ref.Digest == "" {
+			continue
+		}
+		_, _ = DB.Exec(`
+			INSERT INTO container_manifest_refs (container_repo_id, manifest_id, blob_digest, blob_size)
+			VALUES (?, ?, ?, ?)
+			ON CONFLICT(manifest_id, blob_digest) DO NOTHING
+		`, containerRepoID, manifestID, ref.Digest, ref.Size)
+	}
+
+	if tag != "" {
+		_, err = DB.Exec(`
+			INSERT INTO container_tags (container_repo_id, tag, digest, manifest_id, pushed_by)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(container_repo_id, tag) DO UPDATE SET
+				digest = excluded.digest,
+				manifest_id = excluded.manifest_id,
+				pushed_by = excluded.pushed_by,
+				updated_at = CURRENT_TIMESTAMP
+		`, containerRepoID, tag, digest, manifestID, pushedBy)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	_, _ = DB.Exec(`UPDATE container_repositories SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`, containerRepoID)
+	return GetContainerManifestByDigest(containerRepoID, digest)
+}
+
+func scanContainerManifest(row interface{ Scan(...any) error }) (*ContainerManifest, error) {
+	var m ContainerManifest
+	var idxInt int
+	err := row.Scan(
+		&m.ID, &m.ContainerRepoID, &m.Digest, &m.MediaType, &m.SchemaVersion,
+		&m.ConfigDigest, &m.TotalSizeBytes, &m.Architecture, &m.OS, &idxInt,
+		&m.RawJSON, &m.PushedBy, &m.CommitSHA, &m.WorkflowRunID, &m.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	m.IsIndex = idxInt != 0
+	return &m, nil
+}
+
+func GetContainerManifestByDigest(containerRepoID int64, digest string) (*ContainerManifest, error) {
+	if DB == nil {
+		return nil, sql.ErrNoRows
+	}
+	row := DB.QueryRow(`
+		SELECT id, container_repo_id, digest, media_type, schema_version, config_digest,
+		       total_size_bytes, architecture, os, is_index, raw_json, pushed_by, commit_sha, workflow_run_id, created_at
+		FROM container_manifests
+		WHERE container_repo_id = ? AND digest = ?
+	`, containerRepoID, digest)
+	return scanContainerManifest(row)
+}
+
+func GetContainerManifestByRef(containerRepoID int64, ref string) (*ContainerManifest, error) {
+	if DB == nil {
+		return nil, sql.ErrNoRows
+	}
+	if strings.HasPrefix(ref, "sha256:") {
+		return GetContainerManifestByDigest(containerRepoID, ref)
+	}
+	var digest string
+	err := DB.QueryRow(`SELECT digest FROM container_tags WHERE container_repo_id = ? AND tag = ?`, containerRepoID, ref).Scan(&digest)
+	if err != nil {
+		return nil, err
+	}
+	return GetContainerManifestByDigest(containerRepoID, digest)
+}
+
+func ListContainerManifests(containerRepoID int64) ([]ContainerManifest, error) {
+	if DB == nil {
+		return nil, nil
+	}
+	rows, err := DB.Query(`
+		SELECT id, container_repo_id, digest, media_type, schema_version, config_digest,
+		       total_size_bytes, architecture, os, is_index, raw_json, pushed_by, commit_sha, workflow_run_id, created_at
+		FROM container_manifests
+		WHERE container_repo_id = ?
+		ORDER BY created_at DESC, id DESC
+	`, containerRepoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := make([]ContainerManifest, 0)
+	for rows.Next() {
+		m, err := scanContainerManifest(rows)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, *m)
+	}
+	return list, nil
+}
+
+func ListContainerTags(containerRepoID int64) ([]ContainerTag, error) {
+	if DB == nil {
+		return nil, nil
+	}
+	rows, err := DB.Query(`
+		SELECT t.id, t.container_repo_id, t.tag, t.digest, t.manifest_id,
+		       COALESCE(m.architecture, ''), COALESCE(m.os, ''), COALESCE(m.total_size_bytes, 0),
+		       t.pushed_by, t.updated_at
+		FROM container_tags t
+		JOIN container_manifests m ON m.id = t.manifest_id
+		WHERE t.container_repo_id = ?
+		ORDER BY t.updated_at DESC, t.id DESC
+	`, containerRepoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	tags := make([]ContainerTag, 0)
+	for rows.Next() {
+		var t ContainerTag
+		if err := rows.Scan(&t.ID, &t.ContainerRepoID, &t.Tag, &t.Digest, &t.ManifestID, &t.Architecture, &t.OS, &t.SizeBytes, &t.PushedBy, &t.UpdatedAt); err != nil {
+			return nil, err
+		}
+		tags = append(tags, t)
+	}
+	return tags, nil
+}
+
+func DeleteContainerRef(containerRepoID int64, ref string) error {
+	if DB == nil {
+		return nil
+	}
+	if strings.HasPrefix(ref, "sha256:") {
+		_, err := DB.Exec(`DELETE FROM container_manifests WHERE container_repo_id = ? AND digest = ?`, containerRepoID, ref)
+		return err
+	}
+	_, err := DB.Exec(`DELETE FROM container_tags WHERE container_repo_id = ? AND tag = ?`, containerRepoID, ref)
+	return err
+}
+
+func ContainerBlobIsReferenced(digest string) bool {
+	if DB == nil {
+		return false
+	}
+	var cnt int
+	_ = DB.QueryRow(`SELECT COUNT(*) FROM container_manifest_refs WHERE blob_digest = ?`, digest).Scan(&cnt)
+	return cnt > 0
+}
+
+func GetReferencedContainerBlobDigests() (map[string]bool, error) {
+	refs := make(map[string]bool)
+	if DB == nil {
+		return refs, nil
+	}
+	rows, err := DB.Query(`SELECT DISTINCT blob_digest FROM container_manifest_refs`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		if err := rows.Scan(&d); err == nil {
+			refs[d] = true
+		}
+	}
+	return refs, nil
+}
+
+func GetContainerRetentionPolicy(ownerName string) (*ContainerRetentionPolicy, error) {
+	if DB == nil {
+		return &ContainerRetentionPolicy{OwnerName: ownerName, KeepLastTags: 20, ExpireUntaggedDays: 7}, nil
+	}
+	var p ContainerRetentionPolicy
+	err := DB.QueryRow(`
+		SELECT id, owner_name, keep_last_tags, expire_untagged_days, updated_at
+		FROM container_retention_policies
+		WHERE owner_name = ? COLLATE NOCASE
+	`, ownerName).Scan(&p.ID, &p.OwnerName, &p.KeepLastTags, &p.ExpireUntaggedDays, &p.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return &ContainerRetentionPolicy{OwnerName: ownerName, KeepLastTags: 20, ExpireUntaggedDays: 7}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func SetContainerRetentionPolicy(ownerName string, keepLastTags, expireUntaggedDays int) (*ContainerRetentionPolicy, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	if keepLastTags < 1 {
+		keepLastTags = 1
+	}
+	if expireUntaggedDays < 0 {
+		expireUntaggedDays = 0
+	}
+	_, err := DB.Exec(`
+		INSERT INTO container_retention_policies (owner_name, keep_last_tags, expire_untagged_days)
+		VALUES (?, ?, ?)
+		ON CONFLICT(owner_name) DO UPDATE SET
+			keep_last_tags = excluded.keep_last_tags,
+			expire_untagged_days = excluded.expire_untagged_days,
+			updated_at = CURRENT_TIMESTAMP
+	`, ownerName, keepLastTags, expireUntaggedDays)
+	if err != nil {
+		return nil, err
+	}
+	return GetContainerRetentionPolicy(ownerName)
+}
+
+// Package represents a native artifact package in the built-in artifactory.
+type Package struct {
+	ID            int64  `json:"id"`
+	OwnerName     string `json:"owner_name"`
+	PkgType       string `json:"pkg_type"`
+	Name          string `json:"name"`
+	FullName      string `json:"full_name"`
+	Visibility    string `json:"visibility"`
+	LinkedRepoID  int64  `json:"linked_repo_id"`
+	Description   string `json:"description"`
+	DownloadCount int64  `json:"download_count"`
+	VersionCount  int    `json:"version_count,omitempty"`
+	LatestVersion string `json:"latest_version,omitempty"`
+	TotalBytes    int64  `json:"total_bytes,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
+}
+
+// PackageVersion represents a published immutable/mutable version of an artifact package.
+type PackageVersion struct {
+	ID             int64         `json:"id"`
+	PackageID      int64         `json:"package_id"`
+	Version        string        `json:"version"`
+	MetadataJSON   string        `json:"metadata_json"`
+	TotalSizeBytes int64         `json:"total_size_bytes"`
+	DownloadCount  int64         `json:"download_count"`
+	CommitSHA      string        `json:"commit_sha,omitempty"`
+	WorkflowRunID  int64         `json:"workflow_run_id,omitempty"`
+	PublisherID    int64         `json:"publisher_id,omitempty"`
+	FileCount      int           `json:"file_count,omitempty"`
+	Files          []PackageFile `json:"files,omitempty"`
+	CreatedAt      string        `json:"created_at"`
+	UpdatedAt      string        `json:"updated_at"`
+}
+
+// PackageFile represents one uploaded file belonging to a PackageVersion.
+type PackageFile struct {
+	ID            int64  `json:"id"`
+	VersionID     int64  `json:"version_id"`
+	Filename      string `json:"filename"`
+	BlobDigest    string `json:"blob_digest"`
+	SHA1          string `json:"sha1"`
+	MD5           string `json:"md5"`
+	ContentType   string `json:"content_type"`
+	SizeBytes     int64  `json:"size_bytes"`
+	DownloadCount int64  `json:"download_count"`
+	CreatedAt     string `json:"created_at"`
+}
+
+func scanPackageRow(row interface {
+	Scan(dest ...any) error
+}) (*Package, error) {
+	p := &Package{}
+	err := row.Scan(
+		&p.ID, &p.OwnerName, &p.PkgType, &p.Name, &p.FullName,
+		&p.Visibility, &p.LinkedRepoID, &p.Description, &p.DownloadCount,
+		&p.CreatedAt, &p.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// PackageFullName builds the canonical package key (<owner>/<pkg_type>/<name>).
+func PackageFullName(ownerName, pkgType, name string) string {
+	return strings.ToLower(strings.TrimSpace(ownerName)) + "/" + strings.ToLower(strings.TrimSpace(pkgType)) + "/" + strings.TrimSpace(name)
+}
+
+// GetOrCreatePackage fetches a package by (owner, pkgType, name) or creates it.
+func GetOrCreatePackage(ownerName, pkgType, name, visibility string, linkedRepoID int64, description string) (*Package, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	pkgType = strings.ToLower(strings.TrimSpace(pkgType))
+	ownerName = strings.TrimSpace(ownerName)
+	name = strings.TrimSpace(name)
+	fullName := PackageFullName(ownerName, pkgType, name)
+	if visibility == "" {
+		visibility = "private"
+	}
+	_, err := DB.Exec(`
+		INSERT INTO packages (owner_name, pkg_type, name, full_name, visibility, linked_repo_id, description)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(full_name) DO UPDATE SET
+			linked_repo_id = CASE WHEN packages.linked_repo_id = 0 AND excluded.linked_repo_id > 0 THEN excluded.linked_repo_id ELSE packages.linked_repo_id END,
+			description = CASE WHEN excluded.description != '' THEN excluded.description ELSE packages.description END,
+			updated_at = CURRENT_TIMESTAMP
+	`, ownerName, pkgType, name, fullName, visibility, linkedRepoID, description)
+	if err != nil {
+		return nil, err
+	}
+	return GetPackageByKey(ownerName, pkgType, name)
+}
+
+// GetPackageByKey loads a package by owner, type, and name.
+func GetPackageByKey(ownerName, pkgType, name string) (*Package, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	fullName := PackageFullName(ownerName, pkgType, name)
+	row := DB.QueryRow(`
+		SELECT id, owner_name, pkg_type, name, full_name, visibility, linked_repo_id, description, download_count, created_at, updated_at
+		FROM packages WHERE full_name = ?
+	`, fullName)
+	return scanPackageRow(row)
+}
+
+// GetPackageByID loads a package by its primary ID.
+func GetPackageByID(id int64) (*Package, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	row := DB.QueryRow(`
+		SELECT id, owner_name, pkg_type, name, full_name, visibility, linked_repo_id, description, download_count, created_at, updated_at
+		FROM packages WHERE id = ?
+	`, id)
+	return scanPackageRow(row)
+}
+
+// ListPackages returns packages optionally filtered by owner, type, linked repo ID, and search query.
+func ListPackages(ownerFilter, typeFilter string, linkedRepoID int64, search string, limit int) ([]Package, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	where := []string{"1=1"}
+	var args []any
+	if ownerFilter = strings.TrimSpace(ownerFilter); ownerFilter != "" {
+		where = append(where, "p.owner_name = ?")
+		args = append(args, ownerFilter)
+	}
+	if typeFilter = strings.TrimSpace(typeFilter); typeFilter != "" && typeFilter != "all" {
+		where = append(where, "p.pkg_type = ?")
+		args = append(args, strings.ToLower(typeFilter))
+	}
+	if linkedRepoID > 0 {
+		where = append(where, "p.linked_repo_id = ?")
+		args = append(args, linkedRepoID)
+	}
+	if search = strings.TrimSpace(search); search != "" {
+		like := "%" + search + "%"
+		where = append(where, "(p.name LIKE ? OR p.full_name LIKE ? OR p.description LIKE ?)")
+		args = append(args, like, like, like)
+	}
+	args = append(args, limit)
+	query := `
+		SELECT p.id, p.owner_name, p.pkg_type, p.name, p.full_name, p.visibility, p.linked_repo_id, p.description, p.download_count,
+			COALESCE((SELECT COUNT(*) FROM package_versions pv WHERE pv.package_id = p.id), 0) AS version_count,
+			COALESCE((SELECT pv.version FROM package_versions pv WHERE pv.package_id = p.id ORDER BY pv.updated_at DESC, pv.id DESC LIMIT 1), '') AS latest_version,
+			COALESCE((SELECT SUM(pv.total_size_bytes) FROM package_versions pv WHERE pv.package_id = p.id), 0) AS total_bytes,
+			p.created_at, p.updated_at
+		FROM packages p
+		WHERE ` + strings.Join(where, " AND ") + `
+		ORDER BY p.updated_at DESC, p.id DESC
+		LIMIT ?`
+	rows, err := DB.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []Package
+	for rows.Next() {
+		var p Package
+		if err := rows.Scan(
+			&p.ID, &p.OwnerName, &p.PkgType, &p.Name, &p.FullName,
+			&p.Visibility, &p.LinkedRepoID, &p.Description, &p.DownloadCount,
+			&p.VersionCount, &p.LatestVersion, &p.TotalBytes,
+			&p.CreatedAt, &p.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		list = append(list, p)
+	}
+	return list, rows.Err()
+}
+
+// UpdatePackageVisibility changes visibility and optional linked repository for a package.
+func UpdatePackageVisibility(id int64, visibility string, linkedRepoID *int64) error {
+	if DB == nil {
+		return errors.New("database not initialized")
+	}
+	if linkedRepoID != nil {
+		_, err := DB.Exec(`UPDATE packages SET visibility = ?, linked_repo_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, visibility, *linkedRepoID, id)
+		return err
+	}
+	_, err := DB.Exec(`UPDATE packages SET visibility = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, visibility, id)
+	return err
+}
+
+// DeletePackage deletes a package and cascades to its versions and files.
+func DeletePackage(id int64) error {
+	if DB == nil {
+		return errors.New("database not initialized")
+	}
+	_, err := DB.Exec(`DELETE FROM packages WHERE id = ?`, id)
+	return err
+}
+
+// SavePackageFile upserts a version and file record and recomputes total version size.
+func SavePackageFile(pkgID int64, version, metadataJSON, commitSHA string, workflowRunID, publisherID int64, filename, blobDigest, sha1Hex, md5Hex, contentType string, sizeBytes int64) (*PackageVersion, *PackageFile, error) {
+	if DB == nil {
+		return nil, nil, errors.New("database not initialized")
+	}
+	if metadataJSON == "" {
+		metadataJSON = "{}"
+	}
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	tx, err := DB.Begin()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec(`
+		INSERT INTO package_versions (package_id, version, metadata_json, commit_sha, workflow_run_id, publisher_id)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(package_id, version) DO UPDATE SET
+			metadata_json = CASE WHEN excluded.metadata_json != '{}' THEN excluded.metadata_json ELSE package_versions.metadata_json END,
+			commit_sha = CASE WHEN excluded.commit_sha != '' THEN excluded.commit_sha ELSE package_versions.commit_sha END,
+			workflow_run_id = CASE WHEN excluded.workflow_run_id > 0 THEN excluded.workflow_run_id ELSE package_versions.workflow_run_id END,
+			publisher_id = CASE WHEN excluded.publisher_id > 0 THEN excluded.publisher_id ELSE package_versions.publisher_id END,
+			updated_at = CURRENT_TIMESTAMP
+	`, pkgID, version, metadataJSON, commitSHA, workflowRunID, publisherID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var versionID int64
+	if err := tx.QueryRow(`SELECT id FROM package_versions WHERE package_id = ? AND version = ?`, pkgID, version).Scan(&versionID); err != nil {
+		return nil, nil, err
+	}
+
+	_, err = tx.Exec(`
+		INSERT INTO package_files (version_id, filename, blob_digest, sha1, md5, content_type, size_bytes)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(version_id, filename) DO UPDATE SET
+			blob_digest = excluded.blob_digest,
+			sha1 = excluded.sha1,
+			md5 = excluded.md5,
+			content_type = excluded.content_type,
+			size_bytes = excluded.size_bytes
+	`, versionID, filename, blobDigest, sha1Hex, md5Hex, contentType, sizeBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if _, err := tx.Exec(`
+		UPDATE package_versions
+		SET total_size_bytes = COALESCE((SELECT SUM(size_bytes) FROM package_files WHERE version_id = ?), 0),
+			updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?
+	`, versionID, versionID); err != nil {
+		return nil, nil, err
+	}
+	if _, err := tx.Exec(`UPDATE packages SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`, pkgID); err != nil {
+		return nil, nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+
+	ver, err := GetPackageVersion(pkgID, version)
+	if err != nil {
+		return nil, nil, err
+	}
+	fileRec, err := GetPackageFile(versionID, filename)
+	if err != nil {
+		return ver, nil, err
+	}
+	return ver, fileRec, nil
+}
+
+// GetPackageVersion fetches a single version row for a package.
+func GetPackageVersion(pkgID int64, version string) (*PackageVersion, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	v := &PackageVersion{}
+	err := DB.QueryRow(`
+		SELECT pv.id, pv.package_id, pv.version, pv.metadata_json, pv.total_size_bytes, pv.download_count,
+			pv.commit_sha, pv.workflow_run_id, pv.publisher_id,
+			COALESCE((SELECT COUNT(*) FROM package_files pf WHERE pf.version_id = pv.id), 0),
+			pv.created_at, pv.updated_at
+		FROM package_versions pv
+		WHERE pv.package_id = ? AND pv.version = ?
+	`, pkgID, version).Scan(
+		&v.ID, &v.PackageID, &v.Version, &v.MetadataJSON, &v.TotalSizeBytes, &v.DownloadCount,
+		&v.CommitSHA, &v.WorkflowRunID, &v.PublisherID, &v.FileCount, &v.CreatedAt, &v.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// GetPackageFile fetches one file record by version ID and filename.
+func GetPackageFile(versionID int64, filename string) (*PackageFile, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	f := &PackageFile{}
+	err := DB.QueryRow(`
+		SELECT id, version_id, filename, blob_digest, sha1, md5, content_type, size_bytes, download_count, created_at
+		FROM package_files WHERE version_id = ? AND filename = ?
+	`, versionID, filename).Scan(
+		&f.ID, &f.VersionID, &f.Filename, &f.BlobDigest, &f.SHA1, &f.MD5,
+		&f.ContentType, &f.SizeBytes, &f.DownloadCount, &f.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// ListPackageVersions lists all versions for a package (newest first), optionally including files.
+func ListPackageVersions(pkgID int64, includeFiles bool) ([]PackageVersion, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	rows, err := DB.Query(`
+		SELECT pv.id, pv.package_id, pv.version, pv.metadata_json, pv.total_size_bytes, pv.download_count,
+			pv.commit_sha, pv.workflow_run_id, pv.publisher_id,
+			COALESCE((SELECT COUNT(*) FROM package_files pf WHERE pf.version_id = pv.id), 0),
+			pv.created_at, pv.updated_at
+		FROM package_versions pv
+		WHERE pv.package_id = ?
+		ORDER BY pv.updated_at DESC, pv.id DESC
+	`, pkgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []PackageVersion
+	for rows.Next() {
+		var v PackageVersion
+		if err := rows.Scan(
+			&v.ID, &v.PackageID, &v.Version, &v.MetadataJSON, &v.TotalSizeBytes, &v.DownloadCount,
+			&v.CommitSHA, &v.WorkflowRunID, &v.PublisherID, &v.FileCount, &v.CreatedAt, &v.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		list = append(list, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if includeFiles {
+		for i := range list {
+			files, err := ListPackageFiles(list[i].ID)
+			if err != nil {
+				return nil, err
+			}
+			list[i].Files = files
+		}
+	}
+	return list, nil
+}
+
+// ListPackageFiles returns all files attached to a package version.
+func ListPackageFiles(versionID int64) ([]PackageFile, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	rows, err := DB.Query(`
+		SELECT id, version_id, filename, blob_digest, sha1, md5, content_type, size_bytes, download_count, created_at
+		FROM package_files WHERE version_id = ? ORDER BY filename ASC
+	`, versionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var files []PackageFile
+	for rows.Next() {
+		var f PackageFile
+		if err := rows.Scan(
+			&f.ID, &f.VersionID, &f.Filename, &f.BlobDigest, &f.SHA1, &f.MD5,
+			&f.ContentType, &f.SizeBytes, &f.DownloadCount, &f.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+	}
+	return files, rows.Err()
+}
+
+// DeletePackageVersion removes a version from a package (cascading to package_files).
+func DeletePackageVersion(pkgID int64, version string) error {
+	if DB == nil {
+		return errors.New("database not initialized")
+	}
+	_, err := DB.Exec(`DELETE FROM package_versions WHERE package_id = ? AND version = ?`, pkgID, version)
+	return err
+}
+
+// DeletePackageFile removes a single file from a version and refreshes total_size_bytes.
+func DeletePackageFile(versionID int64, filename string) error {
+	if DB == nil {
+		return errors.New("database not initialized")
+	}
+	if _, err := DB.Exec(`DELETE FROM package_files WHERE version_id = ? AND filename = ?`, versionID, filename); err != nil {
+		return err
+	}
+	_, err := DB.Exec(`
+		UPDATE package_versions
+		SET total_size_bytes = COALESCE((SELECT SUM(size_bytes) FROM package_files WHERE version_id = ?), 0),
+			updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?
+	`, versionID, versionID)
+	return err
+}
+
+// IncrementPackageFileDownloads bumps download counters on file, version, and package rows.
+func IncrementPackageFileDownloads(pkgID, versionID, fileID int64) {
+	if DB == nil {
+		return
+	}
+	_, _ = DB.Exec(`UPDATE package_files SET download_count = download_count + 1 WHERE id = ?`, fileID)
+	_, _ = DB.Exec(`UPDATE package_versions SET download_count = download_count + 1 WHERE id = ?`, versionID)
+	_, _ = DB.Exec(`UPDATE packages SET download_count = download_count + 1 WHERE id = ?`, pkgID)
+}
+
+// GetReferencedPackageBlobDigests returns every sha256:... blob digest currently referenced by package_files.
+func GetReferencedPackageBlobDigests() (map[string]struct{}, error) {
+	if DB == nil {
+		return nil, errors.New("database not initialized")
+	}
+	rows, err := DB.Query(`SELECT DISTINCT blob_digest FROM package_files`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	refs := make(map[string]struct{})
+	for rows.Next() {
+		var d string
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		if d != "" {
+			refs[d] = struct{}{}
+		}
+	}
+	return refs, rows.Err()
 }
 
 

@@ -5,7 +5,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Release-v2.0.0--LTS-blue.svg?style=flat" alt="Version 2.0.0-LTS" />
+  <img src="https://img.shields.io/badge/Latest-v3.8.0-emerald.svg?style=flat" alt="Latest v3.8.0" />
+  <img src="https://img.shields.io/badge/LTS-v2.0.1--LTS-blue.svg?style=flat" alt="LTS v2.0.1-LTS" />
   <img src="https://img.shields.io/badge/Go-1.22+-00ADD8?style=flat&logo=go" alt="Go Version" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat&logo=react" alt="React 19" />
   <img src="https://img.shields.io/badge/Tailwind-CSS-38B2AC?style=flat&logo=tailwind-css" alt="Tailwind CSS" />
@@ -22,16 +23,19 @@
 
 ## Highlights
 
-- **Enterprise Long-Term Support (LTS)**: Production-hardened v2.0.0-LTS release with guaranteed 36-month support lifecycle, vulnerability mitigations, and pure-Go runtime stability.
+- **Dual Release Tracks (`v3.8.0` Latest & `v2.0.1-LTS` Long-Term Support)**: Track `v3.8.0` (`ghcr.io/sanjeevsenapati/progit:3.8.0` / `:latest`) for Actions CI/CD, Container Registry, Native Artifactory, Releases, and scheduled hot backups, or standardize on the frozen `2.0-LTS` enterprise track (`v2.0.1-LTS` / `v2.0.0-LTS`, 36-month support lifecycle).
 - **Single Static Binary**: Built with pure Go (`modernc.org/sqlite`, zero CGO) and embedded modern React single-page application using `embed.FS`.
 - **Full Git Engine**: Native Git Smart HTTP (`git-upload-pack`, `git-receive-pack`) and integrated pure-Go SSH server on port 2222.
+- **Built-in ProGit Actions CI/CD Runner**: YAML workflows in `.progit/workflows/*.yml` with host & Podman/Docker container jobs, encrypted AES-256-GCM repository secrets, workflow artifacts, `progit/deploy-pages@v1`, pure-Go `progit/ssh-deploy@v1` (SCP/systemd/Ansible-lite), `progit/container-deploy@v1`, `progit/k8s-deploy@v1`, and `progit/publish-package@v1`.
+- **OCI Container Registry & Native Artifactory**: Built-in Docker/Podman `/v2/` container registry with Bearer `/v2/token` auth and retention GC, plus multi-format Artifactory (`/api/v1/packages/{owner}/...`) supporting Generic, Maven 2, npm, PyPI, and Go Module Proxy (`GOPROXY`) — each toggleable at install time or in Admin Configuration (`ENABLE_REGISTRY`, `ENABLE_ARTIFACTORY`).
+- **GitHub-Style Releases & Asset Distribution**: Dedicated Releases view with `Tags | Releases` switcher, repository sidebar `About` & `Releases` (`Latest`) card, automatic Git tag creation, Markdown release notes, and binary asset hosting.
 - **Developer Toolbox Suite**: Integrated 37-tool productivity suite including Mermaid Live Editor (with full-page view), Regex Library, Code Snippets, JSONPath/XPath testers, SQL/Stack Trace explainers, and media generators.
 - **Modern GitHub-Like Experience**: React 19 + TypeScript + Vite + Tailwind CSS with dark mode, responsive layout, and reactive updates.
 - **Git-Backed Wiki Engine**: Every repository features an independent, real Git-backed wiki (`<owner>/<repo>.wiki.git`) accessible via Web UI (Markdown preview, revisions, history) and Git CLI (HTTP/SSH).
 - **ProGit Pages (GitHub Pages)**: Host static websites, portfolios, or documentation directly from `gh-pages` or `main` branches with automatic Markdown rendering and access control.
 - **Complete Developer Collaboration**:
   - Issues & Labels, Milestones, and threaded Markdown comments.
-  - Pull Requests with live syntax diffing, comparison, and native Git merges (Merge Commit, Squash, Rebase).
+  - Pull Requests with live syntax diffing, comparison, native Git merges (Merge Commit, Squash, Rebase), and merged-branch cleanup tracking.
   - Branch protection, forks, stars, and activity feeds.
 
 <p align="center">
@@ -39,7 +43,7 @@
 </p>
 
 - **OpenID Connect (OIDC) & OAuth2 SSO**: Native single sign-on with Google Workspace, GitHub, Microsoft 365, Keycloak, and generic OIDC providers with Just-In-Time (JIT) provisioning and corporate domain whitelisting.
-- **Self-Hosted Administration**: First-run setup installation wizard, Super Admin management panel, runtime telemetry, and database WAL maintenance.
+- **Self-Hosted Administration & Hot Backups**: First-run setup installation wizard, left-sidebar Admin console (**Platform**, **Management**, **Security & Settings**), live storage & SQLite WAL telemetry, one-click atomic `.tar.gz` archives (`VACUUM INTO` + SHA-256 `manifest.json`), point-in-time live restore, and autonomous scheduled backups with `keep_last` retention pruning.
 
 ---
 

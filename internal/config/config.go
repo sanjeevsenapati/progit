@@ -23,9 +23,11 @@ type Config struct {
 
 // FeaturesConfig holds optional platform feature toggles.
 type FeaturesConfig struct {
-	EnableMessaging  bool
-	EnableToolbox    bool
-	EnableToolboxDNS bool
+	EnableMessaging   bool
+	EnableToolbox     bool
+	EnableToolboxDNS  bool
+	EnableRegistry    bool
+	EnableArtifactory bool
 }
 
 // OIDCConfig holds OpenID Connect and OAuth2 Single Sign-On parameters.
@@ -169,9 +171,11 @@ func DefaultConfig() *Config {
 			AutoProvision: true,
 		},
 		Features: FeaturesConfig{
-			EnableMessaging:  true,
-			EnableToolbox:    true,
-			EnableToolboxDNS: true,
+			EnableMessaging:   true,
+			EnableToolbox:     true,
+			EnableToolboxDNS:  true,
+			EnableRegistry:    true,
+			EnableArtifactory: true,
 		},
 	}
 }
@@ -350,6 +354,16 @@ func Load(configPath string) (*Config, error) {
 		cfg.Features.EnableToolboxDNS = strings.ToLower(val) == "true" || val == "1"
 	} else if val := os.Getenv("PROGIT_FEATURES_ENABLE_TOOLBOX_DNS"); val != "" {
 		cfg.Features.EnableToolboxDNS = strings.ToLower(val) == "true" || val == "1"
+	}
+	if val := os.Getenv("PROGIT_ENABLE_REGISTRY"); val != "" {
+		cfg.Features.EnableRegistry = strings.ToLower(val) == "true" || val == "1"
+	} else if val := os.Getenv("PROGIT_FEATURES_ENABLE_REGISTRY"); val != "" {
+		cfg.Features.EnableRegistry = strings.ToLower(val) == "true" || val == "1"
+	}
+	if val := os.Getenv("PROGIT_ENABLE_ARTIFACTORY"); val != "" {
+		cfg.Features.EnableArtifactory = strings.ToLower(val) == "true" || val == "1"
+	} else if val := os.Getenv("PROGIT_FEATURES_ENABLE_ARTIFACTORY"); val != "" {
+		cfg.Features.EnableArtifactory = strings.ToLower(val) == "true" || val == "1"
 	}
 
 	if val := os.Getenv("PROGIT_DEFAULT_BRANCH"); val != "" {
@@ -580,6 +594,10 @@ func parseINIFile(path string, cfg *Config) error {
 				cfg.Features.EnableToolbox = val == "true" || val == "1"
 			case "ENABLE_TOOLBOX_DNS", "TOOLBOX_DNS_ENABLED":
 				cfg.Features.EnableToolboxDNS = val == "true" || val == "1"
+			case "ENABLE_REGISTRY", "REGISTRY_ENABLED":
+				cfg.Features.EnableRegistry = val == "true" || val == "1"
+			case "ENABLE_ARTIFACTORY", "ARTIFACTORY_ENABLED":
+				cfg.Features.EnableArtifactory = val == "true" || val == "1"
 			}
 		}
 	}
@@ -665,7 +683,9 @@ func Save(configPath string, cfg *Config) error {
 	sb.WriteString("[features]\n")
 	sb.WriteString(fmt.Sprintf("ENABLE_MESSAGING = %v\n", cfg.Features.EnableMessaging))
 	sb.WriteString(fmt.Sprintf("ENABLE_TOOLBOX = %v\n", cfg.Features.EnableToolbox))
-	sb.WriteString(fmt.Sprintf("ENABLE_TOOLBOX_DNS = %v\n\n", cfg.Features.EnableToolboxDNS))
+	sb.WriteString(fmt.Sprintf("ENABLE_TOOLBOX_DNS = %v\n", cfg.Features.EnableToolboxDNS))
+	sb.WriteString(fmt.Sprintf("ENABLE_REGISTRY = %v\n", cfg.Features.EnableRegistry))
+	sb.WriteString(fmt.Sprintf("ENABLE_ARTIFACTORY = %v\n\n", cfg.Features.EnableArtifactory))
 
 	return os.WriteFile(configPath, []byte(sb.String()), 0644)
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, Repository, RepoResponse, PullRequest, Comment, FileDiff, PullReview, PullReviewComment } from '../lib/api';
+import { api, Repository, RepoResponse, PullRequest, Comment, FileDiff, PullReview, PullReviewComment, WorkflowRun } from '../lib/api';
 import { useAuth } from '../lib/theme';
 import { RepoNav } from '../components/RepoNav';
 import { 
@@ -22,7 +22,8 @@ import {
   Split,
   Ban,
   Maximize2,
-  Minimize2
+  Minimize2,
+  PlayCircle
 } from 'lucide-react';
 import { detectLanguage, highlightCode } from '../lib/codeEditor';
 
@@ -130,6 +131,7 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
   const [reviews, setReviews] = useState<PullReview[]>([]);
   const [reviewComments, setReviewComments] = useState<PullReviewComment[]>([]);
   const [files, setFiles] = useState<FileDiff[]>([]);
+  const [prRuns, setPrRuns] = useState<WorkflowRun[]>([]);
   const [activeTab, setActiveTab] = useState<'conversation' | 'files'>('conversation');
   const [newComment, setNewComment] = useState('');
   const [mergeStyle, setMergeStyle] = useState<'merge' | 'squash' | 'rebase'>('merge');
@@ -190,19 +192,22 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
         return;
       }
 
-      const [p, cList, revList, revComments, diffData] = await Promise.all([
+      const [p, cList, revList, revComments, diffData, prRunData] = await Promise.all([
         api.getPull(owner, repoName, index),
         api.listComments(owner, repoName, index).catch(() => []),
         api.listPullReviews(owner, repoName, index).catch(() => []),
         api.listPullReviewComments(owner, repoName, index).catch(() => []),
         api.getPullDiff(owner, repoName, index).catch(() => ({ base_branch: '', head_branch: '', files: [], mergeable: true })),
+        api.listWorkflowRuns(owner, repoName, { pr: index, limit: 10 }).catch(() => ({ runs: [] })),
       ]);
 
       setPull(p);
+      setBranchDeleted(Boolean(p.is_merged && p.head_branch_exists === false));
       setComments(cList || []);
       setReviews(revList || []);
       setReviewComments(revComments || []);
       setFiles(diffData.files || []);
+      setPrRuns(prRunData.runs || []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -520,6 +525,50 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
               </div>
             ))}
 
+            {/* CI/CD Pipeline Checks Box */}
+            {prRuns.length > 0 && (
+              <div className="p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-xs space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2">
+                    <PlayCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-xs font-bold text-gray-900 dark:text-white">
+                      ProGit Actions Checks ({prRuns.length})
+                    </span>
+                  </div>
+                  <a
+                    href={`/${owner}/${repoName}/actions`}
+                    className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                  >
+                    View all runs
+                  </a>
+                </div>
+                <div className="divide-y divide-gray-100 dark:divide-dark-border">
+                  {prRuns.slice(0, 5).map(run => (
+                    <a
+                      key={run.id}
+                      href={`/${owner}/${repoName}/actions/${run.id}`}
+                      className="py-2 flex items-center justify-between text-xs hover:text-emerald-600 dark:hover:text-emerald-400"
+                    >
+                      <span className="font-medium text-gray-800 dark:text-dark-text">
+                        {run.workflow_name} #{run.run_number}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          run.status !== 'completed'
+                            ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                            : run.conclusion === 'success'
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                            : 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'
+                        }`}
+                      >
+                        {run.status !== 'completed' ? run.status : run.conclusion || 'completed'}
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Merge Action Box */}
             {!pull.is_merged && !issue.is_closed && (
               canMerge ? (
@@ -605,12 +654,24 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
                   <div>
                     <h4 className="font-bold text-gray-900 dark:text-white">Pull request merged and closed</h4>
                     <p className="text-gray-500 dark:text-dark-muted">
-                      The <span className="font-mono font-semibold text-purple-700 dark:text-purple-300">{pull.head_branch}</span> branch can now be safely deleted.
+                      {branchDeleted ? (
+                        <>
+                          The <span className="font-mono font-semibold text-purple-700 dark:text-purple-300">{pull.head_branch}</span> branch has been safely deleted.
+                        </>
+                      ) : pull.head_branch === pull.base_branch ? (
+                        <>
+                          Merged into <span className="font-mono font-semibold text-purple-700 dark:text-purple-300">{pull.base_branch}</span>.
+                        </>
+                      ) : (
+                        <>
+                          The <span className="font-mono font-semibold text-purple-700 dark:text-purple-300">{pull.head_branch}</span> branch can now be safely deleted.
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>
 
-                {pull.head_branch !== pull.base_branch && !branchDeleted && (
+                {canWriteRepo && pull.head_branch !== pull.base_branch && !branchDeleted && (
                   <button
                     type="button"
                     disabled={deletingBranch}
@@ -619,21 +680,32 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
                         setDeletingBranch(true);
                         await api.deleteBranch(owner, repoName, pull.head_branch);
                         setBranchDeleted(true);
-                        showToast(`Branch ${pull.head_branch} deleted successfully`);
+                        setPull(prev => (prev ? { ...prev, head_branch_exists: false } : prev));
+                        showToast(`Branch ${pull.head_branch} deleted successfully`, 'success');
                       } catch (err: any) {
-                        showToast(err.message || 'Failed to delete branch', 'error');
+                        const msg = err?.message || 'Failed to delete branch';
+                        if (msg.toLowerCase().includes('not found')) {
+                          setBranchDeleted(true);
+                          setPull(prev => (prev ? { ...prev, head_branch_exists: false } : prev));
+                          showToast(`Branch ${pull.head_branch} was already deleted`, 'success');
+                        } else {
+                          showToast(msg, 'error');
+                        }
                       } finally {
                         setDeletingBranch(false);
                       }
                     }}
-                    className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-dark-surface text-red-600 dark:text-red-400 font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors shadow-2xs shrink-0 cursor-pointer"
+                    className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-white dark:bg-dark-surface text-red-600 dark:text-red-400 font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors shadow-2xs shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>{deletingBranch ? 'Deleting...' : 'Delete branch'}</span>
                   </button>
                 )}
                 {branchDeleted && (
-                  <span className="text-gray-400 dark:text-dark-muted italic">Branch deleted</span>
+                  <span className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-purple-100/80 dark:bg-purple-900/40 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 font-semibold shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Branch deleted</span>
+                  </span>
                 )}
               </div>
             )}

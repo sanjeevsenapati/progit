@@ -15,6 +15,8 @@ import {
   BookOpen,
   Globe,
   Kanban,
+  PlayCircle,
+  Package,
   X,
   AlertCircle,
   Loader2,
@@ -22,17 +24,21 @@ import {
   Eye,
   ExternalLink
 } from 'lucide-react';
+import { usePlatformFeatures } from '../lib/useFeatures';
 
 interface RepoNavProps {
   repo: Repository;
   permissions?: RepoResponse['permissions'];
   isStarred?: boolean;
   onToggleStar?: () => void;
-  activeTab: 'code' | 'issues' | 'pulls' | 'commits' | 'branches' | 'settings' | 'wiki' | 'pages' | 'projects';
+  activeTab: 'code' | 'issues' | 'pulls' | 'actions' | 'packages' | 'commits' | 'branches' | 'settings' | 'wiki' | 'pages' | 'projects';
 }
 
 export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, onToggleStar, activeTab }) => {
   const { user } = useAuth();
+  const { registryEnabled, artifactoryEnabled } = usePlatformFeatures();
+  const showPackagesTab = registryEnabled || artifactoryEnabled;
+  const packagesTabLabel = !registryEnabled && artifactoryEnabled ? 'Artifactory' : 'Packages';
   const basePath = `/${repo.owner_name}/${repo.name}`;
   const perms = permissions || (repo as any).permissions || api.getCachedRepo(repo.owner_name, repo.name)?.permissions;
   const canAdmin = !!(user && (user.is_admin || user.username === repo.owner_name || perms?.admin));
@@ -263,6 +269,18 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
           )}
 
           <a
+            href={`${basePath}/actions`}
+            className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
+              activeTab === 'actions'
+                ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
+                : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
+            }`}
+          >
+            <PlayCircle className="w-4 h-4" />
+            <span>Actions</span>
+          </a>
+
+          <a
             href={`${basePath}/commits`}
             className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
               activeTab === 'commits'
@@ -297,6 +315,20 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             <Kanban className="w-4 h-4" />
             <span>Projects</span>
           </a>
+
+          {showPackagesTab && (
+            <a
+              href={`${basePath}/packages`}
+              className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'packages'
+                  ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
+                  : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
+              }`}
+            >
+              <Package className="w-4 h-4" />
+              <span>{packagesTabLabel}</span>
+            </a>
+          )}
 
           {repo.enable_wiki !== false && (
             <a

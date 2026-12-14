@@ -551,6 +551,49 @@ ProGit includes a built-in **Developer Toolbox** accessible from the top navigat
 - **Text Diff Viewer**: Visual side-by-side split diff and unified diff viewer with character-level difference highlighting.
 - **UUID Generator**: Generates RFC 4122 v4 (random) and RFC 9562 v7 (time-ordered, database index-friendly) UUIDs in bulk.
 
+---
+
+## 10. ProGit Actions CI/CD, Container Registry, Artifactory & Releases (`v3.8.0+`)
+
+### 10.1 Built-in ProGit Actions CI/CD Runner
+ProGit `v3.8.0+` includes an integrated zero-agent CI/CD engine (`internal/actions/`) that executes workflows stored under `.progit/workflows/*.yml` or `.github/workflows/*.yml`:
+- **Triggers**: Runs automatically on `push` and `pull_request` events or manually via `workflow_dispatch` from the repository **Actions** tab (with built-in starter templates for **Quickstart**, **Go CI**, and **Java Maven CI**).
+- **Host & Container Runners**: Execute steps directly on the ProGit host or specify `container: <image>` (for example `maven:3.9-eclipse-temurin-21` or `golang:1.24`) to run jobs inside isolated Docker/Podman containers while automatically preserving the checked-out workspace.
+- **Encrypted Secrets & Artifacts**: Store AES-256-GCM encrypted secrets under repository **Settings &rarr; Secrets**, consume them via `${{ secrets.MY_SECRET }}`, and upload/download build artifacts via `actions/upload-artifact@v4`.
+- **Built-in Deployment & Publishing Actions**:
+  - `progit/deploy-pages@v1`: Publishes static build output directly to ProGit Pages.
+  - `progit/ssh-deploy@v1` (aliases: `progit/scp-deploy`, `progit/ansible-deploy`): Pure-Go SCP file upload, systemd service restarts, and declarative playbook task execution over SSH without installing Ansible locally.
+  - `progit/container-deploy@v1`: Builds and deploys Docker, Podman, or Compose stacks on remote hosts.
+  - `progit/k8s-deploy@v1`: Applies Kubernetes manifests or rolling image updates cleanly.
+  - `progit/publish-package@v1` (aliases: `progit/artifactory-push`, `progit/maven-deploy`): Publishes JARs, archives, and build outputs straight to ProGit's Native Artifactory using automatic ephemeral `$PROGIT_JOB_TOKEN` authentication.
+
+### 10.2 Built-in OCI Container Registry (`/v2/`)
+When `ENABLE_REGISTRY` is enabled, ProGit acts as an OCI-compliant container registry compatible with Docker and Podman:
+```bash
+# Authenticate using your ProGit username and password/Personal Access Token
+podman login progit.local:3443
+docker login progit.local:3443
+
+# Tag and push a multi-arch image under <owner>/<image>
+docker tag my-app:latest progit.local:3443/alice/my-app:1.0.0
+docker push progit.local:3443/alice/my-app:1.0.0
+```
+- Browse pushed repositories, digests, architecture manifests, and copy-ready GHCR-style `docker pull` / `podman pull` commands in the web **Registry** tab.
+- Configure per-owner tag retention policies (`/api/v1/registry/retention/{owner}`) to automatically prune old tags while protecting recent builds.
+
+### 10.3 Native Artifactory (`/api/v1/packages/{owner}/...`)
+When `ENABLE_ARTIFACTORY` is enabled, teams can store and consume artifacts natively across **5 package ecosystems** backed by a unified SHA-256 deduplicated blob store (up to `512 MiB` per upload):
+- **Generic (`generic`)**: Versioned binary, installer, tarball, and `.jar` archives (`PUT/GET /api/v1/packages/{owner}/generic/{package}/{version}/{filename}`).
+- **Maven 2 (`maven`)**: Full `.pom`, `.jar`, `maven-metadata.xml`, and `.sha1` / `.md5` / `.sha256` checksum resolution (`/api/v1/packages/{owner}/maven/...`).
+- **npm (`npm`)**: Scoped/unscoped tarball uploads and registry metadata (`/api/v1/packages/{owner}/npm/...`).
+- **PyPI (`pypi`)**: Standard `twine upload` endpoint and PEP 503 `/simple/` HTML index (`/api/v1/packages/{owner}/pypi/...`).
+- **Go Module Proxy (`go`)**: `GOPROXY`-compatible `@v/list`, `.info`, `.mod`, and `.zip` serving (`/api/v1/packages/{owner}/go/...`).
+
+### 10.4 GitHub-Style Releases & Merged Branch Cleanup
+- Open **Releases** (`/{owner}/{repo}/releases`) or click the **Releases** (`Latest`) card in the repository right sidebar to publish versioned releases with Markdown release notes, automatic Git tag creation, prerelease flags, and multi-asset binary uploads/downloads.
+- When merging a Pull Request, clicking **Delete branch** persistently records branch removal so page reloads accurately show **Branch deleted**.
+
+
 
 
 

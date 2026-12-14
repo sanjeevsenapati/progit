@@ -21,17 +21,26 @@ import {
   Loader2,
   X,
   DownloadCloud,
-  Wrench
+  Wrench,
+  Package
 } from 'lucide-react';
+import { usePlatformFeatures } from '../lib/useFeatures';
 
 export const Navbar: React.FC = () => {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const features = usePlatformFeatures();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [messagingEnabled, setMessagingEnabled] = useState(true);
-  const [toolboxEnabled, setToolboxEnabled] = useState(true);
+  const [messagingEnabled, setMessagingEnabled] = useState(features.messagingEnabled);
+  const toolboxEnabled = features.toolboxEnabled;
+  const packagesVisible = features.registryEnabled || features.artifactoryEnabled;
+  const packagesLabel = !features.registryEnabled && features.artifactoryEnabled ? 'Artifactory' : 'Packages';
+
+  useEffect(() => {
+    setMessagingEnabled(features.messagingEnabled);
+  }, [features.messagingEnabled]);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -141,17 +150,6 @@ export const Navbar: React.FC = () => {
   };
 
   useEffect(() => {
-    api.getFeatures().then(res => {
-      if (res && res.messaging_enabled !== undefined) {
-        setMessagingEnabled(res.messaging_enabled);
-      }
-      if (res && res.toolbox_enabled !== undefined) {
-        setToolboxEnabled(res.toolbox_enabled);
-      }
-    }).catch(() => {});
-  }, []);
-
-  useEffect(() => {
     if (!user || !messagingEnabled) return;
     const fetchUnread = () => {
       api.getUnreadMessageCount().then(data => {
@@ -192,6 +190,12 @@ export const Navbar: React.FC = () => {
                 <Compass className="w-4 h-4 text-gray-500 dark:text-dark-muted" />
                 <span>Explore</span>
               </a>
+              {packagesVisible && (
+                <a href="/packages" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">
+                  <Package className="w-4 h-4 text-gray-500 dark:text-dark-muted" />
+                  <span>{packagesLabel}</span>
+                </a>
+              )}
               {toolboxEnabled && (
                 <a href="/toolbox" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">
                   <Wrench className="w-4 h-4 text-gray-500 dark:text-dark-muted" />

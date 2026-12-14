@@ -127,9 +127,10 @@ type PullRequest struct {
 	Issue          *Issue     `json:"issue,omitempty"`
 	HeadRepoID     int64      `json:"head_repo_id"`
 	BaseRepoID     int64      `json:"base_repo_id"`
-	HeadBranch     string     `json:"head_branch"`
-	BaseBranch     string     `json:"base_branch"`
-	MergeBase      string     `json:"merge_base"`
+	HeadBranch       string     `json:"head_branch"`
+	BaseBranch       string     `json:"base_branch"`
+	HeadBranchExists bool       `json:"head_branch_exists"`
+	MergeBase        string     `json:"merge_base"`
 	IsMerged       bool       `json:"is_merged"`
 	MergedAt       *time.Time `json:"merged_at,omitempty"`
 	MergedByID     *int64     `json:"merged_by_id,omitempty"`

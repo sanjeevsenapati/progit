@@ -1,16 +1,10 @@
 package main
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
-	"encoding/hex"
-	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -24,18 +18,21 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
+	"progit.io/progit/internal/actions"
 	"progit.io/progit/internal/api"
 	"progit.io/progit/internal/auth"
+	"progit.io/progit/internal/backup"
 	"progit.io/progit/internal/config"
 	"progit.io/progit/internal/database"
 	"progit.io/progit/internal/git"
 	"progit.io/progit/internal/https"
 	"progit.io/progit/internal/maintenance"
+	"progit.io/progit/internal/registry"
 	"progit.io/progit/internal/ssh"
 	"progit.io/progit/internal/ui"
 )
 
-var Version = "2.0.1-LTS"
+var Version = "3.8.0"
 
 func main() {
 	maybeReapPID1()
@@ -131,14 +128,34 @@ func runWeb(args []string) {
 	// Initialize API Router
 	apiRouter := api.NewRouter(cfg)
 
+	// Start built-in CI/CD Actions runner & register Git/PR triggers
+	actions.Start(cfg)
+
 	// Start Autonomous Zero-Ops Maintenance Worker (runs hourly WAL checkpoint, auto-GC, and query planner optimization)
 	maintenance.Start(cfg, 1*time.Hour)
 
-	// Combine Git Smart HTTP, API, and Web SPA
+	// Start Scheduled Backup Worker
+	backup.SetVersion(Version)
+	backup.StartScheduler(cfg)
+
+	// Combine Git Smart HTTP, Container Registry v2, API, and Web SPA
 	distDir := filepath.Join(".", "web", "dist")
 	spaHandler := ui.Handler(distDir)
+	registryHandler := registry.Handler(cfg)
 
 	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 0. OCI / Docker Container Registry HTTP API v2
+		if r.URL.Path == "/v2" || strings.HasPrefix(r.URL.Path, "/v2/") {
+			if !cfg.Features.EnableRegistry {
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"errors":[{"code":"UNSUPPORTED","message":"OCI Container Registry is disabled by administrator"}]}`))
+				return
+			}
+			registryHandler(w, r)
+			return
+		}
+
 		// 1. Try Git Smart HTTP
 		if strings.Contains(r.URL.Path, ".git") {
 			if handled := git.HandleSmartHTTP(w, r, cfg); handled {
@@ -275,7 +292,9 @@ func runWeb(args []string) {
 	<-quit
 	log.Printf("[ProGit] Shutting down gracefully...")
 
-	// Stop background maintenance worker
+	// Stop background maintenance worker, backup scheduler & CI/CD runner
+	backup.StopScheduler()
+	actions.Stop()
 	maintenance.Stop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -486,70 +505,24 @@ func runBackup(args []string) {
 	if err := database.Init(cfg); err != nil {
 		log.Fatalf("Database initialization failed: %v", err)
 	}
-
-	tempDir, err := os.MkdirTemp("", "progit-backup-*")
+	backup.SetVersion(Version)
+	log.Printf("[Backup] Creating atomic hot ProGit archive...")
+	entry, err := backup.CreateBackup(cfg, backup.BackupOptions{
+		OutputPath:      *outputPath,
+		Trigger:         "cli",
+		IncludeRegistry: true,
+		IncludePackages: true,
+		IncludeConfig:   true,
+		Version:         Version,
+	})
 	if err != nil {
-		log.Fatalf("Create temp backup dir failed: %v", err)
+		log.Fatalf("Backup failed: %v", err)
 	}
-	defer os.RemoveAll(tempDir)
-
-	tempDB := filepath.Join(tempDir, "database.db")
-	log.Printf("[Backup] Creating atomic hot SQLite database snapshot (VACUUM INTO)...")
-	if err := database.CreateHotBackup(tempDB); err != nil {
-		log.Printf("[Backup] Warning: Hot backup failed (%v), falling back to checkpointed file", err)
-		_ = database.CheckpointWAL()
-		tempDB = cfg.Database.Path
+	shaShort := ""
+	if entry.Manifest != nil && len(entry.Manifest.DBSHA256) >= 12 {
+		shaShort = entry.Manifest.DBSHA256[:12]
 	}
-
-	// Calculate SHA256 of the backup DB
-	dbBytes, _ := os.ReadFile(tempDB)
-	dbHash := sha256.Sum256(dbBytes)
-	dbSha := hex.EncodeToString(dbHash[:])
-
-	repoCount, _ := database.CountRepositories()
-	userCount, _ := database.CountUsers()
-
-	manifest := map[string]any{
-		"version":            Version,
-		"created_at":         time.Now().UTC().Format(time.RFC3339),
-		"db_sha256":          dbSha,
-		"repositories_count": repoCount,
-		"users_count":        userCount,
-	}
-	manifestBytes, _ := json.MarshalIndent(manifest, "", "  ")
-
-	if *outputPath == "" {
-		_ = os.MkdirAll("backups", 0755)
-		*outputPath = fmt.Sprintf("backups/progit-backup-%s.tar.gz", time.Now().Format("20060102-150405"))
-	} else {
-		_ = os.MkdirAll(filepath.Dir(*outputPath), 0755)
-	}
-
-	outFile, err := os.Create(*outputPath)
-	if err != nil {
-		log.Fatalf("Create backup file failed: %v", err)
-	}
-	defer outFile.Close()
-
-	gw := gzip.NewWriter(outFile)
-	defer gw.Close()
-	tw := tar.NewWriter(gw)
-	defer tw.Close()
-
-	// 1. Add manifest
-	_ = addBytesToTar(tw, manifestBytes, "manifest.json")
-
-	// 2. Add SQLite DB file
-	if err := addFileToTar(tw, tempDB, "database.db"); err != nil {
-		log.Printf("Warning adding db: %v", err)
-	}
-
-	// 3. Add Repositories tree
-	if err := addDirToTar(tw, cfg.Repository.Root, "repositories"); err != nil {
-		log.Printf("Warning adding repositories: %v", err)
-	}
-
-	log.Printf("[Backup] Hot backup archive created successfully at %s (DB SHA256: %s...)", *outputPath, dbSha[:12])
+	log.Printf("[Backup] Hot backup archive created successfully: %s (%d bytes, DB SHA256: %s...)", entry.Filename, entry.SizeBytes, shaShort)
 }
 
 func runRestore(args []string) {
@@ -558,132 +531,14 @@ func runRestore(args []string) {
 	}
 	archivePath := args[0]
 	cfg, _ := config.Load("")
-
-	file, err := os.Open(archivePath)
+	manifest, err := backup.RestoreFromArchive(cfg, archivePath)
 	if err != nil {
-		log.Fatalf("Open backup archive failed: %v", err)
+		log.Fatalf("Restore failed: %v", err)
 	}
-	defer file.Close()
-
-	gr, err := gzip.NewReader(file)
-	if err != nil {
-		log.Fatalf("Gzip reader failed: %v", err)
-	}
-	defer gr.Close()
-
-	tr := tar.NewReader(gr)
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			log.Fatalf("Tar error: %v", err)
-		}
-
-		if header.Name == "manifest.json" {
-			data, _ := io.ReadAll(tr)
-			var manifest map[string]any
-			if err := json.Unmarshal(data, &manifest); err == nil {
-				log.Printf("[Restore] Found valid backup manifest (ProGit v%v, created: %v, repositories: %v)",
-					manifest["version"], manifest["created_at"], manifest["repositories_count"])
-			}
-			continue
-		}
-
-		if header.Name == "database.db" {
-			_ = os.MkdirAll(filepath.Dir(cfg.Database.Path), 0755)
-			out, err := os.Create(cfg.Database.Path)
-			if err != nil {
-				log.Fatalf("Restore db failed: %v", err)
-			}
-			_, _ = io.Copy(out, tr)
-			out.Close()
-			log.Printf("[Restore] Restored database to %s", cfg.Database.Path)
-		} else if strings.HasPrefix(header.Name, "repositories/") {
-			relPath := strings.TrimPrefix(header.Name, "repositories/")
-			if relPath == "" {
-				continue
-			}
-			destPath := filepath.Join(cfg.Repository.Root, relPath)
-			if header.Typeflag == tar.TypeDir {
-				_ = os.MkdirAll(destPath, 0755)
-			} else {
-				_ = os.MkdirAll(filepath.Dir(destPath), 0755)
-				out, err := os.Create(destPath)
-				if err == nil {
-					_, _ = io.Copy(out, tr)
-					out.Close()
-				}
-			}
-		}
+	if manifest != nil {
+		log.Printf("[Restore] Restored ProGit v%s snapshot (%s, repositories: %d, users: %d)",
+			manifest.Version, manifest.CreatedAt, manifest.RepositoriesCount, manifest.UsersCount)
 	}
 	log.Printf("[Restore] Restore operation completed successfully")
-}
-
-func addBytesToTar(tw *tar.Writer, data []byte, tarName string) error {
-	header := &tar.Header{
-		Name:    tarName,
-		Size:    int64(len(data)),
-		Mode:    0644,
-		ModTime: time.Now(),
-	}
-	if err := tw.WriteHeader(header); err != nil {
-		return err
-	}
-	_, err := tw.Write(data)
-	return err
-}
-
-func addFileToTar(tw *tar.Writer, filePath, tarName string) error {
-	info, err := os.Stat(filePath)
-	if err != nil {
-		return err
-	}
-	header, err := tar.FileInfoHeader(info, "")
-	if err != nil {
-		return err
-	}
-	header.Name = tarName
-	if err := tw.WriteHeader(header); err != nil {
-		return err
-	}
-	f, err := os.Open(filePath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = io.Copy(tw, f)
-	return err
-}
-
-func addDirToTar(tw *tar.Writer, dirPath, tarPrefix string) error {
-	return filepath.Walk(dirPath, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return nil
-		}
-		relPath, _ := filepath.Rel(dirPath, path)
-		if relPath == "." {
-			return nil
-		}
-		tarName := filepath.Join(tarPrefix, relPath)
-		header, err := tar.FileInfoHeader(info, "")
-		if err != nil {
-			return err
-		}
-		header.Name = tarName
-		if err := tw.WriteHeader(header); err != nil {
-			return err
-		}
-		if !info.IsDir() {
-			f, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			_, _ = io.Copy(tw, f)
-		}
-		return nil
-	})
 }
 

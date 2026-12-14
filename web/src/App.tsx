@@ -16,12 +16,15 @@ import { Commits } from './pages/Commits';
 import { CommitDetail } from './pages/CommitDetail';
 import { Branches } from './pages/Branches';
 import { Tags } from './pages/Tags';
+import { Releases } from './pages/Releases';
 import { IssuesList } from './pages/IssuesList';
 import { NewIssue } from './pages/NewIssue';
 import { IssueDetail } from './pages/IssueDetail';
 import { PullsList } from './pages/PullsList';
 import { CompareBranches } from './pages/CompareBranches';
 import { PullDetail } from './pages/PullDetail';
+import { Actions } from './pages/Actions';
+import { Packages } from './pages/Packages';
 import { UserSettings } from './pages/UserSettings';
 import { RepoSettings } from './pages/RepoSettings';
 import { Wiki } from './pages/Wiki';
@@ -92,6 +95,7 @@ export const App: React.FC = () => {
     if (path === '/forgot-password') return <ForgotPassword />;
     if (path === '/dashboard') return <Dashboard />;
     if (path === '/explore') return <Explore key={currentPath + currentSearch} />;
+    if (path === '/packages') return <Packages key={currentPath + currentSearch} />;
     if (path === '/new/import' || path === '/import') return <ImportRepo key={currentPath + currentSearch} />;
     if (path === '/new') return <NewRepo key={currentPath + currentSearch} />;
     if (path === '/settings') return <UserSettings />;
@@ -205,6 +209,16 @@ export const App: React.FC = () => {
         return <Tags owner={owner} repo={repo} />;
       }
 
+      if (subAction === 'releases') {
+        if (segments[3] === 'new') {
+          return <Releases owner={owner} repo={repo} initialTab="releases" initialCompose={true} />;
+        }
+        if (segments[3] === 'tag' && segments[4]) {
+          return <Releases owner={owner} repo={repo} initialTab="releases" filterTag={decodeSegment(segments[4])} />;
+        }
+        return <Releases owner={owner} repo={repo} initialTab="releases" />;
+      }
+
       if (subAction === 'issues') {
         if (segments[3] === 'new') {
           return <NewIssue owner={owner} repo={repo} />;
@@ -224,6 +238,15 @@ export const App: React.FC = () => {
 
       if (subAction === 'compare') {
         return <CompareBranches key={currentPath + currentSearch} owner={owner} repo={repo} />;
+      }
+
+      if (subAction === 'actions') {
+        const parsedRunId = segments[3] ? parseInt(segments[3], 10) : undefined;
+        return <Actions owner={owner} repo={repo} runId={parsedRunId && !Number.isNaN(parsedRunId) ? parsedRunId : undefined} />;
+      }
+
+      if (subAction === 'packages') {
+        return <Packages owner={owner} repo={repo} />;
       }
 
       if (subAction === 'projects') {

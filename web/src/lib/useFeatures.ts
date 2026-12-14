@@ -1,0 +1,51 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api } from './api';
+
+export interface PlatformFeatures {
+  loaded: boolean;
+  messagingEnabled: boolean;
+  toolboxEnabled: boolean;
+  toolboxDnsEnabled: boolean;
+  registryEnabled: boolean;
+  artifactoryEnabled: boolean;
+}
+
+const DEFAULT_FEATURES: PlatformFeatures = {
+  loaded: false,
+  messagingEnabled: true,
+  toolboxEnabled: true,
+  toolboxDnsEnabled: true,
+  registryEnabled: true,
+  artifactoryEnabled: true,
+};
+
+export function usePlatformFeatures(): PlatformFeatures {
+  const [features, setFeatures] = useState<PlatformFeatures>(DEFAULT_FEATURES);
+
+  const refresh = useCallback(() => {
+    api
+      .getFeatures()
+      .then(res => {
+        setFeatures({
+          loaded: true,
+          messagingEnabled: res.messaging_enabled !== false,
+          toolboxEnabled: res.toolbox_enabled !== false,
+          toolboxDnsEnabled: res.toolbox_dns_enabled !== false,
+          registryEnabled: res.registry_enabled !== false,
+          artifactoryEnabled: res.artifactory_enabled !== false,
+        });
+      })
+      .catch(() => {
+        setFeatures(prev => ({ ...prev, loaded: true }));
+      });
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const handler = () => refresh();
+    window.addEventListener('progit:features-updated', handler);
+    return () => window.removeEventListener('progit:features-updated', handler);
+  }, [refresh]);
+
+  return features;
+}

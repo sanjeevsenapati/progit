@@ -233,6 +233,11 @@ func serveRPC(w http.ResponseWriter, r *http.Request, repoPath, service string, 
 	w.Header().Set("Content-Type", fmt.Sprintf("application/x-git-%s-result", service))
 	w.Header().Set("Cache-Control", "no-cache")
 
+	var beforeTips []BranchTip
+	if service == "receive-pack" && repo != nil {
+		beforeTips, _ = GetBranchTips(repoPath)
+	}
+
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(r.Context(), "git", "-c", "maintenance.autoDetach=false", "-c", "gc.autoDetach=false", service, "--stateless-rpc", repoPath)
 	ConfigureGitCmd(cmd)
@@ -257,6 +262,31 @@ func serveRPC(w http.ResponseWriter, r *http.Request, repoPath, service string, 
 			},
 			"sender": authUser,
 		})
+		afterTips, _ := GetBranchTips(repoPath)
+		DispatchUpdatedBranchTriggers(repo.ID, authUser.Username, repo.DefaultBranch, beforeTips, afterTips)
+	}
+}
+
+// DispatchUpdatedBranchTriggers diffs before/after branch tips and queues CI/CD workflows for changed branches.
+func DispatchUpdatedBranchTriggers(repoID int64, actor, defaultBranch string, before, after []BranchTip) {
+	prevMap := make(map[string]string, len(before))
+	for _, b := range before {
+		prevMap[b.Name] = b.SHA
+	}
+	triggered := 0
+	for _, a := range after {
+		if prevMap[a.Name] != a.SHA {
+			database.DispatchWorkflowTrigger(repoID, "push", a.Name, a.SHA, actor, 0)
+			triggered++
+		}
+	}
+	if triggered == 0 && len(after) > 0 {
+		for _, a := range after {
+			if a.Name == defaultBranch {
+				database.DispatchWorkflowTrigger(repoID, "push", a.Name, a.SHA, actor, 0)
+				return
+			}
+		}
 	}
 }
 

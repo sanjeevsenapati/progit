@@ -1,6 +1,6 @@
 # ProGit Kubernetes Deployment Guide
 
-This guide details how to deploy, manage, and scale ProGit (v2.0.1-LTS) on Kubernetes clusters (EKS, GKE, AKS, k3s, OpenShift, KinD, Minikube) as well as locally using Podman's native `podman kube play` capability.
+This guide details how to deploy, manage, and scale ProGit (`v3.8.0` latest or `v2.0.1-LTS` long-term support) on Kubernetes clusters (EKS, GKE, AKS, k3s, OpenShift, KinD, Minikube) as well as locally using Podman's native `podman kube play` capability.
 
 ProGit is packaged as a lightweight, single-binary sovereign Git collaboration platform. In Kubernetes, it runs securely as a rootless pod (UID:GID 1000:1000) with dedicated Persistent Volume Claims for bare repository storage and high-speed SQLite database engine (WAL mode).
 
@@ -269,7 +269,7 @@ kubectl cp $(kubectl get pod -l app.kubernetes.io/name=progit -o jsonpath='{.ite
 
 | Requirement | Recommendation | Validated |
 | :--- | :--- | :---: |
-| Container Image | `localhost/progit:2.0.1-LTS` or `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS` | [✓] |
+| Container Image | `ghcr.io/sanjeevsenapati/progit:3.8.0` (Latest) or `ghcr.io/sanjeevsenapati/progit:2.0.1-LTS` (LTS) | [✓] |
 | Storage Mode | Persistent Volume Claim (`ReadWriteOnce`, 10Gi+) | [✓] |
 | Deployment Strategy | `Recreate` (strictly prevents concurrent SQLite writers) | [✓] |
 | Security Context | `runAsUser: 1000`, `fsGroup: 1000` (rootless) | [✓] |

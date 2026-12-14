@@ -31,8 +31,9 @@ COPY . .
 COPY --from=frontend-builder /build/web/dist ./internal/ui/dist
 
 # Build static pure-Go binary with embedded UI for target architecture
+ARG VERSION=3.8.0
 ENV CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH}
-RUN go build -trimpath -ldflags="-s -w -X main.Version=2.0.1-LTS -X progit.io/progit/internal/api.Version=2.0.1-LTS" -o /progit ./cmd/progit
+RUN go build -trimpath -ldflags="-s -w -X main.Version=${VERSION} -X progit.io/progit/internal/api.Version=${VERSION}" -o /progit ./cmd/progit
 
 # Stage 3: Minimal Production Runtime (Target Platform)
 FROM docker.io/library/alpine:3.21

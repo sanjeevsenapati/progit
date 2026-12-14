@@ -613,6 +613,23 @@ func GetTags(repoPath string) ([]string, error) {
 	return tags, nil
 }
 
+// CreateTag creates a lightweight Git tag pointing at targetRef inside repoPath.
+func CreateTag(repoPath, tagName, targetRef string) error {
+	tagName = strings.TrimSpace(tagName)
+	targetRef = strings.TrimSpace(targetRef)
+	if tagName == "" || strings.HasPrefix(tagName, "-") || strings.Contains(tagName, "..") || strings.ContainsAny(tagName, " \t\n\\") {
+		return fmt.Errorf("invalid tag name")
+	}
+	if targetRef == "" {
+		targetRef = "HEAD"
+	}
+	if strings.HasPrefix(targetRef, "-") {
+		return fmt.Errorf("invalid target ref")
+	}
+	_, err := RunGit(repoPath, "tag", "--", tagName, targetRef)
+	return err
+}
+
 // GetCommits returns a slice of commits for the given ref.
 func GetCommits(repoPath, ref string, limit, offset int) ([]Commit, error) {
 	if ref == "" {
