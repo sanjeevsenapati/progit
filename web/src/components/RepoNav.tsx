@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Repository, RepoResponse, Organization, api } from '../lib/api';
 import { useAuth } from '../lib/theme';
 import { navigate } from '../lib/router';
+import { ThemedSelect } from './ThemedSelect';
 import { 
   Code, 
   CircleDot, 
@@ -36,8 +37,8 @@ interface RepoNavProps {
 
 export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, onToggleStar, activeTab }) => {
   const { user } = useAuth();
-  const { registryEnabled, artifactoryEnabled } = usePlatformFeatures();
-  const showPackagesTab = registryEnabled || artifactoryEnabled;
+  const { registryEnabled, artifactoryEnabled, pagesEnabled } = usePlatformFeatures();
+  const showPackagesTab = (registryEnabled || artifactoryEnabled) && repo.enable_packages !== false;
   const packagesTabLabel = !registryEnabled && artifactoryEnabled ? 'Artifactory' : 'Packages';
   const basePath = `/${repo.owner_name}/${repo.name}`;
   const perms = permissions || (repo as any).permissions || api.getCachedRepo(repo.owner_name, repo.name)?.permissions;
@@ -268,17 +269,19 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             </a>
           )}
 
-          <a
-            href={`${basePath}/actions`}
-            className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
-              activeTab === 'actions'
-                ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
-                : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
-            }`}
-          >
-            <PlayCircle className="w-4 h-4" />
-            <span>Actions</span>
-          </a>
+          {repo.enable_actions !== false && (
+            <a
+              href={`${basePath}/actions`}
+              className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'actions'
+                  ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
+                  : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
+              }`}
+            >
+              <PlayCircle className="w-4 h-4" />
+              <span>Actions</span>
+            </a>
+          )}
 
           <a
             href={`${basePath}/commits`}
@@ -304,17 +307,19 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             <span>Branches</span>
           </a>
 
-          <a
-            href={`${basePath}/projects`}
-            className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
-              activeTab === 'projects'
-                ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
-                : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
-            }`}
-          >
-            <Kanban className="w-4 h-4" />
-            <span>Projects</span>
-          </a>
+          {repo.enable_projects !== false && (
+            <a
+              href={`${basePath}/projects`}
+              className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'projects'
+                  ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
+                  : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
+              }`}
+            >
+              <Kanban className="w-4 h-4" />
+              <span>Projects</span>
+            </a>
+          )}
 
           {showPackagesTab && (
             <a
@@ -344,35 +349,35 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             </a>
           )}
 
-          {canAdmin ? (
-            <a
-              href={`${basePath}/pages`}
-              className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
-                activeTab === 'pages'
-                  ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
-                  : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
-              }`}
-            >
-              <Globe className="w-4 h-4" />
-              <span>Pages</span>
-              {repo.enable_pages && (
+          {pagesEnabled && repo.enable_pages && (
+            canAdmin ? (
+              <a
+                href={`${basePath}/pages`}
+                className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
+                  activeTab === 'pages'
+                    ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
+                    : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
+                }`}
+              >
+                <Globe className="w-4 h-4" />
+                <span>Pages</span>
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-              )}
-            </a>
-          ) : repo.enable_pages ? (
-            <a
-              href={pagesSiteURL}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Open published ProGit Pages site"
-              className="flex items-center space-x-1.5 py-3 px-3 border-b-2 border-transparent text-gray-500 dark:text-dark-muted hover:text-emerald-600 dark:hover:text-emerald-400 font-medium transition-colors whitespace-nowrap"
-            >
-              <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>Pages</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-              <ExternalLink className="w-3 h-3 opacity-75" />
-            </a>
-          ) : null}
+              </a>
+            ) : (
+              <a
+                href={pagesSiteURL}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open published ProGit Pages site"
+                className="flex items-center space-x-1.5 py-3 px-3 border-b-2 border-transparent text-gray-500 dark:text-dark-muted hover:text-emerald-600 dark:hover:text-emerald-400 font-medium transition-colors whitespace-nowrap"
+              >
+                <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Pages</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                <ExternalLink className="w-3 h-3 opacity-75" />
+              </a>
+            )
+          )}
 
           {(canAdmin || activeTab === 'settings') && (
             <a
@@ -443,19 +448,18 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
                   Owner &amp; Repository name
                 </label>
                 <div className="flex items-center space-x-2">
-                  <select
+                  <ThemedSelect
                     value={selectedOwner}
-                    onChange={(e) => handleOwnerChange(e.target.value)}
+                    onChange={handleOwnerChange}
                     disabled={forking}
-                    className="w-1/2 px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:ring-2 focus:ring-emerald-500 cursor-pointer disabled:opacity-50"
-                  >
-                    {user && <option value={user.username}>{user.username}</option>}
-                    {orgs.map((org) => (
-                      <option key={org.id} value={org.name}>
-                        {org.name} (Organization)
-                      </option>
-                    ))}
-                  </select>
+                    ariaLabel="Fork Owner"
+                    wrapperClassName="w-1/2"
+                    buttonClassName="w-full py-2 text-sm bg-white dark:bg-dark-bg"
+                    options={[
+                      ...(user ? [{ value: user.username, label: user.username }] : []),
+                      ...orgs.map(org => ({ value: org.name, label: `${org.name} (Organization)` })),
+                    ]}
+                  />
                   <span className="text-gray-400 dark:text-dark-muted font-bold text-lg">/</span>
                   <input
                     type="text"

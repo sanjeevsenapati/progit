@@ -3,6 +3,8 @@ import { api, Repository, RepoResponse, CollaboratorUser, Webhook, WebhookDelive
 import { useAuth } from '../lib/theme';
 import { navigate } from '../lib/router';
 import { RepoNav } from '../components/RepoNav';
+import { ThemedSelect } from '../components/ThemedSelect';
+import { ToggleSwitch } from '../components/ToggleSwitch';
 import { showToast, showModalConfirm } from '../components/ModalDialog';
 import { 
   Settings, 
@@ -20,11 +22,15 @@ import {
   UserPlus,
   Shield,
   ShieldAlert,
+  ShieldCheck,
+  Package,
+  Kanban,
   AlertCircle,
   X,
   Webhook as WebhookIcon,
   Plus,
   Play,
+  PlayCircle,
   History,
   Edit3,
   Eye,
@@ -33,8 +39,28 @@ import {
   ArchiveRestore,
   ArrowRightLeft,
   Loader2,
-  CheckCircle2
+  CheckCircle2,
+  Layers
 } from 'lucide-react';
+
+type RepoSettingsSection =
+  | 'general'
+  | 'features'
+  | 'security_policies'
+  | 'branches'
+  | 'collaborators'
+  | 'webhooks'
+  | 'danger';
+
+const SETTINGS_SECTIONS: RepoSettingsSection[] = [
+  'general',
+  'features',
+  'security_policies',
+  'branches',
+  'collaborators',
+  'webhooks',
+  'danger',
+];
 
 interface RepoSettingsProps {
   owner: string;
@@ -52,6 +78,10 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
+  const [activeSection, setActiveSection] = useState<RepoSettingsSection>(() => {
+    const param = new URLSearchParams(window.location.search).get('section') as RepoSettingsSection | null;
+    return param && SETTINGS_SECTIONS.includes(param) ? param : 'general';
+  });
 
   // Collaborators
   const [collaborators, setCollaborators] = useState<CollaboratorUser[]>([]);
@@ -93,6 +123,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
   const [protBranch, setProtBranch] = useState('main');
   const [protRequirePR, setProtRequirePR] = useState(true);
   const [protPreventForcePush, setProtPreventForcePush] = useState(true);
+  const [protSecretScanMode, setProtSecretScanMode] = useState('inherit');
   const [savingProt, setSavingProt] = useState(false);
 
   // Editable fields
@@ -102,9 +133,13 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
   const [isPrivate, setIsPrivate] = useState(false);
   const [enableWiki, setEnableWiki] = useState(true);
   const [allowDownloadAndPulls, setAllowDownloadAndPulls] = useState(true);
-  const [enablePages, setEnablePages] = useState(false);
-  const [pagesBranch, setPagesBranch] = useState('main');
-  const [pagesFolder, setPagesFolder] = useState('/');
+  const [secretScanEnabled, setSecretScanEnabled] = useState(true);
+  const [secretScanSeverity, setSecretScanSeverity] = useState('medium');
+  const [secretScanBlock, setSecretScanBlock] = useState(true);
+  const [enablePages, setEnablePages] = useState(true);
+  const [enablePackages, setEnablePackages] = useState(true);
+  const [enableProjects, setEnableProjects] = useState(true);
+  const [enableActions, setEnableActions] = useState(true);
 
   useEffect(() => {
     async function load() {
@@ -124,9 +159,13 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
         setIsPrivate(r.repository.is_private);
         setEnableWiki(r.repository.enable_wiki !== false);
         setAllowDownloadAndPulls(r.repository.allow_download_and_pulls !== false);
-        setEnablePages(r.repository.enable_pages === true);
-        setPagesBranch(r.repository.pages_branch || repoDefBranch);
-        setPagesFolder(r.repository.pages_folder || '/');
+        setSecretScanEnabled(r.repository.secret_scan_enabled !== false);
+        setSecretScanSeverity(r.repository.secret_scan_severity || 'medium');
+        setSecretScanBlock(r.repository.secret_scan_block !== false);
+        setEnablePages(r.repository.enable_pages !== false);
+        setEnablePackages(r.repository.enable_packages !== false);
+        setEnableProjects(r.repository.enable_projects !== false);
+        setEnableActions(r.repository.enable_actions !== false);
 
         if (hasAdminAccess) {
           const [collabs, hooks, prots] = await Promise.all([
@@ -395,13 +434,23 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
         is_private: isPrivate,
         enable_wiki: enableWiki,
         allow_download_and_pulls: allowDownloadAndPulls,
+        secret_scan_enabled: secretScanEnabled,
+        secret_scan_severity: secretScanSeverity,
+        secret_scan_block: secretScanBlock,
         enable_pages: enablePages,
-        pages_branch: pagesBranch,
-        pages_folder: pagesFolder,
+        enable_packages: enablePackages,
+        enable_projects: enableProjects,
+        enable_actions: enableActions,
       });
       setRepoData(updated);
       setDefaultBranch(updated.default_branch || 'main');
       setAllowDownloadAndPulls(updated.allow_download_and_pulls !== false);
+      setEnablePackages(updated.enable_packages !== false);
+      setEnableProjects(updated.enable_projects !== false);
+      setEnableActions(updated.enable_actions !== false);
+      setSecretScanEnabled(updated.secret_scan_enabled !== false);
+      setSecretScanSeverity(updated.secret_scan_severity || 'medium');
+      setSecretScanBlock(updated.secret_scan_block !== false);
       setSuccessMessage('Repository settings updated successfully');
       showToast('Repository settings updated successfully');
       setTimeout(() => setSuccessMessage(''), 4000);
@@ -477,13 +526,61 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
     );
   }
 
-  const pagesURL = `${window.location.origin}/pages/${owner}/${repoName}/`;
+  const selectSection = (sec: RepoSettingsSection) => {
+    setActiveSection(sec);
+    const url = new URL(window.location.href);
+    if (sec === 'general') {
+      url.searchParams.delete('section');
+    } else {
+      url.searchParams.set('section', sec);
+    }
+    window.history.replaceState({}, '', url.pathname + url.search);
+  };
+
+  const menuGroups: {
+    group: string;
+    items: {
+      id: RepoSettingsSection;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      badge?: number;
+      danger?: boolean;
+    }[];
+  }[] = [
+    {
+      group: 'Repository',
+      items: [
+        { id: 'general', label: 'General', icon: Settings },
+        { id: 'features', label: 'Features', icon: Layers },
+      ],
+    },
+    {
+      group: 'Security & Access',
+      items: [
+        { id: 'security_policies', label: 'Downloads & Leak Scan', icon: ShieldCheck },
+        { id: 'branches', label: 'Branch Protection', icon: Shield, badge: branchProtections.length },
+        { id: 'collaborators', label: 'Collaborators', icon: Users, badge: collaborators.length },
+      ],
+    },
+    {
+      group: 'Integrations',
+      items: [
+        { id: 'webhooks', label: 'Webhooks', icon: WebhookIcon, badge: webhooks.length },
+      ],
+    },
+    {
+      group: 'Danger Zone',
+      items: [
+        { id: 'danger', label: 'Danger Zone', icon: AlertTriangle, danger: true },
+      ],
+    },
+  ];
 
   return (
     <div>
       <RepoNav repo={repoData} permissions={repoPermissions} activeTab="settings" />
 
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         {successMessage && (
           <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/50 flex items-center space-x-3 text-emerald-800 dark:text-emerald-300 text-sm">
             <Check className="w-5 h-5 flex-shrink-0" />
@@ -491,12 +588,69 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
           </div>
         )}
 
-        {/* General Details & Features Form */}
-        <form onSubmit={handleSaveSettings} className="space-y-6">
-          <div className="p-6 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-sm space-y-5">
-            <h2 className="font-bold text-base text-gray-900 dark:text-white border-b border-gray-200 dark:border-dark-border pb-3">
-              General Settings
-            </h2>
+        <div className="flex flex-col lg:flex-row gap-6 items-start">
+          {/* Grouped Left Side Menu */}
+          <aside className="w-full lg:w-64 shrink-0 lg:sticky lg:top-20 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-3 shadow-sm">
+            <div className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0">
+              {menuGroups.map((grp, grpIdx) => (
+                <React.Fragment key={grp.group}>
+                  <div
+                    className={`hidden lg:block px-3 ${
+                      grpIdx === 0 ? 'pt-1' : 'pt-3'
+                    } pb-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400`}
+                  >
+                    {grp.group}
+                  </div>
+                  {grp.items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeSection === item.id;
+                    const activeClasses = item.danger
+                      ? 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-900/60'
+                      : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/60';
+                    const idleClasses = item.danger
+                      ? 'text-red-600/80 dark:text-red-400/80 hover:bg-red-50/70 dark:hover:bg-red-950/20 border border-transparent'
+                      : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover border border-transparent';
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => selectSection(item.id)}
+                        className={`shrink-0 lg:w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          isActive ? activeClasses : idleClasses
+                        }`}
+                      >
+                        <span className="flex items-center space-x-2.5">
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span>{item.label}</span>
+                        </span>
+                        {typeof item.badge === 'number' && (
+                          <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 dark:bg-dark-hover text-gray-700 dark:text-dark-text">
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </React.Fragment>
+              ))}
+            </div>
+          </aside>
+
+          {/* Main Settings Content Pane */}
+          <div className="flex-1 min-w-0 w-full space-y-6">
+            {/* General Settings Section */}
+            {activeSection === 'general' && (
+              <form onSubmit={handleSaveSettings} className="space-y-6">
+                <div className="p-6 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-sm space-y-5">
+                  <div className="border-b border-gray-200 dark:border-dark-border pb-3">
+                    <h2 className="font-bold text-base text-gray-900 dark:text-white">
+                      General Settings
+                    </h2>
+                    <p className="text-xs text-gray-500 dark:text-dark-muted mt-0.5">
+                      Configure repository identity, default branch, and summary description.
+                    </p>
+                  </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
               <div>
@@ -516,20 +670,18 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                   Default Branch
                 </label>
                 {branches.length > 0 ? (
-                  <select
+                  <ThemedSelect
                     value={defaultBranch}
-                    onChange={e => setDefaultBranch(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:focus:ring-emerald-400 text-xs font-mono"
-                  >
-                    {!branches.includes(defaultBranch) && defaultBranch && (
-                      <option value={defaultBranch}>{defaultBranch}</option>
-                    )}
-                    {branches.map(b => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setDefaultBranch}
+                    ariaLabel="Default Branch"
+                    buttonClassName="w-full py-2 font-mono bg-white dark:bg-dark-bg"
+                    options={[
+                      ...(!branches.includes(defaultBranch) && defaultBranch
+                        ? [{ value: defaultBranch, label: defaultBranch }]
+                        : []),
+                      ...branches.map(b => ({ value: b, label: b })),
+                    ]}
+                  />
                 ) : (
                   <input
                     type="text"
@@ -559,13 +711,66 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
             </div>
           </div>
 
-          {/* Features Configuration */}
-          <div className="p-6 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-sm space-y-6">
-            <h2 className="font-bold text-base text-gray-900 dark:text-white border-b border-gray-200 dark:border-dark-border pb-3">
-              Features
-            </h2>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-sm transition-colors disabled:opacity-50"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{saving ? 'Saving changes...' : 'Save Settings'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
 
-            {/* Wiki Feature Toggle */}
+          {/* Features Configuration */}
+          {activeSection === 'features' && (
+          <form onSubmit={handleSaveSettings} className="space-y-6">
+          <div className="p-6 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-sm space-y-6">
+            <div className="border-b border-gray-200 dark:border-dark-border pb-3">
+              <h2 className="font-bold text-base text-gray-900 dark:text-white">
+                Features
+              </h2>
+              <p className="text-xs text-gray-500 dark:text-dark-muted mt-0.5">
+                Enable or disable repository tabs and collaboration tools.
+              </p>
+            </div>
+
+            {/* ProGit Actions Feature Toggle */}
+            <label className="flex items-start justify-between p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-hover/30 hover:bg-gray-100/60 dark:hover:bg-dark-hover/60 transition-colors cursor-pointer">
+              <div className="space-y-1 pr-4">
+                <div className="flex items-center space-x-2">
+                  <PlayCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span className="font-semibold text-sm text-gray-900 dark:text-white">ProGit Actions (CI/CD Pipelines)</span>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                    enableActions
+                      ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-gray-200 dark:bg-dark-border text-gray-600 dark:text-dark-muted'
+                  }`}>
+                    {enableActions ? 'Enabled' : 'Disabled'}
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 dark:text-dark-muted max-w-xl">
+                  Automated workflows, secret scanning, container builds, and deployments triggered on pushes, pull requests, or manual dispatch.
+                </p>
+                <p className="text-[11px] text-gray-400 dark:text-dark-muted">
+                  {enableActions
+                    ? 'The Actions tab is visible in repository navigation and workflows can run on push, PR, or manual trigger.'
+                    : 'The Actions tab, workflow APIs, secrets, and automatic push/PR triggers are hidden and disabled for this repository.'}
+                </p>
+              </div>
+              <div className="flex items-center pt-1">
+                <ToggleSwitch
+                  id="enable_actions_toggle"
+                  checked={enableActions}
+                  onChange={setEnableActions}
+                  ariaLabel="Enable ProGit Actions"
+                />
+              </div>
+            </label>
+
+            {/* Wikis Feature Toggle */}
             <label className="flex items-start justify-between p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-hover/30 hover:bg-gray-100/60 dark:hover:bg-dark-hover/60 transition-colors cursor-pointer">
               <div className="space-y-1 pr-4">
                 <div className="flex items-center space-x-2">
@@ -589,15 +794,150 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                 </p>
               </div>
               <div className="flex items-center pt-1">
-                <input
-                  type="checkbox"
+                <ToggleSwitch
                   id="enable_wiki_toggle"
                   checked={enableWiki}
-                  onChange={e => setEnableWiki(e.target.checked)}
-                  className="w-5 h-5 text-emerald-600 rounded border-gray-300 dark:border-dark-border focus:ring-emerald-500 cursor-pointer"
+                  onChange={setEnableWiki}
+                  ariaLabel="Enable Wikis"
                 />
               </div>
             </label>
+
+            {/* Projects Feature Toggle */}
+            <label className="flex items-start justify-between p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-hover/30 hover:bg-gray-100/60 dark:hover:bg-dark-hover/60 transition-colors cursor-pointer">
+              <div className="space-y-1 pr-4">
+                <div className="flex items-center space-x-2">
+                  <Kanban className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span className="font-semibold text-sm text-gray-900 dark:text-white">Projects</span>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                    enableProjects
+                      ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-gray-200 dark:bg-dark-border text-gray-600 dark:text-dark-muted'
+                  }`}>
+                    {enableProjects ? 'Enabled' : 'Disabled'}
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 dark:text-dark-muted max-w-xl">
+                  Kanban-style project boards for sprint planning, triage workflows, and tracking issues across columns.
+                </p>
+                <p className="text-[11px] text-gray-400 dark:text-dark-muted">
+                  {enableProjects
+                    ? 'The Projects tab is visible in repository navigation and boards can be created or updated.'
+                    : 'The Projects tab and its endpoints are hidden from navigation and disabled for this repository.'}
+                </p>
+              </div>
+              <div className="flex items-center pt-1">
+                <ToggleSwitch
+                  id="enable_projects_toggle"
+                  checked={enableProjects}
+                  onChange={setEnableProjects}
+                  ariaLabel="Enable Projects"
+                />
+              </div>
+            </label>
+
+            {/* Packages (Container Registry & Artifactory) Feature Toggle */}
+            <label className="flex items-start justify-between p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-hover/30 hover:bg-gray-100/60 dark:hover:bg-dark-hover/60 transition-colors cursor-pointer">
+              <div className="space-y-1 pr-4">
+                <div className="flex items-center space-x-2">
+                  <Package className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span className="font-semibold text-sm text-gray-900 dark:text-white">Packages &amp; Registry Tab</span>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                    enablePackages
+                      ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-gray-200 dark:bg-dark-border text-gray-600 dark:text-dark-muted'
+                  }`}>
+                    {enablePackages ? 'Enabled' : 'Disabled'}
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 dark:text-dark-muted max-w-xl">
+                  Show linked OCI container images and Artifactory packages for this repository when globally enabled by your administrator.
+                </p>
+              </div>
+              <div className="flex items-center pt-1">
+                <ToggleSwitch
+                  id="enable_packages_toggle"
+                  checked={enablePackages}
+                  onChange={setEnablePackages}
+                  ariaLabel="Enable Packages & Registry Tab"
+                />
+              </div>
+            </label>
+
+            {/* ProGit Pages Feature Toggle */}
+            <label className="flex items-start justify-between p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-hover/30 hover:bg-gray-100/60 dark:hover:bg-dark-hover/60 transition-colors cursor-pointer">
+              <div className="space-y-1 pr-4">
+                <div className="flex items-center space-x-2">
+                  <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span className="font-semibold text-sm text-gray-900 dark:text-white">ProGit Pages Static Hosting</span>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                    enablePages
+                      ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-gray-200 dark:bg-dark-border text-gray-600 dark:text-dark-muted'
+                  }`}>
+                    {enablePages ? 'Enabled' : 'Disabled'}
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 dark:text-dark-muted max-w-xl">
+                  Publish HTML, CSS, JavaScript, and documentation directly from a repository branch.
+                </p>
+                <p className="text-[11px] text-gray-400 dark:text-dark-muted">
+                  {repoData.enable_pages ? (
+                    <>
+                      The <strong>Pages</strong> tab is active in the repository menu. Configure source branch, directory, and site URL inside{' '}
+                      <a
+                        href={`/${owner}/${repoName}/pages`}
+                        className="text-emerald-600 dark:text-emerald-400 font-semibold hover:underline"
+                        onClick={e => {
+                          e.stopPropagation();
+                        }}
+                      >
+                        Pages settings &rarr;
+                      </a>
+                    </>
+                  ) : enablePages ? (
+                    'Click Save Settings below to activate the Pages tab and configure source branch & directory.'
+                  ) : (
+                    'When disabled, the Pages tab is hidden from the repository menu and static site serving is paused.'
+                  )}
+                </p>
+              </div>
+              <div className="flex items-center pt-1">
+                <ToggleSwitch
+                  id="enable_pages_toggle"
+                  checked={enablePages}
+                  onChange={setEnablePages}
+                  ariaLabel="Enable ProGit Pages Static Hosting"
+                />
+              </div>
+            </label>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-sm transition-colors disabled:opacity-50"
+            >
+              <Save className="w-4 h-4" />
+              <span>{saving ? 'Saving changes...' : 'Save Settings'}</span>
+            </button>
+          </div>
+          </form>
+          )}
+
+          {/* Security & Access Policies Section */}
+          {activeSection === 'security_policies' && (
+          <form onSubmit={handleSaveSettings} className="space-y-6">
+          <div className="p-6 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-sm space-y-6">
+            <div className="border-b border-gray-200 dark:border-dark-border pb-3">
+              <h2 className="font-bold text-base text-gray-900 dark:text-white">
+                Downloads &amp; Secret Scan Policies
+              </h2>
+              <p className="text-xs text-gray-500 dark:text-dark-muted mt-0.5">
+                Control repository download/clone restrictions, pull requests, and automated secret scanning.
+              </p>
+            </div>
 
             {/* Combined Download ZIP / Clone & Pull Requests Feature Toggle */}
             <label className="flex items-start justify-between p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-hover/30 hover:bg-gray-100/60 dark:hover:bg-dark-hover/60 transition-colors cursor-pointer">
@@ -625,77 +965,76 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                 </p>
               </div>
               <div className="flex items-center pt-1">
-                <input
-                  type="checkbox"
+                <ToggleSwitch
                   id="allow_download_and_pulls_toggle"
                   checked={allowDownloadAndPulls}
-                  onChange={e => setAllowDownloadAndPulls(e.target.checked)}
-                  className="w-5 h-5 text-emerald-600 rounded border-gray-300 dark:border-dark-border focus:ring-emerald-500 cursor-pointer"
+                  onChange={setAllowDownloadAndPulls}
+                  ariaLabel="Allow Downloads & Pull Requests"
                 />
               </div>
             </label>
 
-            {/* ProGit Pages Feature Toggle */}
-            <div className="space-y-4">
+            {/* Secret & Leak Scan Policy */}
+            <div className="p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-hover/30 space-y-3">
               <div className="flex items-start justify-between">
-                <div className="space-y-1">
+                <div className="space-y-1 pr-4">
                   <div className="flex items-center space-x-2">
-                    <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    <span className="font-semibold text-sm text-gray-900 dark:text-white">ProGit Pages Static Hosting</span>
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="font-semibold text-sm text-gray-900 dark:text-white">Secret &amp; Leak Scan (ProGit Actions)</span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                      secretScanEnabled
+                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                        : 'bg-gray-200 dark:bg-dark-border text-gray-600 dark:text-dark-muted'
+                    }`}>
+                      {secretScanEnabled ? 'Enabled' : 'Disabled'}
+                    </span>
                   </div>
                   <p className="text-xs text-gray-500 dark:text-dark-muted max-w-xl">
-                    Publish HTML, CSS, JavaScript, and documentation directly from a repository branch.
+                    Controls whether <code className="font-mono">progit/secret-scan@v1</code> pipelines scan this repository, at what severity threshold, and whether findings fail the build.
                   </p>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={enablePages}
-                  onChange={e => setEnablePages(e.target.checked)}
-                  className="w-4 h-4 text-emerald-600 rounded border-gray-300 dark:border-dark-border focus:ring-emerald-500 mt-1 cursor-pointer"
-                />
+                <label htmlFor="secret_scan_enabled_toggle" className="mt-1 cursor-pointer">
+                  <ToggleSwitch
+                    id="secret_scan_enabled_toggle"
+                    checked={secretScanEnabled}
+                    onChange={setSecretScanEnabled}
+                    ariaLabel="Enable Secret & Leak Scan"
+                  />
+                </label>
               </div>
 
-              {enablePages && (
-                <div className="p-4 rounded-lg bg-gray-50 dark:bg-dark-hover/40 border border-gray-200 dark:border-dark-border space-y-3 animate-fade-in text-xs">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-semibold text-gray-700 dark:text-dark-text mb-1">
-                        Source Branch
-                      </label>
-                      <input
-                        type="text"
-                        value={pagesBranch}
-                        onChange={e => setPagesBranch(e.target.value)}
-                        placeholder="main"
-                        className="w-full px-2.5 py-1.5 rounded-md border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface font-mono text-gray-900 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-gray-700 dark:text-dark-text mb-1">
-                        Source Directory
-                      </label>
-                      <select
-                        value={pagesFolder}
-                        onChange={e => setPagesFolder(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-md border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface text-gray-900 dark:text-white"
-                      >
-                        <option value="/">/ (root directory)</option>
-                        <option value="/docs">/docs (documentation folder)</option>
-                      </select>
-                    </div>
+              {secretScanEnabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-200 dark:border-dark-border">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">
+                      Minimum Severity Threshold
+                    </label>
+                    <ThemedSelect
+                      value={secretScanSeverity}
+                      onChange={setSecretScanSeverity}
+                      ariaLabel="Minimum Severity Threshold"
+                      buttonClassName="w-full py-2 font-normal bg-white dark:bg-dark-bg"
+                      options={[
+                        { value: 'medium', label: 'Medium — All passwords, keys & secrets' },
+                        { value: 'high', label: 'High — Tokens, JWTs, DB URIs & private keys' },
+                        { value: 'critical', label: 'Critical — Cloud/PAT tokens & private keys only' },
+                      ]}
+                    />
                   </div>
-
-                  <div className="pt-2 flex items-center justify-between border-t border-gray-200 dark:border-dark-border/40">
-                    <span className="text-gray-500 dark:text-dark-muted">Published site:</span>
-                    <a
-                      href={pagesURL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center space-x-1 text-emerald-600 dark:text-emerald-400 font-bold hover:underline"
-                    >
-                      <span>{pagesURL}</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">
+                      Enforcement Behavior
+                    </label>
+                    <ThemedSelect
+                      value={secretScanBlock ? 'block' : 'warn'}
+                      onChange={v => setSecretScanBlock(v === 'block')}
+                      ariaLabel="Enforcement Behavior"
+                      buttonClassName="w-full py-2 font-normal bg-white dark:bg-dark-bg"
+                      options={[
+                        { value: 'block', label: 'Block / Fail Pipeline on Leaks' },
+                        { value: 'warn', label: 'Warn Only in Build Logs' },
+                      ]}
+                    />
                   </div>
                 </div>
               )}
@@ -712,9 +1051,11 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
               <span>{saving ? 'Saving changes...' : 'Save Settings'}</span>
             </button>
           </div>
-        </form>
+          </form>
+          )}
 
         {/* Branch Protection Rules */}
+        {activeSection === 'branches' && (
         <div className="p-6 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-sm space-y-5">
           <div className="flex items-center justify-between border-b border-gray-200 dark:border-dark-border pb-3">
             <div className="flex items-center space-x-2">
@@ -752,6 +1093,15 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                           No Force Push
                         </span>
                       )}
+                      {bp.secret_scan_mode && bp.secret_scan_mode !== 'inherit' && (
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${
+                          bp.secret_scan_mode === 'disabled'
+                            ? 'bg-gray-100 dark:bg-dark-bg text-gray-600 dark:text-dark-muted border-gray-300 dark:border-dark-border'
+                            : 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-900/40'
+                        }`}>
+                          Leak Scan: {bp.secret_scan_mode}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -787,6 +1137,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                   branch_name: protBranch.trim(),
                   require_pr: protRequirePR,
                   prevent_force_push: protPreventForcePush,
+                  secret_scan_mode: protSecretScanMode,
                 });
                 const data = await api.listBranchProtections(owner, repoName);
                 setBranchProtections(data || []);
@@ -838,6 +1189,25 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                   />
                   <span>Prevent force pushes</span>
                 </label>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-600 dark:text-dark-muted mb-1">
+                    Branch Leak Scan Override
+                  </label>
+                  <ThemedSelect
+                    value={protSecretScanMode}
+                    onChange={setProtSecretScanMode}
+                    ariaLabel="Branch Leak Scan Override"
+                    buttonClassName="w-full py-1.5 font-normal bg-white dark:bg-dark-bg"
+                    options={[
+                      { value: 'inherit', label: 'Inherit Repo Policy' },
+                      { value: 'disabled', label: 'Disable on Branch' },
+                      { value: 'medium', label: 'Enforce Medium+' },
+                      { value: 'high', label: 'Enforce High+' },
+                      { value: 'critical', label: 'Enforce Critical Only' },
+                    ]}
+                  />
+                </div>
               </div>
 
               <div className="flex justify-end">
@@ -853,8 +1223,10 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
             </div>
           </form>
         </div>
+        )}
 
         {/* Collaborators & Access Controls */}
+        {activeSection === 'collaborators' && (
         <div className="p-6 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-sm space-y-5">
           <div className="flex items-center justify-between border-b border-gray-200 dark:border-dark-border pb-3">
             <div className="flex items-center space-x-2">
@@ -914,16 +1286,19 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
               onChange={e => setNewCollabUser(e.target.value)}
               className="w-full sm:flex-1 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
             />
-            <select
+            <ThemedSelect
               value={newCollabMode}
-              onChange={e => setNewCollabMode(e.target.value)}
-              className="w-full sm:w-auto px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-xs text-gray-900 dark:text-white"
-            >
-              <option value="write">Write (Edit & Upload)</option>
-              <option value="admin">Admin (Manage settings)</option>
-              <option value="read">Read (Browse & Clone)</option>
-              <option value="view_only">View Only (Browse UI Only)</option>
-            </select>
+              onChange={setNewCollabMode}
+              ariaLabel="Collaborator Permission Level"
+              wrapperClassName="w-full sm:w-auto"
+              buttonClassName="w-full sm:w-auto py-1.5 font-normal bg-white dark:bg-dark-bg"
+              options={[
+                { value: 'write', label: 'Write (Edit & Upload)' },
+                { value: 'admin', label: 'Admin (Manage settings)' },
+                { value: 'read', label: 'Read (Browse & Clone)' },
+                { value: 'view_only', label: 'View Only (Browse UI Only)' },
+              ]}
+            />
             <button
               type="submit"
               disabled={addingCollab}
@@ -979,8 +1354,10 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
             )}
           </div>
         </div>
+        )}
 
         {/* Webhooks Section */}
+        {activeSection === 'webhooks' && (
         <div className="p-6 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-sm space-y-5">
           <div className="flex items-center justify-between border-b border-gray-200 dark:border-dark-border pb-3">
             <div className="flex items-center space-x-2">
@@ -1092,8 +1469,10 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
             )}
           </div>
         </div>
+        )}
 
         {/* Danger Zone */}
+        {activeSection === 'danger' && (
         <div className="p-6 rounded-xl border border-red-300 dark:border-red-900/60 bg-red-50/20 dark:bg-red-950/10 shadow-sm space-y-6">
           <div className="flex items-center space-x-2 text-red-600 dark:text-red-400 font-bold border-b border-red-200 dark:border-red-900/40 pb-3">
             <AlertTriangle className="w-5 h-5 flex-shrink-0" />
@@ -1204,6 +1583,9 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
             </div>
           </div>
         </div>
+        )}
+          </div>
+        </div>
       </div>
 
       {/* Webhook Create / Edit Modal */}
@@ -1246,14 +1628,16 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                   <label className="block font-semibold text-gray-700 dark:text-dark-text mb-1">
                     Content Type
                   </label>
-                  <select
+                  <ThemedSelect
                     value={hookContentType}
-                    onChange={e => setHookContentType(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white text-xs"
-                  >
-                    <option value="json">application/json</option>
-                    <option value="form">application/x-www-form-urlencoded</option>
-                  </select>
+                    onChange={setHookContentType}
+                    ariaLabel="Webhook Content Type"
+                    buttonClassName="w-full py-2 font-normal bg-white dark:bg-dark-bg"
+                    options={[
+                      { value: 'json', label: 'application/json' },
+                      { value: 'form', label: 'application/x-www-form-urlencoded' },
+                    ]}
+                  />
                 </div>
 
                 <div>
@@ -1274,15 +1658,17 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                 <label className="block font-semibold text-gray-700 dark:text-dark-text mb-1">
                   Trigger Events
                 </label>
-                <select
+                <ThemedSelect
                   value={hookEvents}
-                  onChange={e => setHookEvents(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white text-xs"
-                >
-                  <option value="push,issue,pull_request">Push, Issues, and Pull Requests (Default)</option>
-                  <option value="push">Just the push event</option>
-                  <option value="*">Send me everything (All repository events)</option>
-                </select>
+                  onChange={setHookEvents}
+                  ariaLabel="Webhook Trigger Events"
+                  buttonClassName="w-full py-2 font-normal bg-white dark:bg-dark-bg"
+                  options={[
+                    { value: 'push,issue,pull_request', label: 'Push, Issues, and Pull Requests (Default)' },
+                    { value: 'push', label: 'Just the push event' },
+                    { value: '*', label: 'Send me everything (All repository events)' },
+                  ]}
+                />
               </div>
 
               <div className="flex items-center space-x-2 pt-2">

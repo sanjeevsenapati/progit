@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, Repository, RepoResponse, Commit, FileDiff } from '../lib/api';
 import { navigate } from '../lib/router';
 import { RepoNav } from '../components/RepoNav';
+import { ThemedSelect } from '../components/ThemedSelect';
 import { showToast } from '../components/ModalDialog';
 import { GitPullRequest, ArrowRight, GitCommit, FileText, CheckCircle2, AlertTriangle, Ban, Maximize2, Minimize2 } from 'lucide-react';
 
@@ -183,32 +184,24 @@ export const CompareBranches: React.FC<CompareBranchesProps> = ({ owner, repo: r
         <div className="p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center space-x-2 text-sm">
             <span className="text-xs text-gray-500 font-semibold uppercase">base:</span>
-            <select
+            <ThemedSelect
               value={baseBranch}
-              onChange={e => handleBaseChange(e.target.value)}
-              className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs font-mono font-bold text-gray-800 dark:text-white"
-            >
-              {branches.map(b => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
+              onChange={handleBaseChange}
+              ariaLabel="Base Branch"
+              buttonClassName="font-mono font-bold bg-gray-50 dark:bg-dark-bg"
+              options={branches.map(b => ({ value: b, label: b }))}
+            />
 
             <ArrowRight className="w-4 h-4 text-gray-400" />
 
             <span className="text-xs text-gray-500 font-semibold uppercase">compare:</span>
-            <select
+            <ThemedSelect
               value={headBranch}
-              onChange={e => handleHeadChange(e.target.value)}
-              className="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs font-mono font-bold text-gray-800 dark:text-white"
-            >
-              {branches.map(b => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
+              onChange={handleHeadChange}
+              ariaLabel="Compare Branch"
+              buttonClassName="font-mono font-bold bg-gray-50 dark:bg-dark-bg"
+              options={branches.map(b => ({ value: b, label: b }))}
+            />
           </div>
 
           <div>

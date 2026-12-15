@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, Repository, RepoResponse, BranchDetail } from '../lib/api';
 import { useAuth } from '../lib/theme';
 import { RepoNav } from '../components/RepoNav';
+import { ThemedSelect } from '../components/ThemedSelect';
 import { showToast } from '../components/ModalDialog';
 import { 
   GitBranch, 
@@ -41,6 +42,7 @@ export const Branches: React.FC<BranchesProps> = ({ owner, repo: repoName }) => 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
   const [baseBranch, setBaseBranch] = useState('');
+  const [branchScanMode, setBranchScanMode] = useState('inherit');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
 
@@ -110,8 +112,9 @@ export const Branches: React.FC<BranchesProps> = ({ owner, repo: repoName }) => 
     try {
       setCreating(true);
       setCreateError('');
-      await api.createBranch(owner, repoName, cleanName, baseBranch || repoData?.default_branch || 'main');
+      await api.createBranch(owner, repoName, cleanName, baseBranch || repoData?.default_branch || 'main', branchScanMode);
       setNewBranchName('');
+      setBranchScanMode('inherit');
       setShowCreateModal(false);
       await loadBranches();
     } catch (err: any) {
@@ -563,20 +566,38 @@ export const Branches: React.FC<BranchesProps> = ({ owner, repo: repoName }) => 
                 <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1 uppercase tracking-wider">
                   Branch source (base)
                 </label>
-                <select
+                <ThemedSelect
                   value={baseBranch}
-                  onChange={(e) => setBaseBranch(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  {branchDetails.map((b) => (
-                    <option key={b.name} value={b.name}>
-                      {b.name} {b.is_default ? '(default)' : ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setBaseBranch}
+                  ariaLabel="Branch Source Base"
+                  buttonClassName="w-full py-2 font-mono bg-white dark:bg-dark-bg"
+                  options={branchDetails.map(b => ({
+                    value: b.name,
+                    label: `${b.name}${b.is_default ? ' (default)' : ''}`,
+                  }))}
+                />
                 <p className="mt-1 text-[11px] text-gray-500 dark:text-dark-muted">
                   New branch will be branched from <strong className="font-mono text-gray-700 dark:text-white">{baseBranch || defaultBranchName}</strong>.
                 </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1 uppercase tracking-wider">
+                  Secret &amp; Leak Scan Policy
+                </label>
+                <ThemedSelect
+                  value={branchScanMode}
+                  onChange={setBranchScanMode}
+                  ariaLabel="Secret & Leak Scan Policy"
+                  buttonClassName="w-full py-2 font-normal bg-white dark:bg-dark-bg"
+                  options={[
+                    { value: 'inherit', label: 'Inherit repository default' },
+                    { value: 'disabled', label: 'Disable leak scan on this branch' },
+                    { value: 'medium', label: 'Require Medium+ (all passwords & keys)' },
+                    { value: 'high', label: 'Require High+ (tokens, JWTs & DB URIs)' },
+                    { value: 'critical', label: 'Require Critical only (cloud keys & private keys)' },
+                  ]}
+                />
               </div>
 
               <div className="flex items-center justify-end space-x-3 pt-3 border-t border-gray-200 dark:border-dark-border">

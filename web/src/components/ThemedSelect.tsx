@@ -24,6 +24,12 @@ export const ThemedSelect: React.FC<{
   align?: 'left' | 'right';
   buttonClassName?: string;
   menuWidthClass?: string;
+  wrapperClassName?: string;
+  fullWidth?: boolean;
+  disabled?: boolean;
+  id?: string;
+  title?: string;
+  placeholder?: string;
 }> = ({
   value,
   options,
@@ -32,6 +38,12 @@ export const ThemedSelect: React.FC<{
   align = 'left',
   buttonClassName = '',
   menuWidthClass = 'min-w-[12rem]',
+  wrapperClassName = '',
+  fullWidth,
+  disabled = false,
+  id,
+  title,
+  placeholder,
 }) => {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<MenuCoords | null>(null);
@@ -39,7 +51,8 @@ export const ThemedSelect: React.FC<{
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const selected = options.find(o => o.value === value) || options[0];
+  const selected = options.find(o => o.value === value) || (placeholder ? undefined : options[0]);
+  const isFullWidth = fullWidth ?? buttonClassName.includes('w-full');
 
   const updatePosition = useCallback(() => {
     const btn = buttonRef.current;
@@ -179,17 +192,27 @@ export const ThemedSelect: React.FC<{
       : null;
 
   return (
-    <div ref={rootRef} className="relative inline-block">
+    <div
+      ref={rootRef}
+      className={`relative ${isFullWidth ? 'block w-full' : 'inline-block'} ${wrapperClassName}`}
+    >
       <button
+        id={id}
         ref={buttonRef}
         type="button"
+        title={title}
+        disabled={disabled}
         aria-label={ariaLabel}
         aria-expanded={open}
         aria-haspopup="listbox"
-        onClick={() => setOpen(prev => !prev)}
-        className={`inline-flex items-center justify-between space-x-2 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface hover:bg-gray-50 dark:hover:bg-dark-hover text-xs font-semibold text-gray-800 dark:text-dark-text focus:outline-none focus:border-emerald-500 transition-colors cursor-pointer ${buttonClassName}`}
+        onClick={() => {
+          if (!disabled) setOpen(prev => !prev);
+        }}
+        className={`inline-flex items-center justify-between space-x-2 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface hover:bg-gray-50 dark:hover:bg-dark-hover text-xs font-semibold text-gray-800 dark:text-dark-text focus:outline-none focus:border-emerald-500 transition-colors ${
+          disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+        } ${buttonClassName}`}
       >
-        <span className="truncate">{selected?.label ?? value}</span>
+        <span className="truncate">{selected?.label ?? placeholder ?? value}</span>
         <ChevronDown
           className={`w-3.5 h-3.5 text-gray-400 flex-shrink-0 transition-transform ${
             open ? 'rotate-180 text-emerald-500' : ''

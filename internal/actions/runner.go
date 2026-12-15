@@ -21,6 +21,7 @@ import (
 	"progit.io/progit/internal/database"
 	"progit.io/progit/internal/git"
 	"progit.io/progit/internal/packages"
+	"progit.io/progit/internal/security"
 )
 
 const (
@@ -190,7 +191,7 @@ func TriggerForEvent(repoID int64, event, branch, sha, actor string, prIndex int
 		return
 	}
 	repo, err := database.GetRepositoryByID(repoID)
-	if err != nil || repo == nil || repo.IsArchived {
+	if err != nil || repo == nil || repo.IsArchived || !repo.EnableActions {
 		return
 	}
 	if branch == "" {
@@ -685,8 +686,17 @@ func runSingleStep(
 			lw.stopAndFlush(err)
 			return err
 
+		case strings.HasPrefix(usesLower, "progit/secret-scan"),
+			strings.HasPrefix(usesLower, "progit/leak-scan"),
+			strings.HasPrefix(usesLower, "progit/security-scan"):
+			lw := &liveStepLogger{stepID: stepRec.ID, secretValues: secretValues, stopCh: make(chan struct{})}
+			lw.startFlusher()
+			err := runSecretScanAction(workDir, repo, run, step, ctxVars, secrets, lw)
+			lw.stopAndFlush(err)
+			return err
+
 		default:
-			msg := fmt.Sprintf("Unsupported external action %q — use a shell `run:` step or built-in action (actions/checkout, actions/upload-artifact, progit/deploy-pages, progit/ssh-deploy, progit/container-deploy, progit/k8s-deploy, progit/publish-package).\n", step.Uses)
+			msg := fmt.Sprintf("Unsupported external action %q — use a shell `run:` step or built-in action (actions/checkout, actions/upload-artifact, progit/deploy-pages, progit/ssh-deploy, progit/container-deploy, progit/k8s-deploy, progit/publish-package, progit/secret-scan).\n", step.Uses)
 			_ = database.SetWorkflowStepLog(stepRec.ID, msg)
 			return fmt.Errorf("unsupported action: %s", step.Uses)
 		}
@@ -1436,6 +1446,115 @@ func runPublishPackageAction(
 		}
 		_, _ = fmt.Fprintf(lw, "Published %s [%s] v%s (%s, %d bytes, %s)\n",
 			pkg.FullName, pkg.PkgType, ver.Version, pf.Filename, pf.SizeBytes, pf.BlobDigest)
+	}
+	return nil
+}
+
+func withinWorkspace(workDir, target string) bool {
+	rel, err := filepath.Rel(workDir, target)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func runSecretScanAction(
+	workDir string,
+	repo *database.Repository,
+	run *database.WorkflowRun,
+	step *StepSpec,
+	ctxVars, secrets map[string]string,
+	lw io.Writer,
+) error {
+	targetRel := strings.TrimSpace(interpolateExpr(step.With["path"], ctxVars, secrets))
+	if targetRel == "" {
+		targetRel = "."
+	}
+	scanRoot := workDir
+	if targetRel != "." {
+		candidate := filepath.Join(workDir, filepath.FromSlash(targetRel))
+		if !withinWorkspace(workDir, candidate) {
+			return fmt.Errorf("scan path %q escapes workspace bounds", targetRel)
+		}
+		scanRoot = candidate
+	}
+
+	var allowPaths []string
+	if rawAllow := strings.TrimSpace(interpolateExpr(step.With["allow_paths"], ctxVars, secrets)); rawAllow != "" {
+		for _, p := range strings.Split(rawAllow, ",") {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				allowPaths = append(allowPaths, trimmed)
+			}
+		}
+	}
+
+	minSev := security.ParseSeverity(interpolateExpr(step.With["min_severity"], ctxVars, secrets))
+	ignorePlaceholders := !strings.EqualFold(strings.TrimSpace(interpolateExpr(step.With["ignore_placeholders"], ctxVars, secrets)), "false")
+	failOnFindings := !strings.EqualFold(strings.TrimSpace(interpolateExpr(step.With["fail_on_findings"], ctxVars, secrets)), "false")
+	reportRel := strings.TrimSpace(interpolateExpr(step.With["report_path"], ctxVars, secrets))
+
+	writeReport := func(body string) error {
+		if reportRel == "" {
+			return nil
+		}
+		outFile := filepath.Join(workDir, filepath.FromSlash(reportRel))
+		if !withinWorkspace(workDir, outFile) {
+			return fmt.Errorf("report_path %q escapes workspace bounds", reportRel)
+		}
+		if mkErr := os.MkdirAll(filepath.Dir(outFile), 0o755); mkErr == nil {
+			_ = os.WriteFile(outFile, []byte(body), 0o644)
+		}
+		return nil
+	}
+
+	// Apply Repository & Branch Protection secret scan policies
+	policySource := "workflow"
+	if repo != nil {
+		var branchMode string
+		if run != nil && run.Branch != "" {
+			if bp, bpErr := database.GetBranchProtection(repo.ID, run.Branch); bpErr == nil && bp != nil {
+				branchMode = database.NormalizeBranchScanMode(bp.SecretScanMode)
+			}
+		}
+		switch branchMode {
+		case "disabled":
+			skipMsg := fmt.Sprintf("[progit/secret-scan] Skipped — Secret & Leak Scan is disabled for branch %q in Branch Protection settings.\n", run.Branch)
+			_, _ = io.WriteString(lw, skipMsg)
+			return writeReport(skipMsg)
+		case "medium", "high", "critical":
+			minSev = security.ParseSeverity(branchMode)
+			policySource = fmt.Sprintf("branch:%s(%s)", run.Branch, branchMode)
+		default:
+			if !repo.SecretScanEnabled {
+				skipMsg := "[progit/secret-scan] Skipped — Secret & Leak Scan is disabled in Repository Settings -> Features.\n"
+				_, _ = io.WriteString(lw, skipMsg)
+				return writeReport(skipMsg)
+			}
+			if sev := strings.TrimSpace(repo.SecretScanSeverity); sev != "" {
+				minSev = security.ParseSeverity(sev)
+			}
+			policySource = fmt.Sprintf("repo(%s)", minSev)
+		}
+		if !repo.SecretScanBlock {
+			failOnFindings = false
+		}
+	}
+
+	rep, err := security.ScanDirectory(scanRoot, security.ScanOptions{
+		MinSeverity:        minSev,
+		AllowPaths:         allowPaths,
+		IgnorePlaceholders: ignorePlaceholders,
+	})
+	if err != nil {
+		return fmt.Errorf("secret scan failed: %w", err)
+	}
+
+	formatted := security.FormatReport(rep, targetRel)
+	_, _ = fmt.Fprintf(lw, "[progit/secret-scan] Policy: %s | min_severity=%s | fail_on_findings=%v\n%s", policySource, minSev, failOnFindings, formatted)
+
+	if err := writeReport(formatted); err != nil {
+		return err
+	}
+
+	if len(rep.Findings) > 0 && failOnFindings {
+		return fmt.Errorf("secret scan blocked pipeline: %d leaked credential(s) found", len(rep.Findings))
 	}
 	return nil
 }

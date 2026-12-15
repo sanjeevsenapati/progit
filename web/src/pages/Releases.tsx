@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ThemedSelect } from '../components/ThemedSelect';
 import {
   Archive,
   ChevronDown,
@@ -380,18 +381,14 @@ export const Releases: React.FC<ReleasesProps> = ({
                     Target branch (if creating new tag)
                   </label>
                   <div className="relative">
-                    <GitBranch className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <select
+                    <GitBranch className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 z-10 pointer-events-none" />
+                    <ThemedSelect
                       value={targetBranch}
-                      onChange={e => setTargetBranch(e.target.value)}
-                      className="w-full pl-8 pr-3 py-2 text-xs font-mono rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white"
-                    >
-                      {branches.map(b => (
-                        <option key={b} value={b}>
-                          {b}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setTargetBranch}
+                      ariaLabel="Target Branch"
+                      buttonClassName="w-full pl-8 pr-3 py-2 font-mono bg-white dark:bg-dark-bg"
+                      options={branches.map(b => ({ value: b, label: b }))}
+                    />
                   </div>
                 </div>
               )}

@@ -38,6 +38,8 @@ import { NewOrg } from './pages/NewOrg';
 import { OrgView } from './pages/OrgView';
 import { Messages } from './pages/Messages';
 import { ImportRepo } from './pages/ImportRepo';
+import { FormsWorkspace } from './pages/FormsWorkspace';
+import { PublicForm } from './pages/PublicForm';
 import { GlobalDialogProvider } from './components/ModalDialog';
 import { initLinkInterceptor, onNavigate, onProgress } from './lib/router';
 
@@ -102,6 +104,30 @@ export const App: React.FC = () => {
     if (path === '/messages') return <Messages key={currentPath + currentSearch} />;
     if (path === '/admin') return <AdminDashboard />;
     if (path === '/install') return <Install />;
+    if (path === '/forms') {
+      return <FormsWorkspace key={currentPath + currentSearch} />;
+    }
+    if (path.startsWith('/forms/')) {
+      const formSegs = path.split('/').filter(Boolean);
+      if (formSegs.length >= 3) {
+        const view = formSegs[3] === 'responses' ? 'responses' : 'builder';
+        return (
+          <FormsWorkspace
+            key={currentPath}
+            initialOwner={formSegs[1]}
+            initialSlug={formSegs[2]}
+            initialView={view}
+          />
+        );
+      }
+      return <FormsWorkspace key={currentPath} />;
+    }
+    if (path.startsWith('/f/')) {
+      const fSegs = path.split('/').filter(Boolean);
+      if (fSegs.length >= 3) {
+        return <PublicForm key={currentPath} owner={fSegs[1]} slug={fSegs[2]} />;
+      }
+    }
     if (path === '/toolbox' || path.startsWith('/toolbox/')) {
       const toolId = path.startsWith('/toolbox/') ? decodeURIComponent(path.slice('/toolbox/'.length).split('/')[0] || '') : undefined;
       return (
@@ -297,7 +323,7 @@ export const App: React.FC = () => {
             isNavigating ? 'opacity-100 w-full' : 'opacity-0 w-0'
           }`}
         />
-        <Navbar />
+        {!currentPath.startsWith('/f/') && <Navbar />}
         <main className="flex-1">{renderRoute()}</main>
       </div>
     </GlobalDialogProvider>

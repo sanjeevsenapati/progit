@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { ThemedSelect } from '../components/ThemedSelect';
 import {
   Play,
   PlayCircle,
@@ -24,6 +25,7 @@ import {
   Check,
   AlertCircle,
   ArrowLeft,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   api,
@@ -137,6 +139,7 @@ export const Actions: React.FC<ActionsProps> = ({ owner, repo: repoName, runId }
   const [pipelineYAML, setPipelineYAML] = useState('');
   const [pipelineBranch, setPipelineBranch] = useState('main');
   const [savingPipeline, setSavingPipeline] = useState(false);
+  const [runningQuickScan, setRunningQuickScan] = useState(false);
 
   // Secrets Form State
   const [secretName, setSecretName] = useState('');
@@ -164,16 +167,25 @@ export const Actions: React.FC<ActionsProps> = ({ owner, repo: repoName, runId }
 
   const loadOverview = useCallback(async () => {
     try {
-      const [repoData, wfRes, runRes, brRes, tmplRes] = await Promise.all([
-        api.getRepo(owner, repoName),
+      const repoData = await api.getRepo(owner, repoName);
+      const r = repoData.repository;
+      setRepo(r);
+      setPermissions(repoData.permissions);
+
+      if (r.enable_actions === false) {
+        setWorkflows([]);
+        setRuns([]);
+        setBranches([]);
+        setTemplates([]);
+        return;
+      }
+
+      const [wfRes, runRes, brRes, tmplRes] = await Promise.all([
         api.listRepoWorkflows(owner, repoName).catch(() => ({ workflows: [] })),
         api.listWorkflowRuns(owner, repoName, { limit: 50 }).catch(() => ({ runs: [] })),
         api.getBranches(owner, repoName).catch(() => []),
         api.listActionTemplates().catch(() => ({ templates: [] })),
       ]);
-      const r = repoData.repository;
-      setRepo(r);
-      setPermissions(repoData.permissions);
       const wfList = wfRes.workflows || [];
       setWorkflows(wfList);
       setRuns(runRes.runs || []);
@@ -311,6 +323,39 @@ export const Actions: React.FC<ActionsProps> = ({ owner, repo: repoName, runId }
     }
   };
 
+  const securityWorkflow = workflows.find(
+    w => w.path.endsWith('/security-scan.yml') || w.path.endsWith('/security-scan.yaml')
+  );
+
+  const handleQuickSecurityScan = async () => {
+    const branch = repo?.default_branch || dispatchBranch || 'main';
+    setRunningQuickScan(true);
+    try {
+      let targetWfPath = securityWorkflow?.path;
+      if (!targetWfPath) {
+        const tmpl = templates.find(t => t.id === 'secret-scan');
+        if (!tmpl) {
+          showToast('Preconfigured security scan template is unavailable', 'error');
+          return;
+        }
+        targetWfPath = tmpl.filename;
+        await api.saveFile(owner, repoName, targetWfPath, {
+          branch,
+          content: tmpl.content,
+          message: 'Add preconfigured ProGit secret & leak scan workflow',
+        });
+        await loadOverview();
+      }
+      const created = await api.dispatchWorkflow(owner, repoName, targetWfPath, branch);
+      showToast(`Started secret leak scan #${created.run_number}`);
+      navigate(`/${owner}/${repoName}/actions/${created.id}`);
+    } catch (err: any) {
+      showToast(err.message || 'Failed to launch security scan', 'error');
+    } finally {
+      setRunningQuickScan(false);
+    }
+  };
+
   const handleCancelRun = async (id: number) => {
     try {
       await api.cancelWorkflowRun(owner, repoName, id);
@@ -371,6 +416,33 @@ export const Actions: React.FC<ActionsProps> = ({ owner, repo: repoName, runId }
     );
   }
 
+  if (repo && repo.enable_actions === false) {
+    return (
+      <div className="min-h-screen bg-gray-50 dark:bg-dark-bg">
+        <RepoNav repo={repo} permissions={permissions} activeTab="actions" />
+        <div className="max-w-xl mx-auto px-4 sm:px-6 py-16">
+          <div className="p-8 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-center space-y-3 shadow-sm">
+            <PlayCircle className="w-10 h-10 text-gray-400 mx-auto" />
+            <h2 className="text-base font-bold text-gray-900 dark:text-white">
+              ProGit Actions Disabled for {owner}/{repoName}
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-dark-muted max-w-md mx-auto">
+              CI/CD pipelines and workflow automation are disabled in Repository Settings &rarr; Features. Re-enable ProGit Actions there to run workflows and manage secrets.
+            </p>
+            <div className="pt-2">
+              <a
+                href={`/${owner}/${repoName}/settings?section=features`}
+                className="inline-flex items-center px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-colors"
+              >
+                Open Repository Settings
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-dark-bg">
       {repo && <RepoNav repo={repo} permissions={permissions} activeTab="actions" />}
@@ -410,6 +482,22 @@ export const Actions: React.FC<ActionsProps> = ({ owner, repo: repoName, runId }
             >
               Pipeline Runs ({runs.length})
             </button>
+
+            {canWrite && (
+              <button
+                onClick={handleQuickSecurityScan}
+                disabled={runningQuickScan}
+                title="Commit & run preconfigured secret and password leak scan workflow"
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/50 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {runningQuickScan ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                )}
+                <span>{securityWorkflow ? 'Run Leak Scan' : 'Enable & Run Leak Scan'}</span>
+              </button>
+            )}
 
             {canWrite && (
               <button
@@ -665,15 +753,13 @@ export const Actions: React.FC<ActionsProps> = ({ owner, repo: repoName, runId }
                     <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">
                       Target Branch
                     </label>
-                    <select
+                    <ThemedSelect
                       value={pipelineBranch}
-                      onChange={e => setPipelineBranch(e.target.value)}
-                      className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white"
-                    >
-                      {(branches.length > 0 ? branches : ['main']).map(b => (
-                        <option key={b} value={b}>{b}</option>
-                      ))}
-                    </select>
+                      onChange={setPipelineBranch}
+                      ariaLabel="Target Branch"
+                      buttonClassName="w-full py-2 font-mono bg-white dark:bg-dark-bg"
+                      options={(branches.length > 0 ? branches : ['main']).map(b => ({ value: b, label: b }))}
+                    />
                   </div>
                 </div>
 
@@ -813,14 +899,25 @@ export const Actions: React.FC<ActionsProps> = ({ owner, repo: repoName, runId }
                   <div className="p-4 rounded-lg bg-gray-50 dark:bg-dark-bg border border-dashed border-gray-300 dark:border-dark-border text-xs text-gray-500 dark:text-dark-muted space-y-2">
                     <p>No workflow files found under <code>.progit/workflows/</code> or <code>.github/workflows/</code>.</p>
                     {canWrite && (
-                      <button
-                        type="button"
-                        onClick={() => setSubView('create')}
-                        className="inline-flex items-center space-x-1 text-emerald-600 dark:text-emerald-400 font-bold hover:underline cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Create your first pipeline</span>
-                      </button>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={handleQuickSecurityScan}
+                          disabled={runningQuickScan}
+                          className="inline-flex items-center space-x-1 text-amber-700 dark:text-amber-300 font-bold hover:underline cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>Enable &amp; Run Leak Scan</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSubView('create')}
+                          className="inline-flex items-center space-x-1 text-emerald-600 dark:text-emerald-400 font-bold hover:underline cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Create custom pipeline</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 ) : (
@@ -866,24 +963,20 @@ export const Actions: React.FC<ActionsProps> = ({ owner, repo: repoName, runId }
                 {canWrite && workflows.length > 0 && (
                   <div className="pt-3 border-t border-gray-100 dark:border-dark-border space-y-2">
                     <div className="text-xs font-bold text-gray-800 dark:text-white">Run Workflow Manually</div>
-                    <select
+                    <ThemedSelect
                       value={dispatchPath}
-                      onChange={e => setDispatchPath(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white"
-                    >
-                      {workflows.map(w => (
-                        <option key={w.path} value={w.path}>{w.name}</option>
-                      ))}
-                    </select>
-                    <select
+                      onChange={setDispatchPath}
+                      ariaLabel="Workflow File"
+                      buttonClassName="w-full py-1.5 font-normal bg-white dark:bg-dark-bg"
+                      options={workflows.map(w => ({ value: w.path, label: w.name }))}
+                    />
+                    <ThemedSelect
                       value={dispatchBranch}
-                      onChange={e => setDispatchBranch(e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white"
-                    >
-                      {(branches.length > 0 ? branches : ['main']).map(b => (
-                        <option key={b} value={b}>{b}</option>
-                      ))}
-                    </select>
+                      onChange={setDispatchBranch}
+                      ariaLabel="Workflow Branch"
+                      buttonClassName="w-full py-1.5 font-mono bg-white dark:bg-dark-bg"
+                      options={(branches.length > 0 ? branches : ['main']).map(b => ({ value: b, label: b }))}
+                    />
                     <button
                       type="button"
                       disabled={dispatching}

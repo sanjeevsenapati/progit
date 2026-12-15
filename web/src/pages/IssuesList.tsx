@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, Repository, Issue, User } from '../lib/api';
 import { useAuth } from '../lib/theme';
 import { RepoNav } from '../components/RepoNav';
+import { ThemedSelect } from '../components/ThemedSelect';
 import { CircleDot, CheckCircle2, MessageSquare, Plus, UserCheck, Filter } from 'lucide-react';
 
 interface IssuesListProps {
@@ -92,21 +93,22 @@ export const IssuesList: React.FC<IssuesListProps> = ({ owner, repo: repoName })
             <div className="flex items-center space-x-1.5 text-xs text-gray-600 dark:text-dark-muted pl-2 border-l border-gray-200 dark:border-dark-border">
               <Filter className="w-3.5 h-3.5 text-gray-400" />
               <span>Assignee:</span>
-              <select
+              <ThemedSelect
                 value={assigneeFilter}
-                onChange={(e) => setAssigneeFilter(e.target.value)}
-                className="px-2.5 py-1 text-xs rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500 font-medium"
-              >
-                <option value="">All Assignees</option>
-                {user && <option value={user.username}>Assigned to me (@{user.username})</option>}
-                {assignees
-                  .filter(d => !user || d.username !== user.username)
-                  .map(dev => (
-                    <option key={dev.id} value={dev.username}>
-                      @{dev.username} {dev.full_name ? `(${dev.full_name})` : ''}
-                    </option>
-                  ))}
-              </select>
+                onChange={setAssigneeFilter}
+                ariaLabel="Filter by Assignee"
+                buttonClassName="py-1 font-medium bg-white dark:bg-dark-surface"
+                options={[
+                  { value: '', label: 'All Assignees' },
+                  ...(user ? [{ value: user.username, label: `Assigned to me (@${user.username})` }] : []),
+                  ...assignees
+                    .filter(d => !user || d.username !== user.username)
+                    .map(dev => ({
+                      value: dev.username,
+                      label: `@${dev.username}${dev.full_name ? ` (${dev.full_name})` : ''}`,
+                    })),
+                ]}
+              />
             </div>
           </div>
 

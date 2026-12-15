@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { api, Repository, RepoResponse, PagesConfig } from '../lib/api';
 import { useAuth } from '../lib/theme';
+import { usePlatformFeatures } from '../lib/useFeatures';
 import { RepoNav } from '../components/RepoNav';
+import { ThemedSelect } from '../components/ThemedSelect';
 import { showToast } from '../components/ModalDialog';
 import { 
   Globe, 
@@ -24,6 +26,7 @@ interface PagesSettingsProps {
 
 export const PagesSettings: React.FC<PagesSettingsProps> = ({ owner, repo: repoName }) => {
   const { user } = useAuth();
+  const { loaded: featuresLoaded, pagesEnabled } = usePlatformFeatures();
   const cachedRepo = api.getCachedRepo(owner, repoName);
   const [repoData, setRepoData] = useState<Repository | null>(() => cachedRepo?.repository || null);
   const [repoPermissions, setRepoPermissions] = useState<RepoResponse['permissions'] | undefined>(cachedRepo?.permissions);
@@ -101,14 +104,14 @@ export const PagesSettings: React.FC<PagesSettingsProps> = ({ owner, repo: repoN
     try {
       setSaving(true);
       const res = await api.updatePagesConfig(owner, repoName, {
-        enable_pages: enablePages,
+        enable_pages: true,
         pages_branch: pagesBranch,
         pages_folder: pagesFolder,
       });
       setRepoData(res.repository);
-      setPublicPagesURL(enablePages ? res.pages_url : '');
+      setPublicPagesURL(res.pages_url);
       setPagesConfig({
-        enable_pages: enablePages,
+        enable_pages: true,
         pages_branch: pagesBranch,
         pages_folder: pagesFolder,
         pages_url: res.pages_url,
@@ -152,6 +155,23 @@ export const PagesSettings: React.FC<PagesSettingsProps> = ({ owner, repo: repoN
         <div className="py-20 text-center text-sm text-gray-400">
           <div className="w-6 h-6 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
           Loading ProGit Pages...
+        </div>
+      </div>
+    );
+  }
+
+  if (featuresLoaded && !pagesEnabled) {
+    return (
+      <div>
+        <RepoNav repo={repoData} permissions={repoPermissions} activeTab="pages" />
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
+          <div className="p-8 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 text-center space-y-2">
+            <Globe className="w-9 h-9 text-amber-500 mx-auto" />
+            <h2 className="text-sm font-bold text-amber-900 dark:text-amber-200">ProGit Pages Disabled</h2>
+            <p className="text-xs text-amber-800 dark:text-amber-300 max-w-md mx-auto">
+              ProGit Pages static site hosting has been disabled site-wide by the administrator under Administration &rarr; Configuration.
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -309,27 +329,27 @@ export const PagesSettings: React.FC<PagesSettingsProps> = ({ owner, repo: repoN
         )}
 
         {/* Configuration Form */}
+        {!repoData.enable_pages && !enablePages ? (
+          <div className="p-8 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-center space-y-3 shadow-sm">
+            <Globe className="w-8 h-8 text-gray-400 mx-auto" />
+            <div className="text-sm font-bold text-gray-900 dark:text-white">
+              ProGit Pages Disabled for {owner}/{repoName}
+            </div>
+            <p className="text-xs text-gray-500 dark:text-dark-muted max-w-md mx-auto">
+              Enable <strong>ProGit Pages Static Hosting</strong> inside <strong>Repository Settings &rarr; Features</strong> to configure your publishing branch and folder.
+            </p>
+            <div>
+              <a
+                href={`/${owner}/${repoName}/settings?section=features`}
+                className="inline-flex items-center px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-sm transition-colors"
+              >
+                Open Repository Settings
+              </a>
+            </div>
+          </div>
+        ) : (
         <div className="p-6 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-sm space-y-6">
           <form onSubmit={handleSave} className="space-y-6">
-            {/* Enable switch */}
-            <div className="flex items-start justify-between pb-6 border-b border-gray-200 dark:border-dark-border">
-              <div>
-                <label className="text-sm font-bold text-gray-900 dark:text-white block">
-                  Enable ProGit Pages
-                </label>
-                <p className="text-xs text-gray-500 dark:text-dark-muted mt-0.5">
-                  Publish static content from a branch in this repository.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={enablePages}
-                onChange={(e) => setEnablePages(e.target.checked)}
-                className="w-5 h-5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 mt-1 cursor-pointer"
-              />
-            </div>
-
-            {enablePages && (
               <div className="space-y-5">
                 <h3 className="text-xs font-bold uppercase text-gray-700 dark:text-dark-text tracking-wider">
                   Build and Deployment Source
@@ -342,24 +362,16 @@ export const PagesSettings: React.FC<PagesSettingsProps> = ({ owner, repo: repoN
                       <GitBranch className="w-3.5 h-3.5 mr-1 text-emerald-600" />
                       Source Branch
                     </label>
-                    <select
+                    <ThemedSelect
                       value={pagesBranch}
-                      onChange={(e) => setPagesBranch(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                      {branches.length > 0 ? (
-                        branches.map((b) => (
-                          <option key={b} value={b}>
-                            {b}
-                          </option>
-                        ))
-                      ) : (
-                        <>
-                          <option value="gh-pages">gh-pages</option>
-                          <option value="main">main</option>
-                        </>
-                      )}
-                    </select>
+                      onChange={setPagesBranch}
+                      ariaLabel="Pages Source Branch"
+                      buttonClassName="w-full py-2 font-mono bg-white dark:bg-dark-bg"
+                      options={(branches.length > 0 ? branches : ['gh-pages', 'main']).map(b => ({
+                        value: b,
+                        label: b,
+                      }))}
+                    />
                   </div>
 
                   {/* Folder selector */}
@@ -368,14 +380,16 @@ export const PagesSettings: React.FC<PagesSettingsProps> = ({ owner, repo: repoN
                       <Folder className="w-3.5 h-3.5 mr-1 text-emerald-600" />
                       Source Folder
                     </label>
-                    <select
+                    <ThemedSelect
                       value={pagesFolder}
-                      onChange={(e) => setPagesFolder(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                      <option value="/">/ (root)</option>
-                      <option value="/docs">/docs</option>
-                    </select>
+                      onChange={setPagesFolder}
+                      ariaLabel="Pages Source Folder"
+                      buttonClassName="w-full py-2 bg-white dark:bg-dark-bg"
+                      options={[
+                        { value: '/', label: '/ (root)' },
+                        { value: '/docs', label: '/docs' },
+                      ]}
+                    />
                   </div>
                 </div>
 
@@ -389,7 +403,6 @@ export const PagesSettings: React.FC<PagesSettingsProps> = ({ owner, repo: repoN
                   </p>
                 </div>
               </div>
-            )}
 
             <div className="flex justify-end pt-3 border-t border-gray-200 dark:border-dark-border">
               <button
@@ -402,6 +415,7 @@ export const PagesSettings: React.FC<PagesSettingsProps> = ({ owner, repo: repoN
             </div>
           </form>
         </div>
+        )}
 
         {/* Feature Highlights */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

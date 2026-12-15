@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { ShieldAlert, ShieldCheck, Clock, Sparkles, Trash2 } from 'lucide-react';
 import { CopyButton, ToolError } from '../components/ToolUI';
+import { hmacVerifyBytes } from '../lib/hash';
 
 // Unsigned sample JWT (not a secret — purely illustrative test payload with alg HS256)
 const SAMPLE_JWT =
@@ -75,21 +76,10 @@ export const JwtTool: React.FC = () => {
         return;
       }
       try {
-        const key = await window.crypto.subtle.importKey(
-          'raw',
-          new TextEncoder().encode(secret),
-          { name: 'HMAC', hash: hashAlg },
-          false,
-          ['verify']
-        );
+        const keyBytes = new TextEncoder().encode(secret);
         const sigBytes = base64UrlToBytes(decoded.signature);
         const dataBytes = new TextEncoder().encode(decoded.signingInput);
-        const ok = await window.crypto.subtle.verify(
-          'HMAC',
-          key,
-          sigBytes.buffer.slice(sigBytes.byteOffset, sigBytes.byteOffset + sigBytes.byteLength) as ArrayBuffer,
-          dataBytes
-        );
+        const ok = await hmacVerifyBytes(hashAlg, keyBytes, sigBytes, dataBytes);
         if (!cancelled) setSigValid(ok ? 'valid' : 'invalid');
       } catch {
         if (!cancelled) setSigValid('invalid');

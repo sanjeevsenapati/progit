@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, Repository, User } from '../lib/api';
 import { navigate } from '../lib/router';
 import { RepoNav } from '../components/RepoNav';
+import { ThemedSelect } from '../components/ThemedSelect';
 import { CircleDot, AlertCircle } from 'lucide-react';
 
 interface NewIssueProps {
@@ -92,18 +93,19 @@ export const NewIssue: React.FC<NewIssueProps> = ({ owner, repo: repoName }) => 
             <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1 uppercase tracking-wider">
               Assignee (Collaborator)
             </label>
-            <select
+            <ThemedSelect
               value={assignee}
-              onChange={e => setAssignee(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg bg-white dark:bg-dark-surface border border-gray-300 dark:border-dark-border text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
-            >
-              <option value="">No assignee (unassigned)</option>
-              {assignees.map(dev => (
-                <option key={dev.id} value={dev.username}>
-                  {dev.full_name ? `${dev.full_name} (@${dev.username})` : `@${dev.username}`}
-                </option>
-              ))}
-            </select>
+              onChange={setAssignee}
+              ariaLabel="Issue Assignee"
+              buttonClassName="w-full py-2 text-sm bg-white dark:bg-dark-surface"
+              options={[
+                { value: '', label: 'No assignee (unassigned)' },
+                ...assignees.map(dev => ({
+                  value: dev.username,
+                  label: dev.full_name ? `${dev.full_name} (@${dev.username})` : `@${dev.username}`,
+                })),
+              ]}
+            />
             <p className="text-[11px] text-gray-400 mt-1">
               Only repository owner and authorized collaborators can be assigned.
             </p>

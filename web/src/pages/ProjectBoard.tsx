@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, Repository, Project, ProjectColumn, ProjectCard, Issue } from '../lib/api';
 import { navigate } from '../lib/router';
 import { RepoNav } from '../components/RepoNav';
+import { ThemedSelect } from '../components/ThemedSelect';
 import { showToast, showModalConfirm } from '../components/ModalDialog';
 import { 
   Kanban, 
@@ -72,6 +73,10 @@ export const ProjectBoard: React.FC<ProjectBoardProps> = ({ owner, repo: repoNam
       const r = await api.getRepo(owner, repoName);
       setRepoData(r.repository);
       setCanWrite(Boolean(r.can_write || r.permissions?.write));
+      if (r.repository.enable_projects === false) {
+        setProject(null);
+        return;
+      }
 
       const p = await api.getProject(owner, repoName, projectId);
       setProject(p);
@@ -286,7 +291,38 @@ export const ProjectBoard: React.FC<ProjectBoardProps> = ({ owner, repo: repoNam
     );
   }
 
-  if (!repoData || !project) {
+  if (!repoData) {
+    return <div className="py-20 text-center text-sm">Repository not found</div>;
+  }
+
+  if (repoData.enable_projects === false) {
+    return (
+      <div>
+        <RepoNav repo={repoData} activeTab="projects" />
+        <div className="max-w-xl mx-auto px-4 sm:px-6 py-16">
+          <div className="p-8 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-center space-y-3 shadow-sm">
+            <Kanban className="w-10 h-10 text-gray-400 mx-auto" />
+            <h2 className="text-base font-bold text-gray-900 dark:text-white">
+              Projects Disabled for {owner}/{repoName}
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-dark-muted max-w-md mx-auto">
+              Project boards are currently disabled in Repository Settings &rarr; Features. Re-enable Projects there to view this Kanban board.
+            </p>
+            <div className="pt-2">
+              <a
+                href={`/${owner}/${repoName}/settings?section=features`}
+                className="inline-flex items-center px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-colors"
+              >
+                Open Repository Settings
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!project) {
     return <div className="py-20 text-center text-sm">Project not found</div>;
   }
 
@@ -523,18 +559,15 @@ export const ProjectBoard: React.FC<ProjectBoardProps> = ({ owner, repo: repoNam
 
                               {/* Quick Move Dropdown */}
                               {columns.length > 2 && (
-                                <select
-                                  value={col.id}
-                                  onChange={(e) => handleMoveCard(card.id, Number(e.target.value))}
-                                  className="text-[10px] px-1 py-0.5 bg-gray-50 dark:bg-dark-hover border border-gray-200 dark:border-dark-border rounded text-gray-600 dark:text-dark-text focus:outline-none"
+                                <ThemedSelect
+                                  value={String(col.id)}
+                                  onChange={v => handleMoveCard(card.id, Number(v))}
+                                  ariaLabel="Quick jump column"
                                   title="Quick jump column"
-                                >
-                                  {columns.map(c => (
-                                    <option key={c.id} value={c.id}>
-                                      {c.title}
-                                    </option>
-                                  ))}
-                                </select>
+                                  menuWidthClass="min-w-[9rem]"
+                                  buttonClassName="text-[10px] px-1.5 py-0.5 bg-gray-50 dark:bg-dark-hover text-gray-600 dark:text-dark-text"
+                                  options={columns.map(c => ({ value: String(c.id), label: c.title }))}
+                                />
                               )}
 
                               {colIdx < columns.length - 1 && (
@@ -692,19 +725,19 @@ export const ProjectBoard: React.FC<ProjectBoardProps> = ({ owner, repo: repoNam
                       No open issues found in this repository.
                     </p>
                   ) : (
-                    <select
-                      required
-                      value={selectedIssueId || ''}
-                      onChange={(e) => setSelectedIssueId(Number(e.target.value))}
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                      <option value="">-- Choose an issue --</option>
-                      {issues.map((iss) => (
-                        <option key={iss.id} value={iss.id}>
-                          #{iss.index_number} {iss.title}
-                        </option>
-                      ))}
-                    </select>
+                    <ThemedSelect
+                      value={selectedIssueId ? String(selectedIssueId) : ''}
+                      onChange={v => setSelectedIssueId(v ? Number(v) : null)}
+                      ariaLabel="Select Open Issue"
+                      buttonClassName="w-full py-2 font-normal bg-white dark:bg-dark-bg"
+                      options={[
+                        { value: '', label: '-- Choose an issue --' },
+                        ...issues.map(iss => ({
+                          value: String(iss.id),
+                          label: `#${iss.index_number} ${iss.title}`,
+                        })),
+                      ]}
+                    />
                   )}
                 </div>
               )}

@@ -8,6 +8,8 @@ export interface PlatformFeatures {
   toolboxDnsEnabled: boolean;
   registryEnabled: boolean;
   artifactoryEnabled: boolean;
+  pagesEnabled: boolean;
+  formsEnabled: boolean;
 }
 
 const DEFAULT_FEATURES: PlatformFeatures = {
@@ -17,6 +19,8 @@ const DEFAULT_FEATURES: PlatformFeatures = {
   toolboxDnsEnabled: true,
   registryEnabled: true,
   artifactoryEnabled: true,
+  pagesEnabled: true,
+  formsEnabled: true,
 };
 
 export function usePlatformFeatures(): PlatformFeatures {
@@ -33,6 +37,8 @@ export function usePlatformFeatures(): PlatformFeatures {
           toolboxDnsEnabled: res.toolbox_dns_enabled !== false,
           registryEnabled: res.registry_enabled !== false,
           artifactoryEnabled: res.artifactory_enabled !== false,
+          pagesEnabled: res.pages_enabled !== false,
+          formsEnabled: res.forms_enabled !== false,
         });
       })
       .catch(() => {

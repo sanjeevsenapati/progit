@@ -971,6 +971,41 @@ jobs:
 `,
 		},
 		{
+			ID:          "secret-scan",
+			Name:        "Security & Secret Leak Scan (Preconfigured)",
+			Category:    "Security",
+			Description: "Scans commits and files for plaintext passwords, private keys, API tokens, JWTs, and DB URLs before code merges.",
+			Filename:    ".progit/workflows/security-scan.yml",
+			Content: `name: Security & Secret Leak Scan
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  secret-leak-check:
+    name: Secret & Plaintext Password Scan
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Scan source code for secrets and password leaks
+        uses: progit/secret-scan@v1
+        with:
+          path: .
+          min_severity: medium
+          fail_on_findings: "true"
+          ignore_placeholders: "true"
+          report_path: dist/secret-scan-report.txt
+      - name: Upload redacted scan report
+        uses: actions/upload-artifact@v4
+        with:
+          name: secret-scan-report
+          path: dist/secret-scan-report.txt
+`,
+		},
+		{
 			ID:          "maven-artifactory",
 			Name:        "Java Maven Build & Publish to ProGit Artifactory",
 			Category:    "Packages",

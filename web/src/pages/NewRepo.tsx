@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { api, Organization } from '../lib/api';
 import { useAuth } from '../lib/theme';
 import { navigate } from '../lib/router';
-import { GitBranch, Lock, Globe, AlertCircle, Building2 } from 'lucide-react';
+import { ThemedSelect } from '../components/ThemedSelect';
+import { ToggleSwitch } from '../components/ToggleSwitch';
+import { GitBranch, Lock, Globe, AlertCircle, Building2, ShieldCheck, BookOpen, Package, Kanban, PlayCircle } from 'lucide-react';
 
 export const NewRepo: React.FC = () => {
   const { user } = useAuth();
@@ -14,6 +16,15 @@ export const NewRepo: React.FC = () => {
   const [instanceDefaultBranch, setInstanceDefaultBranch] = useState('main');
   const [isPrivate, setIsPrivate] = useState(false);
   const [autoInit, setAutoInit] = useState(true);
+  const [secretScanEnabled, setSecretScanEnabled] = useState(true);
+  const [secretScanSeverity, setSecretScanSeverity] = useState<'medium' | 'high' | 'critical'>('medium');
+  const [secretScanBlock, setSecretScanBlock] = useState(true);
+  const [autoSetupScan, setAutoSetupScan] = useState(false);
+  const [enableWiki, setEnableWiki] = useState(true);
+  const [enablePages, setEnablePages] = useState(true);
+  const [enablePackages, setEnablePackages] = useState(true);
+  const [enableProjects, setEnableProjects] = useState(true);
+  const [enableActions, setEnableActions] = useState(true);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -55,6 +66,15 @@ export const NewRepo: React.FC = () => {
         private: isPrivate,
         auto_init: autoInit,
         default_branch: defaultBranch.trim() || undefined,
+        secret_scan_enabled: secretScanEnabled,
+        secret_scan_severity: secretScanSeverity,
+        secret_scan_block: secretScanBlock,
+        auto_setup_scan: autoInit && secretScanEnabled ? autoSetupScan : false,
+        enable_wiki: enableWiki,
+        enable_pages: enablePages,
+        enable_packages: enablePackages,
+        enable_projects: enableProjects,
+        enable_actions: enableActions,
       });
       navigate(`/${repo.owner_name}/${repo.name}`);
     } catch (err: any) {
@@ -100,18 +120,16 @@ export const NewRepo: React.FC = () => {
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             {/* Owner Dropdown */}
             <div className="sm:w-56">
-              <select
+              <ThemedSelect
                 value={selectedOwner}
-                onChange={(e) => setSelectedOwner(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-gray-50 dark:bg-dark-hover border border-gray-300 dark:border-dark-border text-sm font-semibold text-gray-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >
-                {user && <option value={user.username}>{user.username} (personal)</option>}
-                {orgs.map((o) => (
-                  <option key={o.id} value={o.name}>
-                    {o.name} (organization)
-                  </option>
-                ))}
-              </select>
+                onChange={setSelectedOwner}
+                ariaLabel="Repository Owner"
+                buttonClassName="w-full py-2 text-sm bg-gray-50 dark:bg-dark-hover"
+                options={[
+                  ...(user ? [{ value: user.username, label: `${user.username} (personal)` }] : []),
+                  ...orgs.map(o => ({ value: o.name, label: `${o.name} (organization)` })),
+                ]}
+              />
             </div>
 
             <span className="hidden sm:inline text-gray-400 dark:text-dark-muted font-bold text-base">/</span>
@@ -221,6 +239,178 @@ export const NewRepo: React.FC = () => {
           <p className="text-xs text-gray-500 dark:text-dark-muted ml-6 mt-0.5">
             Allows you to immediately clone the repository to your computer.
           </p>
+        </div>
+
+        {/* Secret & Leak Scan Policy */}
+        <div className="pt-4 border-t border-gray-200 dark:border-dark-border space-y-3">
+          <div className="flex items-center justify-between">
+            <label className="flex items-center space-x-2 text-xs font-semibold text-gray-700 dark:text-dark-text uppercase tracking-wider">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span>Secret &amp; Leak Scan Policy</span>
+            </label>
+            <label className="inline-flex items-center space-x-2 cursor-pointer text-xs font-semibold text-gray-700 dark:text-dark-text">
+              <ToggleSwitch
+                checked={secretScanEnabled}
+                onChange={setSecretScanEnabled}
+                ariaLabel="Enable Secret & Leak Scan"
+              />
+              <span>{secretScanEnabled ? 'Enabled' : 'Disabled'}</span>
+            </label>
+          </div>
+
+          {secretScanEnabled ? (
+            <div className="p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/70 dark:bg-dark-surface/80 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">
+                    Minimum Severity Threshold
+                  </label>
+                  <ThemedSelect
+                    value={secretScanSeverity}
+                    onChange={v => setSecretScanSeverity(v as 'medium' | 'high' | 'critical')}
+                    ariaLabel="Minimum Severity Threshold"
+                    buttonClassName="w-full py-2 font-normal bg-white dark:bg-dark-bg"
+                    options={[
+                      { value: 'medium', label: 'Medium — Plain passwords, API keys & all leaks' },
+                      { value: 'high', label: 'High — Tokens, JWTs, DB URIs & private keys' },
+                      { value: 'critical', label: 'Critical — Cloud keys, PATs & private keys only' },
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">
+                    Pipeline Action on Findings
+                  </label>
+                  <ThemedSelect
+                    value={secretScanBlock ? 'block' : 'warn'}
+                    onChange={v => setSecretScanBlock(v === 'block')}
+                    ariaLabel="Pipeline Action on Findings"
+                    buttonClassName="w-full py-2 font-normal bg-white dark:bg-dark-bg"
+                    options={[
+                      { value: 'block', label: 'Block / Fail Pipeline on Leak' },
+                      { value: 'warn', label: 'Warn Only (Allow Build to Pass)' },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              {autoInit && (
+                <label className="flex items-center space-x-2.5 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={autoSetupScan}
+                    onChange={e => setAutoSetupScan(e.target.checked)}
+                    className="rounded text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span className="text-xs text-gray-700 dark:text-dark-text">
+                    Preconfigure <code className="font-mono">.progit/workflows/security-scan.yml</code> on initial commit
+                  </span>
+                </label>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-gray-500 dark:text-dark-muted">
+              Secret &amp; leak checks in ProGit Actions will be skipped for this repository until re-enabled in Repository Settings.
+            </p>
+          )}
+        </div>
+
+        {/* Repository Features (Projects, Wiki, Packages, Pages) */}
+        <div className="pt-4 border-t border-gray-200 dark:border-dark-border space-y-3">
+          <div className="flex items-center justify-between">
+            <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text uppercase tracking-wider">
+              Repository Features
+            </label>
+            <span className="text-[11px] text-gray-400 dark:text-dark-muted">
+              All enabled by default — uncheck any you do not need
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface cursor-pointer hover:border-emerald-500 transition-colors">
+              <div>
+                <div className="flex items-center space-x-1.5 text-xs font-semibold text-gray-900 dark:text-white">
+                  <Kanban className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Projects</span>
+                </div>
+                <p className="text-[11px] text-gray-500 dark:text-dark-muted mt-0.5">
+                  Kanban boards &amp; sprint tracking
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={enableProjects}
+                onChange={setEnableProjects}
+                ariaLabel="Enable Projects"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface cursor-pointer hover:border-emerald-500 transition-colors">
+              <div>
+                <div className="flex items-center space-x-1.5 text-xs font-semibold text-gray-900 dark:text-white">
+                  <BookOpen className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Wikis</span>
+                </div>
+                <p className="text-[11px] text-gray-500 dark:text-dark-muted mt-0.5">
+                  Git-backed repo documentation
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={enableWiki}
+                onChange={setEnableWiki}
+                ariaLabel="Enable Wikis"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface cursor-pointer hover:border-emerald-500 transition-colors">
+              <div>
+                <div className="flex items-center space-x-1.5 text-xs font-semibold text-gray-900 dark:text-white">
+                  <Package className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Packages</span>
+                </div>
+                <p className="text-[11px] text-gray-500 dark:text-dark-muted mt-0.5">
+                  Container Registry &amp; Artifactory tab
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={enablePackages}
+                onChange={setEnablePackages}
+                ariaLabel="Enable Packages"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface cursor-pointer hover:border-emerald-500 transition-colors">
+              <div>
+                <div className="flex items-center space-x-1.5 text-xs font-semibold text-gray-900 dark:text-white">
+                  <PlayCircle className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>ProGit Actions</span>
+                </div>
+                <p className="text-[11px] text-gray-500 dark:text-dark-muted mt-0.5">
+                  CI/CD builds, tests &amp; deploy pipelines
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={enableActions}
+                onChange={setEnableActions}
+                ariaLabel="Enable ProGit Actions"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface cursor-pointer hover:border-emerald-500 transition-colors">
+              <div>
+                <div className="flex items-center space-x-1.5 text-xs font-semibold text-gray-900 dark:text-white">
+                  <Globe className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>ProGit Pages</span>
+                </div>
+                <p className="text-[11px] text-gray-500 dark:text-dark-muted mt-0.5">
+                  Static site hosting from branch
+                </p>
+              </div>
+              <ToggleSwitch
+                checked={enablePages}
+                onChange={setEnablePages}
+                ariaLabel="Enable ProGit Pages"
+              />
+            </label>
+          </div>
         </div>
 
         <div className="pt-4 border-t border-gray-200 dark:border-dark-border">

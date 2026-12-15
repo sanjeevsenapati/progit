@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ThemedSelect } from '../components/ThemedSelect';
 import {
   Package,
   Copy,
@@ -277,6 +278,16 @@ export const Packages: React.FC<PackagesProps> = ({ owner, repo: repoName, embed
             Both OCI Container Registry and Artifactory are disabled by the site administrator. Enable them under Administration &rarr; Configuration.
           </p>
         </div>
+      ) : owner && repoName && repoData && repoData.enable_packages === false ? (
+        <div className="p-10 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-center space-y-2">
+          <Package className="w-9 h-9 text-gray-400 mx-auto" />
+          <div className="text-sm font-bold text-gray-900 dark:text-white">
+            Packages Disabled for {owner}/{repoName}
+          </div>
+          <p className="text-xs text-gray-500 dark:text-dark-muted max-w-md mx-auto">
+            The Packages &amp; Registry tab is disabled in Repository Settings &rarr; Features. Re-enable it there to view repository packages.
+          </p>
+        </div>
       ) : activeRegistryTab === 'artifacts' && artifactoryEnabled ? (
         <ArtifactPackagesPanel owner={owner} repo={repoName} registryHost={registryHost} />
       ) : (
@@ -489,15 +500,14 @@ export const Packages: React.FC<PackagesProps> = ({ owner, repo: repoName, embed
                     </div>
                     <div className="flex items-center space-x-2">
                       {detailTags.length > 0 && (
-                        <select
+                        <ThemedSelect
                           value={activeTagName}
-                          onChange={e => setSelectedTag(e.target.value)}
-                          className="px-2 py-1 text-xs font-mono rounded-md border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface text-gray-800 dark:text-white"
-                        >
-                          {detailTags.map(t => (
-                            <option key={t.id} value={t.tag}>:{t.tag}</option>
-                          ))}
-                        </select>
+                          onChange={setSelectedTag}
+                          ariaLabel="Select Image Tag"
+                          menuWidthClass="min-w-[8rem]"
+                          buttonClassName="py-1 font-mono bg-white dark:bg-dark-surface"
+                          options={detailTags.map(t => ({ value: t.tag, label: `:${t.tag}` }))}
+                        />
                       )}
                       <div className="inline-flex rounded-md border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface p-0.5 text-[11px]">
                         {(['docker', 'podman'] as const).map(tool => (

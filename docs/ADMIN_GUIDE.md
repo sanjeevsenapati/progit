@@ -371,25 +371,27 @@ PROGIT_ENABLE_TOOLBOX_DNS="true"
 - **Bounded DNS Resolution**: `GET /api/v1/toolbox/dns` requires authentication, restricts queries to `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `PTR`, or `ALL`, validates RFC hostnames/IPs, enforces a per-user/IP `30 req/min` rate limit, bounds concurrent server lookups with an `8`-slot semaphore, and cancels resolvers after `3s`.
 - **Reserved Route Namespace**: `toolbox` is reserved alongside system account names (`explore`, `admin`, `settings`, `messages`, etc.) to prevent owner/route collisions.
 
-### 6.4 Container Registry & Artifactory Feature Toggles (`ENABLE_REGISTRY`, `ENABLE_ARTIFACTORY`)
-Starting in ProGit `v3.8.0`, both the built-in OCI Container Registry (`/v2/`) and the Native Artifactory (`/api/v1/packages/...`) can be independently enabled or disabled during **initial installation** (`/install`), via **`conf/app.ini`**, via **environment variables**, or live inside **Admin &rarr; Configuration**.
+### 6.4 Container Registry, Artifactory & ProGit Forms Toggles (`ENABLE_REGISTRY`, `ENABLE_ARTIFACTORY`, `ENABLE_FORMS`)
+Both the built-in OCI Container Registry (`/v2/`), the Native Artifactory (`/api/v1/packages/...`), and **ProGit Forms** (`/forms`, `/f/...`) can be independently enabled or disabled during **initial installation** (`/install`), via **`conf/app.ini`**, via **environment variables**, or live inside **Admin &rarr; Configuration**.
 
 **Configuration in `conf/app.ini`:**
 ```ini
 [features]
 ENABLE_REGISTRY = true      ; Enables /v2/ OCI Container Registry & /registry UI
 ENABLE_ARTIFACTORY = true   ; Enables /api/v1/packages/* Artifactory & /packages UI
+ENABLE_FORMS = true         ; Enables ProGit Forms designer, /f/* submissions & Data View
 ```
 
 **Environment Variables:**
 ```bash
 PROGIT_ENABLE_REGISTRY="true"
 PROGIT_ENABLE_ARTIFACTORY="true"
+PROGIT_ENABLE_FORMS="true"
 ```
 
 **Enforcement Behavior:**
-- **Feature Discovery (`GET /api/v1/features`)**: Publishes live capability flags (`registry_enabled`, `artifactory_enabled`) consumed by the web UI navigation (`Navbar`, `RepoNav`) to dynamically hide disabled subsystems.
-- **API & Protocol Gating**: When disabled, `/api/v1/registry/*`, `/api/v1/admin/registry/gc`, `/v2/*`, `/api/v1/packages/*`, `/api/v1/artifacts/*`, and `/api/v1/admin/packages/gc` are cleanly blocked rather than exposing orphaned storage or routes.
+- **Feature Discovery (`GET /api/v1/features`)**: Publishes live capability flags (`registry_enabled`, `artifactory_enabled`, `forms_enabled`) consumed by the web UI navigation (`Navbar`, `RepoNav`) to dynamically hide disabled subsystems.
+- **API & Protocol Gating**: When disabled, `/api/v1/registry/*`, `/api/v1/admin/registry/gc`, `/v2/*`, `/api/v1/packages/*`, `/api/v1/artifacts/*`, `/api/v1/admin/packages/gc`, and `/api/v1/forms*` are cleanly blocked rather than exposing orphaned storage or routes.
 
 ---
 

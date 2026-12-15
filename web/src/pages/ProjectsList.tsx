@@ -40,6 +40,10 @@ export const ProjectsList: React.FC<ProjectsListProps> = ({ owner, repo: repoNam
         const r = await api.getRepo(owner, repoName);
         setRepoData(r.repository);
         setCanWrite(Boolean(r.can_write || r.permissions?.write));
+        if (r.repository.enable_projects === false) {
+          setProjects([]);
+          return;
+        }
 
         const list = await api.listProjects(owner, repoName);
         setProjects(list || []);
@@ -114,6 +118,33 @@ export const ProjectsList: React.FC<ProjectsListProps> = ({ owner, repo: repoNam
 
   if (!repoData) {
     return <div className="py-20 text-center text-sm">Repository not found</div>;
+  }
+
+  if (repoData.enable_projects === false) {
+    return (
+      <div>
+        <RepoNav repo={repoData} activeTab="projects" />
+        <div className="max-w-xl mx-auto px-4 sm:px-6 py-16">
+          <div className="p-8 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-center space-y-3 shadow-sm">
+            <Kanban className="w-10 h-10 text-gray-400 mx-auto" />
+            <h2 className="text-base font-bold text-gray-900 dark:text-white">
+              Projects Disabled for {owner}/{repoName}
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-dark-muted max-w-md mx-auto">
+              Project boards are currently disabled in Repository Settings &rarr; Features. Re-enable Projects there to create and view Kanban boards.
+            </p>
+            <div className="pt-2">
+              <a
+                href={`/${owner}/${repoName}/settings?section=features`}
+                className="inline-flex items-center px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-colors"
+              >
+                Open Repository Settings
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
