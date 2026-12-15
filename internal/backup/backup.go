@@ -101,7 +101,7 @@ var (
 	schedMu    sync.Mutex
 	schedStop  context.CancelFunc
 	schedWg    sync.WaitGroup
-	appVersion = "3.8.0"
+	appVersion = "4.0.0"
 )
 
 // SetVersion records the running binary version string for backup manifests.

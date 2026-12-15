@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] - 2026-12-16
+## [4.0.0] - 2026-12-16
 
 ### Added
 - **ProGit Forms (Youform-Inspired Conversational Runner, Git Storage & Full-Width Data View)**:
