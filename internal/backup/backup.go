@@ -17,7 +17,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"progit.io/progit/internal/config"
@@ -163,23 +162,18 @@ func dirStats(root string) (totalBytes int64, fileCount int64) {
 	return totalBytes, fileCount
 }
 
-func fsSpace(path string) (totalBytes, freeBytes int64) {
+func resolveExistingDir(path string) string {
 	target := path
 	for {
 		if _, err := os.Stat(target); err == nil {
-			break
+			return target
 		}
 		parent := filepath.Dir(target)
 		if parent == target {
-			break
+			return target
 		}
 		target = parent
 	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(target, &st); err != nil {
-		return 0, 0
-	}
-	return int64(st.Blocks) * int64(st.Bsize), int64(st.Bavail) * int64(st.Bsize)
 }
 
 // LoadSchedule returns the current scheduled backup policy (safe defaults if absent).
