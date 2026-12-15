@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1759,6 +1760,14 @@ type UploadedFile struct {
 
 // SaveFile creates or updates a file directly in the repository and commits it.
 func SaveFile(repoPath, branch, filePath, content, authorName, authorEmail, message, newBranch string) (string, string, error) {
+	return SaveFiles(repoPath, branch, map[string]string{filePath: content}, authorName, authorEmail, message, newBranch)
+}
+
+// SaveFiles creates or updates one or more files directly in a repository and commits them atomically.
+func SaveFiles(repoPath, branch string, files map[string]string, authorName, authorEmail, message, newBranch string) (string, string, error) {
+	if len(files) == 0 {
+		return "", "", fmt.Errorf("at least one file is required")
+	}
 	if abs, err := filepath.Abs(repoPath); err == nil {
 		repoPath = abs
 	}
@@ -1773,10 +1782,17 @@ func SaveFile(repoPath, branch, filePath, content, authorName, authorEmail, mess
 		targetBranch = newBranch
 	}
 
-	cleanFilePath, err := ValidateRepoPath(filePath)
-	if err != nil {
-		return "", "", err
+	cleanPaths := make([]string, 0, len(files))
+	validated := make(map[string]string, len(files))
+	for fp, content := range files {
+		cleanFilePath, err := ValidateRepoPath(fp)
+		if err != nil {
+			return "", "", err
+		}
+		cleanPaths = append(cleanPaths, cleanFilePath)
+		validated[cleanFilePath] = content
 	}
+	sort.Strings(cleanPaths)
 
 	tempDir, err := os.MkdirTemp("", "progit-file-edit-*")
 	if err != nil {
@@ -1809,22 +1825,25 @@ func SaveFile(repoPath, branch, filePath, content, authorName, authorEmail, mess
 		}
 	}
 
-	destPath := filepath.Join(tempDir, filepath.FromSlash(cleanFilePath))
 	cleanTemp := filepath.Clean(tempDir)
-	cleanDest := filepath.Clean(destPath)
-	if !strings.HasPrefix(cleanDest, cleanTemp+string(filepath.Separator)) {
-		return "", "", fmt.Errorf("file path escapes repository boundary")
+	addArgs := []string{"add", "--"}
+	for _, cleanFilePath := range cleanPaths {
+		relSlash := filepath.FromSlash(cleanFilePath)
+		destPath := filepath.Join(tempDir, relSlash)
+		cleanDest := filepath.Clean(destPath)
+		if !strings.HasPrefix(cleanDest, cleanTemp+string(filepath.Separator)) {
+			return "", "", fmt.Errorf("file path escapes repository boundary")
+		}
+		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
+			return "", "", fmt.Errorf("create directory failed: %w", err)
+		}
+		if err := os.WriteFile(destPath, []byte(validated[cleanFilePath]), 0644); err != nil {
+			return "", "", fmt.Errorf("write file failed: %w", err)
+		}
+		addArgs = append(addArgs, relSlash)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
-		return "", "", fmt.Errorf("create directory failed: %w", err)
-	}
-
-	if err := os.WriteFile(destPath, []byte(content), 0644); err != nil {
-		return "", "", fmt.Errorf("write file failed: %w", err)
-	}
-
-	if _, err := RunGit(tempDir, "add", "--", filepath.FromSlash(cleanFilePath)); err != nil {
+	if _, err := RunGit(tempDir, addArgs...); err != nil {
 		return "", "", fmt.Errorf("git add failed: %w", err)
 	}
 
@@ -1836,7 +1855,7 @@ func SaveFile(repoPath, branch, filePath, content, authorName, authorEmail, mess
 	}
 
 	if message == "" {
-		message = fmt.Sprintf("Update %s", cleanFilePath)
+		message = fmt.Sprintf("Update %s", cleanPaths[0])
 	}
 	if authorName == "" {
 		authorName = "ProGit"

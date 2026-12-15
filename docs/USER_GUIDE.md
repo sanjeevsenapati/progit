@@ -657,6 +657,30 @@ curl -s -X POST "http://localhost:3000/api/v1/repos/localtester/orders-app/relea
 ```
 - When merging a Pull Request, clicking **Delete branch** persistently records branch removal so page reloads accurately show **Branch deleted**.
 
+### 10.5 ProGit Forms (Conversational Forms, Private Git Storage & Full-Width Data Tables)
+ProGit includes a built-in online form designer and submission platform accessible from the top navigation bar at `/forms`:
+
+![ProGit Forms Modern Conversational Runner](/assets/images/progit-forms-runner.jpg)
+
+![ProGit Forms Designer & Live Theme Gallery](/assets/images/progit-forms-builder.jpg)
+
+- **Youform-Inspired Conversational & Classic Modes**:
+  - Public form URLs (`/f/<owner>/<slug>`) open on a distraction-free viewport with animated progress tracking, an optional **Welcome Cover Screen**, one-question-at-a-time navigation (`Enter ↵` to advance, `A`–`Z` / `Y`–`N` keycap shortcuts for multiple-choice and boolean inputs), plus an instant top-bar switcher between **One-by-one** and **All fields** views.
+  - Customize presentation in **Form Designer &rarr; Appearance &amp; Flow Style** across 5 built-in themes (`ProGit Emerald`, `Ocean Indigo`, `Midnight Violet`, `Warm Sunset`, `Minimal Paper`) and preview Desktop vs. Mobile layouts live before sharing.
+- **9 Field Types & Access Governance**: Supports `text`, `textarea`, `email`, `number`, `date`, `select`, `radio`, `checkbox`, and `boolean`, along with `Accepting Responses`, `Require Sign-in`, and `Limit 1 Per User` controls.
+- **Automatic Private Git Repository Storage**: Saving or submitting a form automatically provisions a private `<owner>/progit-forms` repository and atomically commits `forms/<slug>/README.md`, `schema.json`, `responses.csv`, and `responses.jsonl`.
+- **Full-Width Tabular Data View (`/forms/<owner>/<slug>/responses`)**:
+
+![ProGit Forms Full-Width Tabular Data View with Sorting & Column Filters](/assets/images/progit-forms-dataview.jpg)
+
+  - Collapses the sidebar automatically to maximize visible columns alongside a **&larr; Back to Designer** button and quick form switcher.
+  - Click any column header (`#`, `Submitted At`, `User`, or any form field) for type-aware ascending/descending sorting, filter per column from the inline filter bar (`All users`, dropdown choices, text/ID/date substrings), search globally across all columns, toggle column visibility and row density (`Comfort` / `Compact`), inspect rows with **Prev / Next** navigation, or export `?format=csv` / `?format=json`.
+
+### 10.6 Secret & Leak Scanner, Granular Repo Feature Toggles & Toolbox Updates
+- **Built-in Secret & Leak Scanning**: Detect exposed credentials, API keys, and sensitive tokens directly in ProGit Actions pipelines, with per-repository and per-branch protection toggles and severity controls in **Repository Settings**.
+- **Grouped Repository Feature Settings**: Repository **Settings** organizes feature toggles in a left-sidebar layout allowing owners to independently enable or disable **ProGit Actions**, **Wikis**, **Projects**, **Packages &amp; Registry**, and **ProGit Pages** (Pages source branch &amp; folder configuration lives cleanly inside the **Pages** tab).
+- **Dashboard & Toolbox Polish**: Refined the Dashboard with a clean **Top Repositories** view (`Import` + `New` header actions), unified dark/light `ThemedSelect` dropdowns and `ToggleSwitch` controls, and added pure-JS SHA-256 fallback support so **Hash & Checksum Generator** works seamlessly on plain HTTP (`http://localhost:3000`).
+
 
 
 

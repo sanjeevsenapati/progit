@@ -4,6 +4,7 @@ import { Packages } from './Packages';
 import { useAuth } from '../lib/theme';
 import { usePlatformFeatures } from '../lib/useFeatures';
 import { OrgView } from './OrgView';
+import { ThemedSelect } from '../components/ThemedSelect';
 import { showToast } from '../components/ModalDialog';
 import { 
   BookOpen, 
@@ -717,15 +718,18 @@ export const UserProfile: React.FC<UserProfileProps> = ({ username }) => {
                   </div>
 
                   <div className="flex items-center space-x-2">
-                    <select
+                    <ThemedSelect
                       value={repoTypeFilter}
-                      onChange={e => setRepoTypeFilter(e.target.value as any)}
-                      className="px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface text-gray-700 dark:text-dark-text focus:outline-none"
-                    >
-                      <option value="all">Type: All</option>
-                      <option value="public">Public</option>
-                      <option value="private">Private</option>
-                    </select>
+                      onChange={v => setRepoTypeFilter(v as any)}
+                      ariaLabel="Filter Repositories by Visibility"
+                      menuWidthClass="min-w-[8rem]"
+                      buttonClassName="py-1.5 font-normal bg-white dark:bg-dark-surface text-gray-700 dark:text-dark-text"
+                      options={[
+                        { value: 'all', label: 'Type: All' },
+                        { value: 'public', label: 'Public' },
+                        { value: 'private', label: 'Private' },
+                      ]}
+                    />
 
                     {isOwner && (
                       <a

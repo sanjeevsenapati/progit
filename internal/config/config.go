@@ -28,6 +28,8 @@ type FeaturesConfig struct {
 	EnableToolboxDNS  bool
 	EnableRegistry    bool
 	EnableArtifactory bool
+	EnablePages       bool
+	EnableForms       bool
 }
 
 // OIDCConfig holds OpenID Connect and OAuth2 Single Sign-On parameters.
@@ -176,6 +178,8 @@ func DefaultConfig() *Config {
 			EnableToolboxDNS:  true,
 			EnableRegistry:    true,
 			EnableArtifactory: true,
+			EnablePages:       true,
+			EnableForms:       true,
 		},
 	}
 }
@@ -364,6 +368,16 @@ func Load(configPath string) (*Config, error) {
 		cfg.Features.EnableArtifactory = strings.ToLower(val) == "true" || val == "1"
 	} else if val := os.Getenv("PROGIT_FEATURES_ENABLE_ARTIFACTORY"); val != "" {
 		cfg.Features.EnableArtifactory = strings.ToLower(val) == "true" || val == "1"
+	}
+	if val := os.Getenv("PROGIT_ENABLE_PAGES"); val != "" {
+		cfg.Features.EnablePages = strings.ToLower(val) == "true" || val == "1"
+	} else if val := os.Getenv("PROGIT_FEATURES_ENABLE_PAGES"); val != "" {
+		cfg.Features.EnablePages = strings.ToLower(val) == "true" || val == "1"
+	}
+	if val := os.Getenv("PROGIT_ENABLE_FORMS"); val != "" {
+		cfg.Features.EnableForms = strings.ToLower(val) == "true" || val == "1"
+	} else if val := os.Getenv("PROGIT_FEATURES_ENABLE_FORMS"); val != "" {
+		cfg.Features.EnableForms = strings.ToLower(val) == "true" || val == "1"
 	}
 
 	if val := os.Getenv("PROGIT_DEFAULT_BRANCH"); val != "" {
@@ -598,6 +612,10 @@ func parseINIFile(path string, cfg *Config) error {
 				cfg.Features.EnableRegistry = val == "true" || val == "1"
 			case "ENABLE_ARTIFACTORY", "ARTIFACTORY_ENABLED":
 				cfg.Features.EnableArtifactory = val == "true" || val == "1"
+			case "ENABLE_PAGES", "PAGES_ENABLED":
+				cfg.Features.EnablePages = val == "true" || val == "1"
+			case "ENABLE_FORMS", "FORMS_ENABLED":
+				cfg.Features.EnableForms = val == "true" || val == "1"
 			}
 		}
 	}
@@ -685,7 +703,9 @@ func Save(configPath string, cfg *Config) error {
 	sb.WriteString(fmt.Sprintf("ENABLE_TOOLBOX = %v\n", cfg.Features.EnableToolbox))
 	sb.WriteString(fmt.Sprintf("ENABLE_TOOLBOX_DNS = %v\n", cfg.Features.EnableToolboxDNS))
 	sb.WriteString(fmt.Sprintf("ENABLE_REGISTRY = %v\n", cfg.Features.EnableRegistry))
-	sb.WriteString(fmt.Sprintf("ENABLE_ARTIFACTORY = %v\n\n", cfg.Features.EnableArtifactory))
+	sb.WriteString(fmt.Sprintf("ENABLE_ARTIFACTORY = %v\n", cfg.Features.EnableArtifactory))
+	sb.WriteString(fmt.Sprintf("ENABLE_PAGES = %v\n", cfg.Features.EnablePages))
+	sb.WriteString(fmt.Sprintf("ENABLE_FORMS = %v\n\n", cfg.Features.EnableForms))
 
 	return os.WriteFile(configPath, []byte(sb.String()), 0644)
 }

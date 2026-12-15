@@ -3409,6 +3409,14 @@ func TestProGitPagesPermissionsAndPublicURL(t *testing.T) {
 	}
 
 	// 1. When Pages is DISABLED:
+	// Explicitly disable Pages first since new repositories enable all features by default.
+	if rec := doJSON("PATCH", "/api/v1/repos/pages_owner/site-public/settings", ownerTok, map[string]any{"enable_pages": false}); rec.Code != http.StatusOK {
+		t.Fatalf("disable pubRepo pages: %d (%s)", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON("PATCH", "/api/v1/repos/pages_owner/site-private/settings", ownerTok, map[string]any{"enable_pages": false}); rec.Code != http.StatusOK {
+		t.Fatalf("disable privRepo pages: %d (%s)", rec.Code, rec.Body.String())
+	}
+
 	// - GET /pages config endpoint is restricted to owner/admin only (401 unauth, 403 non-owner)
 	if rec := doJSON("GET", "/api/v1/repos/pages_owner/site-public/pages", "", nil); rec.Code != http.StatusUnauthorized {
 		t.Errorf("expected 401 for anonymous GET /pages config, got %d", rec.Code)
@@ -4705,6 +4713,105 @@ func TestPullRequestHeadBranchExistsState(t *testing.T) {
 	rrAfter := doReq("GET", "/api/v1/repos/pr_del_owner/pr-branch-test/pulls/1", tok, nil)
 	if rrAfter.Code != http.StatusOK || !strings.Contains(rrAfter.Body.String(), `"head_branch_exists":false`) || !strings.Contains(rrAfter.Body.String(), `"is_merged":true`) {
 		t.Fatalf("expected is_merged=true & head_branch_exists=false after deleting branch, got %d %s", rrAfter.Code, rrAfter.Body.String())
+	}
+}
+
+func TestRepoFeatureTogglesAndDefaults(t *testing.T) {
+	router, cleanup := setupTestRouter(t)
+	defer cleanup()
+
+	passHash, _ := auth.HashPassword("Pass12345!")
+	u, err := database.CreateUser("feat_owner", "feat@example.com", passHash, "Feature Owner", false)
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	tok := "pgt_feat_owner"
+	_, _ = database.CreateAccessToken(u.ID, "tok-feat", tok, "repo,user")
+
+	doJSON := func(method, target string, payload any) *httptest.ResponseRecorder {
+		var body io.Reader
+		if payload != nil {
+			b, _ := json.Marshal(payload)
+			body = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, target, body)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. New repository without overrides must default ALL features to enabled
+	recCreate := doJSON("POST", "/api/v1/repos", map[string]any{
+		"name":      "all-defaults-repo",
+		"auto_init": true,
+	})
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("create repo failed: %d %s", recCreate.Code, recCreate.Body.String())
+	}
+	var created database.Repository
+	if err := json.Unmarshal(recCreate.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode repo: %v", err)
+	}
+	if !created.EnableWiki || !created.EnablePages || !created.EnablePackages || !created.EnableProjects || !created.EnableActions || !created.AllowDownloadAndPulls || !created.SecretScanEnabled {
+		t.Fatalf("expected all features enabled by default, got wiki=%v pages=%v pkgs=%v projects=%v actions=%v dl=%v scan=%v",
+			created.EnableWiki, created.EnablePages, created.EnablePackages, created.EnableProjects, created.EnableActions, created.AllowDownloadAndPulls, created.SecretScanEnabled)
+	}
+
+	// Projects work out of the box
+	if rec := doJSON("POST", "/api/v1/repos/feat_owner/all-defaults-repo/projects", map[string]any{"title": "Sprint 1"}); rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 creating project by default, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Disable enable_projects via settings -> project APIs return 403 Forbidden
+	if rec := doJSON("PATCH", "/api/v1/repos/feat_owner/all-defaults-repo/settings", map[string]any{"enable_projects": false}); rec.Code != http.StatusOK {
+		t.Fatalf("disable projects failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON("GET", "/api/v1/repos/feat_owner/all-defaults-repo/projects", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on GET /projects when disabled, got %d", rec.Code)
+	}
+	if rec := doJSON("POST", "/api/v1/repos/feat_owner/all-defaults-repo/projects", map[string]any{"title": "Blocked"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on POST /projects when disabled, got %d", rec.Code)
+	}
+
+	// 3. Re-enable enable_projects -> project APIs work again
+	if rec := doJSON("PATCH", "/api/v1/repos/feat_owner/all-defaults-repo/settings", map[string]any{"enable_projects": true}); rec.Code != http.StatusOK {
+		t.Fatalf("re-enable projects failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON("GET", "/api/v1/repos/feat_owner/all-defaults-repo/projects", nil); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET /projects after re-enable, got %d", rec.Code)
+	}
+
+	// 4. Creating a repo can explicitly disable projects/pages/wiki/packages/actions
+	recCustom := doJSON("POST", "/api/v1/repos", map[string]any{
+		"name":            "custom-disabled-repo",
+		"auto_init":       true,
+		"enable_wiki":     false,
+		"enable_pages":    false,
+		"enable_packages": false,
+		"enable_projects": false,
+		"enable_actions":  false,
+	})
+	if recCustom.Code != http.StatusCreated {
+		t.Fatalf("create custom repo failed: %d %s", recCustom.Code, recCustom.Body.String())
+	}
+	var custom database.Repository
+	_ = json.Unmarshal(recCustom.Body.Bytes(), &custom)
+	if custom.EnableWiki || custom.EnablePages || custom.EnablePackages || custom.EnableProjects || custom.EnableActions {
+		t.Fatalf("expected explicit disables at creation time, got wiki=%v pages=%v pkgs=%v projects=%v actions=%v",
+			custom.EnableWiki, custom.EnablePages, custom.EnablePackages, custom.EnableProjects, custom.EnableActions)
+	}
+	if rec := doJSON("GET", "/api/v1/repos/feat_owner/custom-disabled-repo/actions/workflows", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on GET /actions/workflows when disabled, got %d", rec.Code)
+	}
+	if rec := doJSON("PATCH", "/api/v1/repos/feat_owner/custom-disabled-repo/settings", map[string]any{"enable_actions": true}); rec.Code != http.StatusOK {
+		t.Fatalf("re-enable actions failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON("GET", "/api/v1/repos/feat_owner/custom-disabled-repo/actions/workflows", nil); rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET /actions/workflows after re-enable, got %d", rec.Code)
 	}
 }
 

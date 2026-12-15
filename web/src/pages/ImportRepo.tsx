@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, Organization } from '../lib/api';
 import { useAuth } from '../lib/theme';
 import { navigate } from '../lib/router';
+import { ThemedSelect } from '../components/ThemedSelect';
 import { 
   DownloadCloud, 
   GitBranch, 
@@ -229,19 +230,17 @@ export const ImportRepo: React.FC = () => {
           </label>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
             <div className="sm:w-56">
-              <select
+              <ThemedSelect
                 disabled={loading}
                 value={selectedOwner}
-                onChange={(e) => setSelectedOwner(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-gray-50 dark:bg-dark-hover border border-gray-300 dark:border-dark-border text-sm font-semibold text-gray-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >
-                {user && <option value={user.username}>{user.username} (personal)</option>}
-                {orgs.map((o) => (
-                  <option key={o.id} value={o.name}>
-                    {o.name} (organization)
-                  </option>
-                ))}
-              </select>
+                onChange={setSelectedOwner}
+                ariaLabel="Repository Owner"
+                buttonClassName="w-full py-2 text-sm bg-gray-50 dark:bg-dark-hover"
+                options={[
+                  ...(user ? [{ value: user.username, label: `${user.username} (personal)` }] : []),
+                  ...orgs.map(o => ({ value: o.name, label: `${o.name} (organization)` })),
+                ]}
+              />
             </div>
 
             <span className="hidden sm:inline text-gray-400 dark:text-dark-muted font-bold text-base">/</span>

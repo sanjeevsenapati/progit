@@ -22,7 +22,8 @@ import {
   X,
   DownloadCloud,
   Wrench,
-  Package
+  Package,
+  ClipboardList
 } from 'lucide-react';
 import { usePlatformFeatures } from '../lib/useFeatures';
 
@@ -35,6 +36,7 @@ export const Navbar: React.FC = () => {
   const [unreadCount, setUnreadCount] = useState(0);
   const [messagingEnabled, setMessagingEnabled] = useState(features.messagingEnabled);
   const toolboxEnabled = features.toolboxEnabled;
+  const formsEnabled = features.formsEnabled;
   const packagesVisible = features.registryEnabled || features.artifactoryEnabled;
   const packagesLabel = !features.registryEnabled && features.artifactoryEnabled ? 'Artifactory' : 'Packages';
 
@@ -200,6 +202,12 @@ export const Navbar: React.FC = () => {
                 <a href="/toolbox" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">
                   <Wrench className="w-4 h-4 text-gray-500 dark:text-dark-muted" />
                   <span>Toolbox</span>
+                </a>
+              )}
+              {formsEnabled && user && (
+                <a href="/forms" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">
+                  <ClipboardList className="w-4 h-4 text-gray-500 dark:text-dark-muted" />
+                  <span>Forms</span>
                 </a>
               )}
               {user?.is_admin && (

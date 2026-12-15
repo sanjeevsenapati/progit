@@ -3,6 +3,7 @@ import { api, Repository, Commit } from '../lib/api';
 import { navigate } from '../lib/router';
 import { useTheme } from '../lib/theme';
 import { RepoNav } from '../components/RepoNav';
+import { ThemedSelect } from '../components/ThemedSelect';
 import { FileExplorerSidebar } from '../components/FileExplorerSidebar';
 import { MarkdownViewer } from '../components/MarkdownViewer';
 import { showToast } from '../components/ModalDialog';
@@ -562,17 +563,13 @@ export const FileEditor: React.FC<FileEditorProps> = ({
                   {/* Language Selector */}
                   <div className="flex items-center space-x-1 pl-1 font-sans">
                     <span className="text-gray-500 dark:text-dark-muted font-medium">Language:</span>
-                    <select
+                    <ThemedSelect
                       value={selectedLanguage}
-                      onChange={(e) => setSelectedLanguage(e.target.value)}
-                      className="px-2 py-0.5 rounded text-[11px] font-sans border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface text-gray-800 dark:text-dark-text cursor-pointer focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                    >
-                      {SUPPORTED_LANGUAGES.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setSelectedLanguage}
+                      ariaLabel="Editor Syntax Language"
+                      buttonClassName="px-2 py-0.5 text-[11px] font-sans bg-white dark:bg-dark-surface"
+                      options={SUPPORTED_LANGUAGES.map(l => ({ value: l.id, label: l.label }))}
+                    />
                   </div>
 
                   {/* Colorful Syntax Highlighting Toggle */}

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, User, Repository, AdminGitOverview, AdminGitInspectResponse } from '../lib/api';
 import { showModalConfirm } from '../components/ModalDialog';
 import { ThemedSelect } from '../components/ThemedSelect';
+import { ToggleSwitch } from '../components/ToggleSwitch';
 import { AdminStorageBackupPanel } from '../components/AdminStorageBackupPanel';
 import {
   Shield,
@@ -110,6 +111,8 @@ export const AdminDashboard: React.FC = () => {
   const [cfgDefaultOrgLimit, setCfgDefaultOrgLimit] = useState(-1);
   const [cfgEnableRegistry, setCfgEnableRegistry] = useState(true);
   const [cfgEnableArtifactory, setCfgEnableArtifactory] = useState(true);
+  const [cfgEnablePages, setCfgEnablePages] = useState(true);
+  const [cfgEnableForms, setCfgEnableForms] = useState(true);
   const [cfgLoading, setCfgLoading] = useState(false);
 
   // OIDC / SSO Configuration state
@@ -476,6 +479,8 @@ export const AdminDashboard: React.FC = () => {
       setCfgDefaultOrgLimit(stats.default_org_max_creation_limit ?? -1);
       setCfgEnableRegistry(stats.enable_registry !== false);
       setCfgEnableArtifactory(stats.enable_artifactory !== false);
+      setCfgEnablePages(stats.enable_pages !== false);
+      setCfgEnableForms(stats.enable_forms !== false);
     }
     setShowEditConfigModal(true);
   };
@@ -494,6 +499,8 @@ export const AdminDashboard: React.FC = () => {
         default_org_max_creation_limit: Number(cfgDefaultOrgLimit),
         enable_registry: cfgEnableRegistry,
         enable_artifactory: cfgEnableArtifactory,
+        enable_pages: cfgEnablePages,
+        enable_forms: cfgEnableForms,
       });
       setShowEditConfigModal(false);
       window.dispatchEvent(new CustomEvent('progit:features-updated'));
@@ -1531,23 +1538,25 @@ export const AdminDashboard: React.FC = () => {
                   <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1 uppercase">
                     Identity Provider *
                   </label>
-                  <select
+                  <ThemedSelect
                     value={oidcProvider}
-                    onChange={e => {
-                      setOidcProvider(e.target.value);
+                    onChange={val => {
+                      setOidcProvider(val);
                       setOidcDiscoveryMsg(null);
                     }}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  >
-                    <option value="keycloak">Keycloak (OIDC Discovery)</option>
-                    <option value="ztrust">ZTrust IAM (OIDC Discovery)</option>
-                    <option value="google">Google Workspace / Gmail</option>
-                    <option value="github">GitHub OAuth2</option>
-                    <option value="microsoft">Microsoft 365 / Entra ID</option>
-                    <option value="okta">Okta (OIDC Discovery)</option>
-                    <option value="authentik">Authentik (OIDC Discovery)</option>
-                    <option value="generic">Generic OpenID Connect</option>
-                  </select>
+                    ariaLabel="Identity Provider"
+                    buttonClassName="w-full py-2 text-sm font-normal bg-white dark:bg-dark-bg"
+                    options={[
+                      { value: 'keycloak', label: 'Keycloak (OIDC Discovery)' },
+                      { value: 'ztrust', label: 'ZTrust IAM (OIDC Discovery)' },
+                      { value: 'google', label: 'Google Workspace / Gmail' },
+                      { value: 'github', label: 'GitHub OAuth2' },
+                      { value: 'microsoft', label: 'Microsoft 365 / Entra ID' },
+                      { value: 'okta', label: 'Okta (OIDC Discovery)' },
+                      { value: 'authentik', label: 'Authentik (OIDC Discovery)' },
+                      { value: 'generic', label: 'Generic OpenID Connect' },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1 uppercase">
@@ -1853,6 +1862,18 @@ export const AdminDashboard: React.FC = () => {
               </span>
             </div>
             <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-hover flex justify-between">
+              <span className="text-gray-500">ProGit Pages Static Hosting:</span>
+              <span className={`font-bold ${stats.enable_pages !== false ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                {stats.enable_pages !== false ? 'Enabled' : 'Disabled'}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-hover flex justify-between">
+              <span className="text-gray-500">ProGit Forms (Online Forms &amp; Data Tables):</span>
+              <span className={`font-bold ${stats.enable_forms !== false ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                {stats.enable_forms !== false ? 'Enabled' : 'Disabled'}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-hover flex justify-between">
               <span className="text-gray-500">Installation Lock Status:</span>
               <span className="font-bold text-emerald-600 dark:text-emerald-400">
                 {stats.install_locked ? 'Locked (Production Safe)' : 'Unlocked'}
@@ -2125,29 +2146,49 @@ export const AdminDashboard: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-100 dark:border-dark-border">
-                <label className="flex items-start space-x-2.5 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
-                  <input
-                    type="checkbox"
+                <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
+                  <span className="text-xs">
+                    <span className="block font-bold text-gray-900 dark:text-white">Container Registry</span>
+                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Docker &amp; Podman `/v2`</span>
+                  </span>
+                  <ToggleSwitch
                     checked={cfgEnableRegistry}
-                    onChange={e => setCfgEnableRegistry(e.target.checked)}
-                    className="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                    onChange={setCfgEnableRegistry}
+                    ariaLabel="Enable Container Registry"
                   />
-                  <span className="text-xs">
-                    <span className="block font-bold text-gray-900 dark:text-white">Enable Container Registry</span>
-                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Docker &amp; Podman OCI `/v2` endpoints</span>
-                  </span>
                 </label>
-                <label className="flex items-start space-x-2.5 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={cfgEnableArtifactory}
-                    onChange={e => setCfgEnableArtifactory(e.target.checked)}
-                    className="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
-                  />
+                <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
                   <span className="text-xs">
-                    <span className="block font-bold text-gray-900 dark:text-white">Enable Artifactory</span>
-                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Maven, Generic, npm, PyPI &amp; Go</span>
+                    <span className="block font-bold text-gray-900 dark:text-white">Artifactory</span>
+                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Maven, npm, PyPI &amp; Go</span>
                   </span>
+                  <ToggleSwitch
+                    checked={cfgEnableArtifactory}
+                    onChange={setCfgEnableArtifactory}
+                    ariaLabel="Enable Artifactory"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
+                  <span className="text-xs">
+                    <span className="block font-bold text-gray-900 dark:text-white">ProGit Pages</span>
+                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Static site hosting</span>
+                  </span>
+                  <ToggleSwitch
+                    checked={cfgEnablePages}
+                    onChange={setCfgEnablePages}
+                    ariaLabel="Enable ProGit Pages"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
+                  <span className="text-xs">
+                    <span className="block font-bold text-gray-900 dark:text-white">ProGit Forms</span>
+                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Forms &amp; tabular repo data</span>
+                  </span>
+                  <ToggleSwitch
+                    checked={cfgEnableForms}
+                    onChange={setCfgEnableForms}
+                    ariaLabel="Enable ProGit Forms"
+                  />
                 </label>
               </div>
 

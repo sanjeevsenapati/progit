@@ -3,6 +3,7 @@ import { api, Organization, OrgMember, Team, Repository } from '../lib/api';
 import { Packages } from './Packages';
 import { usePlatformFeatures } from '../lib/useFeatures';
 import { showToast, showModalConfirm } from '../components/ModalDialog';
+import { ThemedSelect } from '../components/ThemedSelect';
 import { 
   Building2, 
   BookOpen, 
@@ -444,15 +445,18 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
                     placeholder="Enter existing username..."
                     className="w-full sm:flex-1 px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
                   />
-                  <select
+                  <ThemedSelect
                     value={newMemberRole}
-                    onChange={(e) => setNewMemberRole(e.target.value)}
-                    className="w-full sm:w-44 px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                  >
-                    <option value="member">Member</option>
-                    <option value="admin">Administrator</option>
-                    <option value="owner">Owner</option>
-                  </select>
+                    onChange={setNewMemberRole}
+                    ariaLabel="Organization Member Role"
+                    wrapperClassName="w-full sm:w-44"
+                    buttonClassName="w-full py-1.5 font-normal bg-white dark:bg-dark-bg"
+                    options={[
+                      { value: 'member', label: 'Member' },
+                      { value: 'admin', label: 'Administrator' },
+                      { value: 'owner', label: 'Owner' },
+                    ]}
+                  />
                   <button
                     type="submit"
                     disabled={addingMember}
@@ -845,16 +849,18 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
                 <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1 uppercase tracking-wider">
                   Repository Permission Level *
                 </label>
-                <select
+                <ThemedSelect
                   value={teamPerm}
-                  onChange={(e) => setTeamPerm(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  <option value="write">Write (Can push, edit files, and upload)</option>
-                  <option value="admin">Admin (Can push and manage repository settings)</option>
-                  <option value="read">Read (Browse code and clone)</option>
-                  <option value="view_only">View Only (Browse web UI only, no downloads)</option>
-                </select>
+                  onChange={setTeamPerm}
+                  ariaLabel="Team Permission Level"
+                  buttonClassName="w-full py-2 font-normal bg-white dark:bg-dark-bg"
+                  options={[
+                    { value: 'write', label: 'Write (Can push, edit files, and upload)' },
+                    { value: 'admin', label: 'Admin (Can push and manage repository settings)' },
+                    { value: 'read', label: 'Read (Browse code and clone)' },
+                    { value: 'view_only', label: 'View Only (Browse web UI only, no downloads)' },
+                  ]}
+                />
               </div>
 
               <div className="flex justify-end space-x-2 pt-3 border-t border-gray-200 dark:border-dark-border">

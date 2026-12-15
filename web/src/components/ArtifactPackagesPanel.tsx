@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ThemedSelect } from './ThemedSelect';
 import {
   Archive,
   ArrowLeft,
@@ -357,15 +358,17 @@ export const ArtifactPackagesPanel: React.FC<ArtifactPackagesPanelProps> = ({ ow
 
               {canAdmin && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
+                  <ThemedSelect
                     value={detailPkg.visibility}
-                    onChange={e => handleVisibilityChange(e.target.value as 'private' | 'internal' | 'public')}
-                    className="px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-xs font-semibold text-gray-700 dark:text-dark-text cursor-pointer"
-                  >
-                    <option value="private">Private</option>
-                    <option value="internal">Internal (Logged-in Users)</option>
-                    <option value="public">Public</option>
-                  </select>
+                    onChange={v => handleVisibilityChange(v as 'private' | 'internal' | 'public')}
+                    ariaLabel="Package Visibility"
+                    buttonClassName="py-1.5 bg-white dark:bg-dark-bg text-gray-700 dark:text-dark-text"
+                    options={[
+                      { value: 'private', label: 'Private' },
+                      { value: 'internal', label: 'Internal (Logged-in Users)' },
+                      { value: 'public', label: 'Public' },
+                    ]}
+                  />
                   <button
                     type="button"
                     onClick={handleDeletePackage}

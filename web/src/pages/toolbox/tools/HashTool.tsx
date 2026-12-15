@@ -2,10 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Upload } from 'lucide-react';
 import { CopyButton, ToolError } from '../components/ToolUI';
 import { md5Bytes } from '../lib/md5';
-
-function toHex(buf: ArrayBuffer): string {
-  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
-}
+import { bytesToHex, digestBytes, hmacSignBytes } from '../lib/hash';
 
 interface HashResult {
   algo: string;
@@ -29,35 +26,27 @@ export const HashTool: React.FC = () => {
       try {
         setError(null);
         const data = fileBytes ?? new TextEncoder().encode(text);
-        const sliceBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
 
         const md5 = md5Bytes(data);
         const [sha1, sha256, sha384, sha512] = await Promise.all([
-          window.crypto.subtle.digest('SHA-1', sliceBuffer),
-          window.crypto.subtle.digest('SHA-256', sliceBuffer),
-          window.crypto.subtle.digest('SHA-384', sliceBuffer),
-          window.crypto.subtle.digest('SHA-512', sliceBuffer),
+          digestBytes('SHA-1', data),
+          digestBytes('SHA-256', data),
+          digestBytes('SHA-384', data),
+          digestBytes('SHA-512', data),
         ]);
 
         const computed: HashResult[] = [
           { algo: 'MD5', hex: md5 },
-          { algo: 'SHA-1', hex: toHex(sha1) },
-          { algo: 'SHA-256', hex: toHex(sha256) },
-          { algo: 'SHA-384', hex: toHex(sha384) },
-          { algo: 'SHA-512', hex: toHex(sha512) },
+          { algo: 'SHA-1', hex: bytesToHex(sha1) },
+          { algo: 'SHA-256', hex: bytesToHex(sha256) },
+          { algo: 'SHA-384', hex: bytesToHex(sha384) },
+          { algo: 'SHA-512', hex: bytesToHex(sha512) },
         ];
 
         let hmac = '';
         if (hmacKey) {
-          const cryptoKey = await window.crypto.subtle.importKey(
-            'raw',
-            new TextEncoder().encode(hmacKey),
-            { name: 'HMAC', hash: 'SHA-256' },
-            false,
-            ['sign']
-          );
-          const sig = await window.crypto.subtle.sign('HMAC', cryptoKey, sliceBuffer);
-          hmac = toHex(sig);
+          const sig = await hmacSignBytes('SHA-256', new TextEncoder().encode(hmacKey), data);
+          hmac = bytesToHex(sig);
         }
 
         if (!cancelled) {

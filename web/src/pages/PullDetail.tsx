@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, Repository, RepoResponse, PullRequest, Comment, FileDiff, PullReview, PullReviewComment, WorkflowRun } from '../lib/api';
 import { useAuth } from '../lib/theme';
 import { RepoNav } from '../components/RepoNav';
+import { ThemedSelect } from '../components/ThemedSelect';
 import { 
   GitPullRequest, 
   GitMerge, 
@@ -604,15 +605,17 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-2 border-t border-emerald-200 dark:border-emerald-900/50">
-                    <select
+                    <ThemedSelect
                       value={mergeStyle}
-                      onChange={e => setMergeStyle(e.target.value as any)}
-                      className="px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-800 dark:text-white"
-                    >
-                      <option value="merge">Create a merge commit</option>
-                      <option value="squash">Squash and merge</option>
-                      <option value="rebase">Rebase and merge</option>
-                    </select>
+                      onChange={v => setMergeStyle(v as any)}
+                      ariaLabel="Merge Style"
+                      buttonClassName="py-2 bg-white dark:bg-dark-surface"
+                      options={[
+                        { value: 'merge', label: 'Create a merge commit' },
+                        { value: 'squash', label: 'Squash and merge' },
+                        { value: 'rebase', label: 'Rebase and merge' },
+                      ]}
+                    />
 
                     <button
                       onClick={() => setShowMergeConfirmModal(true)}

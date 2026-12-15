@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ThemedSelect } from './ThemedSelect';
 import {
   Archive,
   CalendarClock,
@@ -442,17 +443,19 @@ export const AdminStorageBackupPanel: React.FC<AdminStorageBackupPanelProps> = (
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div>
               <label className="block font-semibold text-gray-700 dark:text-dark-text mb-1">Cadence Interval</label>
-              <select
-                value={schedHours}
-                onChange={e => setSchedHours(parseInt(e.target.value, 10) || 24)}
-                className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white"
-              >
-                <option value={1}>Every 1 Hour</option>
-                <option value={6}>Every 6 Hours</option>
-                <option value={12}>Every 12 Hours</option>
-                <option value={24}>Daily (24 Hours)</option>
-                <option value={168}>Weekly (7 Days)</option>
-              </select>
+              <ThemedSelect
+                value={String(schedHours)}
+                onChange={v => setSchedHours(parseInt(v, 10) || 24)}
+                ariaLabel="Backup Cadence Interval"
+                buttonClassName="w-full py-2 font-normal bg-white dark:bg-dark-bg"
+                options={[
+                  { value: '1', label: 'Every 1 Hour' },
+                  { value: '6', label: 'Every 6 Hours' },
+                  { value: '12', label: 'Every 12 Hours' },
+                  { value: '24', label: 'Daily (24 Hours)' },
+                  { value: '168', label: 'Weekly (7 Days)' },
+                ]}
+              />
             </div>
             <div>
               <label className="block font-semibold text-gray-700 dark:text-dark-text mb-1">Retention (Keep Last)</label>

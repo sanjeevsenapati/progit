@@ -39,8 +39,14 @@ export interface Repository {
   size_bytes: number;
   is_archived: boolean;
   allow_download_and_pulls?: boolean;
+  secret_scan_enabled?: boolean;
+  secret_scan_severity?: string;
+  secret_scan_block?: boolean;
   enable_wiki?: boolean;
   enable_pages?: boolean;
+  enable_packages?: boolean;
+  enable_projects?: boolean;
+  enable_actions?: boolean;
   pages_branch?: string;
   pages_folder?: string;
   created_at: string;
@@ -459,7 +465,23 @@ export const api = {
     return fetchJSON<Repository[]>(url);
   },
 
-  async createRepo(data: { name: string; owner?: string; description: string; private: boolean; auto_init: boolean; default_branch?: string }) {
+  async createRepo(data: {
+    name: string;
+    owner?: string;
+    description: string;
+    private: boolean;
+    auto_init: boolean;
+    default_branch?: string;
+    secret_scan_enabled?: boolean;
+    secret_scan_severity?: string;
+    secret_scan_block?: boolean;
+    auto_setup_scan?: boolean;
+    enable_wiki?: boolean;
+    enable_pages?: boolean;
+    enable_packages?: boolean;
+    enable_projects?: boolean;
+    enable_actions?: boolean;
+  }) {
     return fetchJSON<Repository>('/api/v1/repos', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -594,10 +616,14 @@ export const api = {
     return fetchJSON<BranchDetail[]>(`/api/v1/repos/${owner}/${repo}/branches?detail=true`);
   },
 
-  async createBranch(owner: string, repo: string, branchName: string, baseRef?: string) {
+  async createBranch(owner: string, repo: string, branchName: string, baseRef?: string, secretScanMode?: string) {
     return fetchJSON<{ message: string; branch?: string }>(`/api/v1/repos/${owner}/${repo}/branches`, {
       method: 'POST',
-      body: JSON.stringify({ branch_name: branchName, base_ref: baseRef }),
+      body: JSON.stringify({
+        branch_name: branchName,
+        base_ref: baseRef,
+        secret_scan_mode: secretScanMode && secretScanMode !== 'inherit' ? secretScanMode : undefined,
+      }),
     });
   },
 
@@ -904,9 +930,15 @@ export const api = {
     is_private?: boolean;
     enable_wiki?: boolean;
     enable_pages?: boolean;
+    enable_packages?: boolean;
+    enable_projects?: boolean;
+    enable_actions?: boolean;
     pages_branch?: string;
     pages_folder?: string;
     allow_download_and_pulls?: boolean;
+    secret_scan_enabled?: boolean;
+    secret_scan_severity?: string;
+    secret_scan_block?: boolean;
   }) {
     const res = await fetchJSON<Repository>(`/api/v1/repos/${owner}/${repo}/settings`, {
       method: 'PATCH',
@@ -932,6 +964,8 @@ export const api = {
       ssh_port: number;
       enable_registry?: boolean;
       enable_artifactory?: boolean;
+      enable_pages?: boolean;
+      enable_forms?: boolean;
     }>('/api/v1/install/status');
   },
 
@@ -947,6 +981,8 @@ export const api = {
     admin_password: string;
     enable_registry?: boolean;
     enable_artifactory?: boolean;
+    enable_pages?: boolean;
+    enable_forms?: boolean;
   }) {
     return fetchJSON<{ message: string; token: string; user: User }>('/api/v1/install', {
       method: 'POST',
@@ -979,6 +1015,8 @@ export const api = {
       default_org_max_creation_limit: number;
       enable_registry?: boolean;
       enable_artifactory?: boolean;
+      enable_pages?: boolean;
+      enable_forms?: boolean;
     }>('/api/v1/admin/stats');
   },
 
@@ -993,6 +1031,8 @@ export const api = {
     default_org_max_creation_limit?: number;
     enable_registry?: boolean;
     enable_artifactory?: boolean;
+    enable_pages?: boolean;
+    enable_forms?: boolean;
   }) {
     return fetchJSON<{
       message: string;
@@ -1006,6 +1046,8 @@ export const api = {
       default_org_max_creation_limit?: number;
       enable_registry?: boolean;
       enable_artifactory?: boolean;
+      enable_pages?: boolean;
+      enable_forms?: boolean;
     }>('/api/v1/admin/config', {
       method: 'PUT',
       body: JSON.stringify(config),
@@ -1431,7 +1473,96 @@ export const api = {
       toolbox_dns_enabled?: boolean;
       registry_enabled?: boolean;
       artifactory_enabled?: boolean;
+      pages_enabled?: boolean;
+      forms_enabled?: boolean;
     }>('/api/v1/features');
+  },
+
+  // ProGit Forms (Designer, Submit & Tabular Data)
+  async listForms() {
+    return fetchJSON<{ forms: ProGitForm[] }>('/api/v1/forms');
+  },
+
+  async createForm(data: {
+    owner?: string;
+    slug?: string;
+    title: string;
+    description: string;
+    fields: FormField[];
+    design?: FormDesign;
+    is_open?: boolean;
+    require_auth?: boolean;
+    one_per_user?: boolean;
+    confirm_message?: string;
+  }) {
+    return fetchJSON<ProGitForm>('/api/v1/forms', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async getForm(owner: string, slug: string) {
+    return fetchJSON<{ form: ProGitForm; can_manage: boolean; already_submitted: boolean }>(
+      `/api/v1/forms/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}`
+    );
+  },
+
+  async updateForm(
+    owner: string,
+    slug: string,
+    data: {
+      title: string;
+      description: string;
+      fields: FormField[];
+      design?: FormDesign;
+      is_open: boolean;
+      require_auth: boolean;
+      one_per_user: boolean;
+      confirm_message: string;
+    }
+  ) {
+    return fetchJSON<ProGitForm>(`/api/v1/forms/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async deleteForm(owner: string, slug: string) {
+    return fetchJSON<{ message: string }>(`/api/v1/forms/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async submitForm(owner: string, slug: string, answers: Record<string, any>) {
+    return fetchJSON<{ message: string; submission: FormSubmission }>(
+      `/api/v1/forms/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}/submit`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ answers }),
+      }
+    );
+  },
+
+  async listFormResponses(owner: string, slug: string, q = '', limit = 200, offset = 0) {
+    const sp = new URLSearchParams();
+    if (q) sp.set('q', q);
+    if (limit > 0) sp.set('limit', String(limit));
+    if (offset > 0) sp.set('offset', String(offset));
+    const qs = sp.toString() ? `?${sp.toString()}` : '';
+    return fetchJSON<{ form: ProGitForm; submissions: FormSubmission[]; total: number }>(
+      `/api/v1/forms/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}/responses${qs}`
+    );
+  },
+
+  async deleteFormResponse(owner: string, slug: string, id: number) {
+    return fetchJSON<{ message: string }>(
+      `/api/v1/forms/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}/responses/${id}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  getFormExportUrl(owner: string, slug: string, format: 'csv' | 'json') {
+    return `/api/v1/forms/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}/export?format=${format}`;
   },
 
   async lookupToolboxDNS(name: string, type: string = 'ALL') {
@@ -1505,7 +1636,13 @@ export const api = {
     return fetchJSON<BranchProtection[]>(`/api/v1/repos/${owner}/${repo}/branch-protections`);
   },
 
-  async setBranchProtection(owner: string, repo: string, data: { branch_name: string; require_pr: boolean; required_approvals?: number; prevent_force_push: boolean }) {
+  async setBranchProtection(owner: string, repo: string, data: {
+    branch_name: string;
+    require_pr: boolean;
+    required_approvals?: number;
+    prevent_force_push: boolean;
+    secret_scan_mode?: string;
+  }) {
     return fetchJSON<BranchProtection>(`/api/v1/repos/${owner}/${repo}/branch-protections`, {
       method: 'POST',
       body: JSON.stringify(data),
@@ -2021,6 +2158,7 @@ export interface BranchProtection {
   require_pr: boolean;
   required_approvals: number;
   prevent_force_push: boolean;
+  secret_scan_mode?: string;
   created_at: string;
 }
 
@@ -2182,5 +2320,65 @@ export interface AdminStorageReport {
   filesystem_free_bytes: number;
   schedule: BackupSchedule;
   backups: BackupEntry[];
+}
+
+export type FormFieldType =
+  | 'text'
+  | 'textarea'
+  | 'email'
+  | 'number'
+  | 'date'
+  | 'select'
+  | 'radio'
+  | 'checkbox'
+  | 'boolean';
+
+export interface FormField {
+  id: string;
+  label: string;
+  type: FormFieldType;
+  required: boolean;
+  placeholder?: string;
+  help_text?: string;
+  options?: string[];
+}
+
+export type FormLayout = 'conversational' | 'classic';
+export type FormTheme = 'emerald' | 'ocean' | 'midnight' | 'sunset' | 'minimal';
+
+export interface FormDesign {
+  layout: FormLayout;
+  theme: FormTheme;
+  welcome_screen: boolean;
+  cta_text?: string;
+}
+
+export interface ProGitForm {
+  id: number;
+  owner_id: number;
+  owner_name: string;
+  repo_id?: number;
+  repo_name: string;
+  slug: string;
+  title: string;
+  description: string;
+  fields: FormField[];
+  design?: FormDesign;
+  is_open: boolean;
+  require_auth: boolean;
+  one_per_user: boolean;
+  confirm_message: string;
+  num_submissions: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FormSubmission {
+  id: number;
+  form_id: number;
+  submitter_id?: number;
+  submitter_username: string;
+  answers: Record<string, any>;
+  created_at: string;
 }
 

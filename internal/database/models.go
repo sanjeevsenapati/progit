@@ -66,9 +66,15 @@ type Repository struct {
 	IsArchived            bool      `json:"is_archived"`
 	EnableWiki            bool      `json:"enable_wiki"`
 	EnablePages           bool      `json:"enable_pages"`
+	EnablePackages        bool      `json:"enable_packages"`
+	EnableProjects        bool      `json:"enable_projects"`
+	EnableActions         bool      `json:"enable_actions"`
 	PagesBranch           string    `json:"pages_branch"`
 	PagesFolder           string    `json:"pages_folder"`
 	AllowDownloadAndPulls bool      `json:"allow_download_and_pulls"`
+	SecretScanEnabled     bool      `json:"secret_scan_enabled"`
+	SecretScanSeverity    string    `json:"secret_scan_severity"`
+	SecretScanBlock       bool      `json:"secret_scan_block"`
 	CreatedAt             time.Time `json:"created_at"`
 	UpdatedAt             time.Time `json:"updated_at"`
 }

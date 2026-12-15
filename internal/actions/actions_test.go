@@ -486,3 +486,64 @@ func TestRunPublishPackageAction(t *testing.T) {
 		t.Fatalf("unexpected files: %+v", vers[0].Files)
 	}
 }
+
+func TestSecretScanActionFailsOnLeaksAndPassesClean(t *testing.T) {
+	workDir := t.TempDir()
+	leakToken := "ghp_" + strings.Repeat("Z9x8Y7w6V5", 4)
+	_ = os.WriteFile(filepath.Join(workDir, "config.env"), []byte("GITHUB_TOKEN="+leakToken+"\n"), 0o644)
+
+	var logBuf bytes.Buffer
+	step := &StepSpec{
+		Uses: "progit/secret-scan@v1",
+		With: map[string]string{
+			"path":             ".",
+			"fail_on_findings": "true",
+			"report_path":      "dist/secret-scan-report.txt",
+		},
+	}
+
+	err := runSecretScanAction(workDir, nil, nil, step, nil, nil, &logBuf)
+	if err == nil {
+		t.Fatalf("expected secret scan action to fail when secret is present")
+	}
+	if strings.Contains(logBuf.String(), leakToken) {
+		t.Fatalf("secret scan log exposed raw token")
+	}
+	if !strings.Contains(logBuf.String(), "github-token") {
+		t.Fatalf("expected github-token rule in log, got:\n%s", logBuf.String())
+	}
+	if _, statErr := os.Stat(filepath.Join(workDir, "dist", "secret-scan-report.txt")); statErr != nil {
+		t.Fatalf("expected generated report artifact file: %v", statErr)
+	}
+
+	// Remove leaked token and verify clean pass
+	_ = os.WriteFile(filepath.Join(workDir, "config.env"), []byte("GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}\n"), 0o644)
+	logBuf.Reset()
+	if err := runSecretScanAction(workDir, nil, nil, step, nil, nil, &logBuf); err != nil {
+		t.Fatalf("expected clean secret scan to pass, got %v\nlog:\n%s", err, logBuf.String())
+	}
+	if !strings.Contains(logBuf.String(), "PASS") {
+		t.Fatalf("expected PASS message, got:\n%s", logBuf.String())
+	}
+
+	// Repo policy disabled -> skips cleanly even with leak present
+	_ = os.WriteFile(filepath.Join(workDir, "config.env"), []byte("GITHUB_TOKEN="+leakToken+"\n"), 0o644)
+	logBuf.Reset()
+	disabledRepo := &database.Repository{SecretScanEnabled: false, SecretScanSeverity: "medium", SecretScanBlock: true}
+	if err := runSecretScanAction(workDir, disabledRepo, &database.WorkflowRun{Branch: "main"}, step, nil, nil, &logBuf); err != nil {
+		t.Fatalf("expected disabled repo scan to skip cleanly, got %v", err)
+	}
+	if !strings.Contains(logBuf.String(), "Skipped") {
+		t.Fatalf("expected Skipped log message, got:\n%s", logBuf.String())
+	}
+
+	// Repo policy enabled with warn-only (`SecretScanBlock=false`) -> passes despite leak
+	logBuf.Reset()
+	warnRepo := &database.Repository{SecretScanEnabled: true, SecretScanSeverity: "medium", SecretScanBlock: false}
+	if err := runSecretScanAction(workDir, warnRepo, &database.WorkflowRun{Branch: "main"}, step, nil, nil, &logBuf); err != nil {
+		t.Fatalf("expected warn-only repo scan not to error, got %v", err)
+	}
+	if !strings.Contains(logBuf.String(), "ALERT") {
+		t.Fatalf("expected ALERT warning in warn-only mode, got:\n%s", logBuf.String())
+	}
+}

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/theme';
 import { navigate } from '../lib/router';
+import { ThemedSelect } from '../components/ThemedSelect';
+import { ToggleSwitch } from '../components/ToggleSwitch';
 import { GitBranch, Shield, Server, Database, Lock, Mail, User, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 export const Install: React.FC = () => {
@@ -14,6 +16,8 @@ export const Install: React.FC = () => {
   const [rootUrl, setRootUrl] = useState('https://progit.local/');
   const [enableRegistry, setEnableRegistry] = useState(true);
   const [enableArtifactory, setEnableArtifactory] = useState(true);
+  const [enablePages, setEnablePages] = useState(true);
+  const [enableForms, setEnableForms] = useState(true);
   const [adminUsername, setAdminUsername] = useState('admin');
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
@@ -43,6 +47,7 @@ export const Install: React.FC = () => {
         if (s.root_url) setRootUrl(s.root_url);
         if (typeof s.enable_registry === 'boolean') setEnableRegistry(s.enable_registry);
         if (typeof s.enable_artifactory === 'boolean') setEnableArtifactory(s.enable_artifactory);
+        if (typeof s.enable_pages === 'boolean') setEnablePages(s.enable_pages);
       } catch {
         navigate('/login');
       } finally {
@@ -111,6 +116,8 @@ export const Install: React.FC = () => {
         admin_password: adminPassword,
         enable_registry: enableRegistry,
         enable_artifactory: enableArtifactory,
+        enable_pages: enablePages,
+        enable_forms: enableForms,
       });
 
       setSuccess(true);
@@ -207,14 +214,16 @@ export const Install: React.FC = () => {
               <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1 uppercase tracking-wider">
                 Protocol
               </label>
-              <select
+              <ThemedSelect
                 value={protocol}
-                onChange={e => handleProtocolChange(e.target.value as 'http' | 'https')}
-                className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white text-sm focus:ring-2 focus:ring-emerald-500"
-              >
-                <option value="http">HTTP (Standard)</option>
-                <option value="https">HTTPS (TLS Encrypted)</option>
-              </select>
+                onChange={v => handleProtocolChange(v as 'http' | 'https')}
+                ariaLabel="Server Protocol"
+                buttonClassName="w-full py-2 text-sm font-normal bg-white dark:bg-dark-bg"
+                options={[
+                  { value: 'http', label: 'HTTP (Standard)' },
+                  { value: 'https', label: 'HTTPS (TLS Encrypted)' },
+                ]}
+              />
             </div>
 
             {protocol === 'https' ? (
@@ -267,32 +276,52 @@ export const Install: React.FC = () => {
 
           <div className="pt-4 border-t border-gray-100 dark:border-dark-border space-y-3">
             <h3 className="text-xs font-bold text-gray-700 dark:text-dark-text uppercase tracking-wider">
-              Built-in Package &amp; Registry Features
+              Built-in Platform Features
             </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="flex items-start space-x-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/70 dark:bg-dark-bg cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={enableRegistry}
-                  onChange={e => setEnableRegistry(e.target.checked)}
-                  className="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
-                />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/70 dark:bg-dark-bg cursor-pointer">
                 <div className="text-xs">
                   <div className="font-bold text-gray-900 dark:text-white">Container Registry (OCI)</div>
                   <div className="text-gray-500 dark:text-dark-muted">Built-in Docker &amp; Podman v2 image registry.</div>
                 </div>
-              </label>
-              <label className="flex items-start space-x-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/70 dark:bg-dark-bg cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={enableArtifactory}
-                  onChange={e => setEnableArtifactory(e.target.checked)}
-                  className="mt-0.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                <ToggleSwitch
+                  checked={enableRegistry}
+                  onChange={setEnableRegistry}
+                  ariaLabel="Enable Container Registry"
                 />
+              </label>
+              <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/70 dark:bg-dark-bg cursor-pointer">
                 <div className="text-xs">
                   <div className="font-bold text-gray-900 dark:text-white">Artifactory</div>
                   <div className="text-gray-500 dark:text-dark-muted">Host Maven, Generic, npm, PyPI &amp; Go packages.</div>
                 </div>
+                <ToggleSwitch
+                  checked={enableArtifactory}
+                  onChange={setEnableArtifactory}
+                  ariaLabel="Enable Artifactory"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/70 dark:bg-dark-bg cursor-pointer">
+                <div className="text-xs">
+                  <div className="font-bold text-gray-900 dark:text-white">ProGit Pages</div>
+                  <div className="text-gray-500 dark:text-dark-muted">Static site &amp; docs hosting from branches.</div>
+                </div>
+                <ToggleSwitch
+                  checked={enablePages}
+                  onChange={setEnablePages}
+                  ariaLabel="Enable ProGit Pages"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/70 dark:bg-dark-bg cursor-pointer">
+                <div className="text-xs">
+                  <div className="font-bold text-gray-900 dark:text-white">ProGit Forms</div>
+                  <div className="text-gray-500 dark:text-dark-muted">Online forms with Git storage &amp; tabular views.</div>
+                </div>
+                <ToggleSwitch
+                  checked={enableForms}
+                  onChange={setEnableForms}
+                  ariaLabel="Enable ProGit Forms"
+                />
               </label>
             </div>
           </div>
