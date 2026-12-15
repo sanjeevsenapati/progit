@@ -3,7 +3,7 @@ set -euo pipefail
 
 # ==============================================================================
 # ProGit Multi-Platform Release Build Script
-# Targets: macOS (arm64, amd64), Linux (amd64, arm64), Windows (amd64, arm64)
+# Targets: macOS (arm64, amd64), Linux (amd64, arm64)
 # ==============================================================================
 
 DEFAULT_VERSION="2.0.1-LTS"
@@ -34,14 +34,12 @@ fi
 rm -rf "${DIST_DIR}"
 mkdir -p "${DIST_DIR}"
 
-# Matrix of targets: OS/ARCH/ARCHIVE_FORMAT
+# Targets: OS/ARCH/ARCHIVE_FORMAT
 TARGETS=(
     "darwin:arm64:tar.gz:progit"
     "darwin:amd64:tar.gz:progit"
     "linux:amd64:tar.gz:progit"
     "linux:arm64:tar.gz:progit"
-    "windows:amd64:zip:progit.exe"
-    "windows:arm64:zip:progit.exe"
 )
 
 LDFLAGS="-s -w -X main.Version=${VERSION} -X progit.io/progit/internal/api.Version=${VERSION}"

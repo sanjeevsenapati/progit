@@ -75,8 +75,6 @@ jobs:
             "darwin:amd64:tar.gz:progit"
             "linux:amd64:tar.gz:progit"
             "linux:arm64:tar.gz:progit"
-            "windows:amd64:zip:progit.exe"
-            "windows:arm64:zip:progit.exe"
           )
 
           for target in "${TARGETS[@]}"; do
@@ -114,7 +112,6 @@ jobs:
           name: ProGit ${{ steps.get_version.outputs.tag }}
           files: |
             dist/release/*.tar.gz
-            dist/release/*.zip
             dist/release/checksums.txt
           generate_release_notes: true
           draft: false
