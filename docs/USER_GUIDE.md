@@ -557,6 +557,9 @@ ProGit includes a built-in **Developer Toolbox** accessible from the top navigat
 
 ### 10.1 Built-in ProGit Actions CI/CD Runner
 ProGit `v3.8.0+` includes an integrated zero-agent CI/CD engine (`internal/actions/`) that executes workflows stored under `.progit/workflows/*.yml` or `.github/workflows/*.yml`:
+
+![ProGit Actions CI/CD Pipeline Run and Masked Deployment Logs](../assets/images/progit-actions-cicd.jpg)
+
 - **Triggers**: Runs automatically on `push` and `pull_request` events or manually via `workflow_dispatch` from the repository **Actions** tab (with built-in starter templates for **Quickstart**, **Go CI**, and **Java Maven CI**).
 - **Host & Container Runners**: Execute steps directly on the ProGit host or specify `container: <image>` (for example `maven:3.9-eclipse-temurin-21` or `golang:1.24`) to run jobs inside isolated Docker/Podman containers while automatically preserving the checked-out workspace.
 - **Encrypted Secrets & Artifacts**: Store AES-256-GCM encrypted secrets under repository **Settings &rarr; Secrets**, consume them via `${{ secrets.MY_SECRET }}`, and upload/download build artifacts via `actions/upload-artifact@v4`.
@@ -567,30 +570,91 @@ ProGit `v3.8.0+` includes an integrated zero-agent CI/CD engine (`internal/actio
   - `progit/k8s-deploy@v1`: Applies Kubernetes manifests or rolling image updates cleanly.
   - `progit/publish-package@v1` (aliases: `progit/artifactory-push`, `progit/maven-deploy`): Publishes JARs, archives, and build outputs straight to ProGit's Native Artifactory using automatic ephemeral `$PROGIT_JOB_TOKEN` authentication.
 
+**Example — Build & SSH Deploy to a Dev Server on `dev` Branch Push:**
+```yaml
+name: Auto-Deploy Dev Branch
+on:
+  push:
+    branches: [dev]
+jobs:
+  deploy:
+    runs-on: progit-local
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Java JAR
+        run: mvn -B package -DskipTests
+      - name: Deploy JAR via SCP + SSH
+        uses: progit/ssh-deploy@v1
+        with:
+          host: ${{ secrets.DEV_HOST }}
+          user: ${{ secrets.DEV_USER }}
+          password: ${{ secrets.DEV_PASS }}
+          source: target/app-dev.jar
+          target: /srv/myapp-dev/app.jar
+          post_script: |
+            sudo systemctl restart myapp-dev
+```
+
 ### 10.2 Built-in OCI Container Registry (`/v2/`)
 When `ENABLE_REGISTRY` is enabled, ProGit acts as an OCI-compliant container registry compatible with Docker and Podman:
+
+![ProGit OCI Container Registry with Docker and Podman Pull Snippets](../assets/images/progit-container-registry.jpg)
+
 ```bash
 # Authenticate using your ProGit username and password/Personal Access Token
-podman login progit.local:3443
-docker login progit.local:3443
+podman login progit.local:3443 -u admin
+docker login progit.local:3443 -u admin
 
-# Tag and push a multi-arch image under <owner>/<image>
-docker tag my-app:latest progit.local:3443/alice/my-app:1.0.0
-docker push progit.local:3443/alice/my-app:1.0.0
+# Tag, push, and pull an image under <owner>/<image>:<tag>
+docker tag my-app:latest progit.local:3443/admin/test-java-ci:1.0.0
+docker push progit.local:3443/admin/test-java-ci:1.0.0
+docker pull progit.local:3443/admin/test-java-ci:1.0.0
 ```
-- Browse pushed repositories, digests, architecture manifests, and copy-ready GHCR-style `docker pull` / `podman pull` commands in the web **Registry** tab.
-- Configure per-owner tag retention policies (`/api/v1/registry/retention/{owner}`) to automatically prune old tags while protecting recent builds.
+- Browse pushed repositories, digests, architecture manifests, and copy-ready GHCR-style `docker pull` / `podman pull` commands in **Packages &rarr; Container Images (OCI)**.
+- Configure per-owner tag retention policies (`GET/PUT /api/v1/registry/retention/{owner}`) to automatically prune old tags while protecting recent builds.
 
 ### 10.3 Native Artifactory (`/api/v1/packages/{owner}/...`)
 When `ENABLE_ARTIFACTORY` is enabled, teams can store and consume artifacts natively across **5 package ecosystems** backed by a unified SHA-256 deduplicated blob store (up to `512 MiB` per upload):
-- **Generic (`generic`)**: Versioned binary, installer, tarball, and `.jar` archives (`PUT/GET /api/v1/packages/{owner}/generic/{package}/{version}/{filename}`).
-- **Maven 2 (`maven`)**: Full `.pom`, `.jar`, `maven-metadata.xml`, and `.sha1` / `.md5` / `.sha256` checksum resolution (`/api/v1/packages/{owner}/maven/...`).
+
+![ProGit Native Artifactory Supporting Maven, Generic, npm, PyPI and Go](../assets/images/progit-artifactory-packages.jpg)
+
+```bash
+# Generic artifact upload & download
+curl -X PUT "http://localhost:3000/api/v1/packages/localtester/generic/orders-app/1.0.0/orders-app.jar" \
+  -H "Authorization: Bearer $TOKEN" --data-binary @target/orders-app-1.0.0.jar
+curl -O "http://localhost:3000/api/v1/packages/localtester/generic/orders-app/1.0.0/orders-app.jar"
+
+# Maven deploy
+mvn deploy -DaltDeploymentRepository=progit::default::http://localhost:3000/api/v1/packages/admin/maven
+
+# Go module proxy
+GOPROXY=http://localhost:3000/api/v1/packages/localtester/go go get progit.local/localtester/orders-app@v1.0.0
+
+# PyPI upload with twine
+twine upload --repository-url http://localhost:3000/api/v1/packages/localtester/pypi dist/*
+```
+- **Generic (`generic`)**: Versioned binary, installer, tarball, and `.jar` archives.
+- **Maven 2 (`maven`)**: Full `.pom`, `.jar`, `maven-metadata.xml`, and `.sha1` / `.md5` / `.sha256` checksum resolution.
 - **npm (`npm`)**: Scoped/unscoped tarball uploads and registry metadata (`/api/v1/packages/{owner}/npm/...`).
-- **PyPI (`pypi`)**: Standard `twine upload` endpoint and PEP 503 `/simple/` HTML index (`/api/v1/packages/{owner}/pypi/...`).
-- **Go Module Proxy (`go`)**: `GOPROXY`-compatible `@v/list`, `.info`, `.mod`, and `.zip` serving (`/api/v1/packages/{owner}/go/...`).
+- **PyPI (`pypi`)**: Standard `twine upload` endpoint and PEP 503 `/simple/` HTML index.
+- **Go Module Proxy (`go`)**: `GOPROXY`-compatible `@v/list`, `.info`, `.mod`, and `.zip` serving.
 
 ### 10.4 GitHub-Style Releases & Merged Branch Cleanup
-- Open **Releases** (`/{owner}/{repo}/releases`) or click the **Releases** (`Latest`) card in the repository right sidebar to publish versioned releases with Markdown release notes, automatic Git tag creation, prerelease flags, and multi-asset binary uploads/downloads.
+- Open **Releases** (`/{owner}/{repo}/releases`) or click the **Releases (`Latest`)** card in the repository right sidebar to publish versioned releases with Markdown release notes, automatic Git tag creation, prerelease flags, and multi-asset binary uploads/downloads.
+
+![ProGit GitHub-Style Releases Page and Binary Asset Downloads](../assets/images/progit-releases-ui.jpg)
+
+![ProGit Repository Code Browser Right Sidebar Releases Card](../assets/images/progit-repo-releases-sidebar.jpg)
+
+```bash
+# Create a release and upload a binary asset via REST API
+REL_ID=$(curl -s -X POST "http://localhost:3000/api/v1/repos/localtester/orders-app/releases" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"tag_name":"v1.0.1","title":"Orders Service v1.0.1","note":"Bugfixes and perf updates"}' | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+
+curl -s -X POST "http://localhost:3000/api/v1/repos/localtester/orders-app/releases/${REL_ID}/assets" \
+  -H "Authorization: Bearer $TOKEN" -F "file=@target/orders-app-1.0.1.jar"
+```
 - When merging a Pull Request, clicking **Delete branch** persistently records branch removal so page reloads accurately show **Branch deleted**.
 
 

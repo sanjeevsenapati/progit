@@ -90,6 +90,8 @@ Administrators can update core server parameters live from the **Configuration**
 - **Dynamic Propagation**: Updating the base URL immediately updates all Git clone instructions (Smart HTTP and SSH), Git CLI Quick Reference cards, container/package registry endpoints, and web links across all repositories without requiring a server reboot.
 - **Persistence**: Configuration is automatically saved to `app.ini` so it survives binary or container restarts.
 
+![ProGit Admin Configuration and Platform Feature Toggles](../assets/images/progit-admin-configuration.jpg)
+
 ### 2.2 User Management
 - **Search & Filter Users**:
   - Use the live search box in the **Users** tab to filter accounts by `username`, `email`, or `full_name`, and narrow the list with status filters (`All`, `Admins`, `Standard`, `Suspended`, or `Download Restricted`).
@@ -130,10 +132,29 @@ Administrators can update core server parameters live from the **Configuration**
 
 ### 2.5 Storage, DB Telemetry, Hot Archives, Live Restore & Scheduled Backups (`v3.8.0+`)
 Located under **Platform &rarr; Storage, DB & Backups** in the Admin left sidebar, this unified disaster-recovery workbench (`internal/backup/`) provides:
+
+![ProGit Admin Storage Breakdown, SQLite WAL Engine, Hot Archives and Scheduled Backups](../assets/images/progit-admin-storage-backups.jpg)
+
 - **Subsystem Footprint Telemetry (`GET /api/v1/admin/storage`)**: Real-time breakdown across `Git Repositories`, `SQLite DB + WAL`, `Container Registry`, `Artifactory`, `Backup Archives`, and `Actions Cache & Logs`, plus SQLite journal mode, page count/size, and freelist diagnostics.
 - **On-Demand Hot Snapshot Archives (`POST /api/v1/admin/backups`)**: Creates atomic, non-blocking `.tar.gz` archives using SQLite `VACUUM INTO` paired with an embedded `manifest.json` storing SHA-256 checksums. Admins can optionally toggle **Include Container Registry Images** and **Include Artifactory Packages**.
 - **Archive Portability & Point-in-Time Live Restore**: Download any stored `.tar.gz` snapshot (`GET /api/v1/admin/backups/{name}/download`), upload external `.tar.gz` archives (`POST /api/v1/admin/backups/upload`), delete obsolete backups (`DELETE /api/v1/admin/backups/{name}`), or trigger a SHA-256-verified live restore (`POST /api/v1/admin/backups/{name}/restore`).
 - **Scheduled Backups (`PUT /api/v1/admin/backups/schedule`)**: Autonomous background scheduler (`schedule.json`) supporting configurable run intervals, subsystem inclusion flags, and `keep_last` retention pruning so older scheduled archives are rotated automatically.
+
+**Example — Trigger Hot Backup & Configure Daily Retention via API:**
+```bash
+# 1. Inspect storage & SQLite WAL status
+curl -s http://localhost:3000/api/v1/admin/storage -H "Authorization: Bearer $ADMIN_TOKEN"
+
+# 2. Create atomic .tar.gz hot archive including Registry & Artifactory
+curl -s -X POST http://localhost:3000/api/v1/admin/backups \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"include_registry":true,"include_artifactory":true}'
+
+# 3. Enable daily scheduled backups retaining the last 7 archives
+curl -s -X PUT http://localhost:3000/api/v1/admin/backups/schedule \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"enabled":true,"interval_hours":24,"keep_last":7,"include_registry":true,"include_artifactory":true}'
+```
 
 ---
 
