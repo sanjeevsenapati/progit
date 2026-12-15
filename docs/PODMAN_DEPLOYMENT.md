@@ -40,10 +40,10 @@ podman pull ghcr.io/sanjeevsenapati/progit:2.0.1-LTS-linux-amd64
 ## 2. Directory Layout & Volume Persistence
 
 ProGit stores all dynamic state in `/data` inside the container:
-- `progit-data`: SQLite database file (`/data/db/progit.db`) in high-concurrency WAL mode with persistent web session storage across container restarts.
-- `progit-repositories`: Bare Git repositories (`/data/repositories/<owner>/<repo>.git`).
-- `progit-config`: Configuration overrides and SSL certificates (`/data/config/https/cert.pem` and `key.pem`).
-- `progit-logs`: Application operational logs (`/data/logs`).
+- `progit-data` (`/data/db`): SQLite database (`/data/db/progit.db` in WAL mode) plus `v3.8.0` subsystem directories (`/data/db/registry`, `/data/db/packages`, `/data/db/backups`, and `/data/db/actions_artifacts`).
+- `progit-repositories` (`/data/repositories`): Bare Git repositories (`<owner>/<repo>.git` and `<owner>/<repo>.wiki.git`).
+- `progit-config` (`/data/config`): Custom `app.ini` overrides and TLS certificates (`/data/config/https/cert.pem`, `key.pem`).
+- `progit-logs` (`/data/logs`): Application operational logs (`/data/logs`).
 
 Create persistent named volumes:
 ```bash
@@ -119,6 +119,12 @@ services:
       - PROGIT_REPO_ROOT=/data/repositories
       - PROGIT_SSH_ENABLED=true
       - PROGIT_SSH_PORT=2222
+      # v3.8.0 Platform Feature Toggles (configure here, /install, or Admin -> Configuration)
+      - PROGIT_ENABLE_REGISTRY=true
+      - PROGIT_ENABLE_ARTIFACTORY=true
+      - PROGIT_ENABLE_MESSAGING=true
+      - PROGIT_ENABLE_TOOLBOX=true
+      - PROGIT_ENABLE_TOOLBOX_DNS=true
     volumes:
       - progit-data:/data/db:Z
       - progit-repositories:/data/repositories:Z
@@ -141,6 +147,28 @@ volumes:
 Launch with:
 ```bash
 podman compose up -d
+```
+
+### 3.5 Quick Verification & Feature Smoke Test (`v3.8.0`)
+Verify the running container across Actions, OCI Container Registry, Native Artifactory, Releases, and Hot Backups:
+```bash
+# 1. Confirm ProGit v3.8.0 health and enabled subsystems
+curl -sk https://progit.local:3443/api/health
+curl -sk https://progit.local:3443/api/v1/features
+
+# 2. Authenticate and push a test container image with Podman
+TOKEN=$(curl -sk -X POST https://progit.local:3443/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"Admin12345!"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+podman login --tls-verify=false progit.local:3443 -u admin -p "$TOKEN"
+podman pull docker.io/library/alpine:3.20
+podman tag docker.io/library/alpine:3.20 progit.local:3443/admin/alpine:3.20
+podman push --tls-verify=false progit.local:3443/admin/alpine:3.20
+
+# 3. Publish and fetch a Generic Artifactory artifact
+curl -sk -X PUT "https://progit.local:3443/api/v1/packages/admin/generic/hello/1.0.0/hello.txt" \
+  -H "Authorization: Bearer $TOKEN" -d "hello from progit v3.8.0"
+curl -sk "https://progit.local:3443/api/v1/packages/admin/generic/hello/1.0.0/hello.txt"
 ```
 
 ---

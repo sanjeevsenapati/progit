@@ -40,10 +40,10 @@ docker pull ghcr.io/sanjeevsenapati/progit:2.0.1-LTS-linux-amd64
 ## 2. Directory Layout & Persistent Named Volumes
 
 ProGit persists all dynamic state within isolated Docker named volumes under `/data` inside the container:
-- `progit-data`: SQLite database file (`/data/db/progit.db`) configured in high-concurrency WAL mode with persistent session storage.
-- `progit-repositories`: Bare Git repositories (`/data/repositories/<owner>/<repo>.git`).
-- `progit-config`: Configuration overrides and SSL certificates (`/data/config/https/cert.pem` and `key.pem`).
-- `progit-logs`: Application operational logs (`/data/logs`).
+- `progit-data` (`/data/db`): SQLite database (`/data/db/progit.db` in WAL mode) plus `v3.8.0` subsystem storage subdirectories (`/data/db/registry` OCI blobs, `/data/db/packages` Artifactory blobs, `/data/db/backups` hot `.tar.gz` archives + `schedule.json`, and `/data/db/actions_artifacts`).
+- `progit-repositories` (`/data/repositories`): Bare Git repositories (`<owner>/<repo>.git` and `<owner>/<repo>.wiki.git`).
+- `progit-config` (`/data/config`): Custom `app.ini` overrides and TLS certificates (`/data/config/https/cert.pem`, `key.pem`).
+- `progit-logs` (`/data/logs`): Application operational logs (`/data/logs`).
 
 Create the persistent named volumes before starting:
 ```bash
@@ -142,6 +142,16 @@ services:
       - PROGIT_REPO_ROOT=/data/repositories
       - PROGIT_SSH_ENABLED=true
       - PROGIT_SSH_PORT=2222
+      # v3.8.0 Platform Feature Toggles (also configurable via /install and Admin -> Configuration)
+      - PROGIT_ENABLE_REGISTRY=true
+      - PROGIT_ENABLE_ARTIFACTORY=true
+      - PROGIT_ENABLE_MESSAGING=true
+      - PROGIT_ENABLE_TOOLBOX=true
+      - PROGIT_ENABLE_TOOLBOX_DNS=true
+      # Optional: Auto-create initial Super Admin on first boot (skip manual /install step)
+      # - PROGIT_ADMIN_USER=admin
+      # - PROGIT_ADMIN_EMAIL=admin@progit.local
+      # - PROGIT_ADMIN_PASSWORD=Admin12345!
       # Optional: Enable OpenID Connect / Google Workspace SSO
       # - PROGIT_OIDC_ENABLED=true
       # - PROGIT_OIDC_PROVIDER=google
@@ -188,6 +198,35 @@ docker compose pull && docker compose up -d
 
 # Stop service
 docker compose down
+```
+
+### 4.3 Quick Verification & Feature Smoke Test (`v3.8.0`)
+Once the `ghcr.io/sanjeevsenapati/progit:3.8.0` (or `:latest`) container is healthy, verify every subsystem directly from your terminal:
+```bash
+# 1. Verify container version and health probe
+curl -sk https://progit.local:3443/api/health
+curl -sk https://progit.local:3443/api/v1/features
+
+# 2. Authenticate and obtain an API token
+TOKEN=$(curl -sk -X POST https://progit.local:3443/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"Admin12345!"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+
+# 3. Test Native Artifactory (Generic Upload + Download)
+echo "hello-progit-3.8.0" > /tmp/sample.txt
+curl -sk -X PUT "https://progit.local:3443/api/v1/packages/admin/generic/demo-pkg/1.0.0/sample.txt" \
+  -H "Authorization: Bearer $TOKEN" --data-binary @/tmp/sample.txt
+curl -sk "https://progit.local:3443/api/v1/packages/admin/generic/demo-pkg/1.0.0/sample.txt"
+
+# 4. Test OCI Container Registry (Docker login / tag / push)
+docker login progit.local:3443 -u admin -p "$TOKEN"
+docker pull alpine:3.20 && docker tag alpine:3.20 progit.local:3443/admin/alpine:3.20
+docker push progit.local:3443/admin/alpine:3.20
+
+# 5. Trigger an Atomic Hot Backup Archive via Admin API
+curl -sk -X POST https://progit.local:3443/api/v1/admin/backups \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"include_registry":true,"include_artifactory":true}'
 ```
 
 ---
