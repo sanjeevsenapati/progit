@@ -2178,19 +2178,37 @@ podman run -d --name progit \
 # Deploy container with persistent volumes and healthcheck validation
 ./podman/deploy.sh ghcr.io/sanjeevsenapati/progit:latest</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
 
-        <h2>Volume Persistence</h2>
-        <p>ProGit stores all state in <code>/data</code> inside the container. We recommend mapping named volumes to ensure seamless data persistence across container updates:</p>
+        <h2>Volume Persistence &amp; v3.8.0 Subsystem Directories</h2>
+        <p>ProGit stores all persistent state under <code>/data</code> inside the container. In <code>v3.8.0+</code>, <code>/data/db</code> holds the SQLite database plus Container Registry, Artifactory, Backup Archives, and Actions artifact subdirectories so your existing <code>progit-data:/data/db</code> volume persists everything automatically:</p>
         <div class="table-container">
           <table>
             <thead><tr><th>Internal Path</th><th>Volume Purpose</th></tr></thead>
             <tbody>
-              <tr><td><code>/data/db</code></td><td>SQLite database file (<code>progit.db</code>) and WAL journal</td></tr>
-              <tr><td><code>/data/repositories</code></td><td>Bare Git repositories (<code>.git</code>)</td></tr>
+              <tr><td><code>/data/db</code></td><td>SQLite WAL database (<code>progit.db</code>) + <code>registry/</code>, <code>packages/</code>, <code>backups/</code>, and <code>actions_artifacts/</code></td></tr>
+              <tr><td><code>/data/repositories</code></td><td>Bare Git repositories (<code>&lt;owner&gt;/&lt;repo&gt;.git</code> and <code>.wiki.git</code>)</td></tr>
               <tr><td><code>/data/config</code></td><td>Custom <code>app.ini</code> configuration overrides and SSL certs</td></tr>
-              <tr><td><code>/data/ssh</code></td><td>Host SSH keys for built-in port 2222 server</td></tr>
+              <tr><td><code>/data/logs</code> &amp; <code>/data/ssh</code></td><td>Operational logs and host SSH keys for built-in port 2222 server</td></tr>
             </tbody>
           </table>
         </div>
+
+        <h2>Container Environment Toggles &amp; Quick Smoke Test</h2>
+        <pre><code># Run v3.8.0 with explicit Container Registry &amp; Artifactory feature flags
+docker run -d --name progit --restart=unless-stopped \
+  -p 3443:3443 -p 3000:3000 -p 2222:2222 \
+  -e PROGIT_DOMAIN=progit.local \
+  -e PROGIT_ROOT_URL=https://progit.local:3443/ \
+  -e PROGIT_ENABLE_REGISTRY=true \
+  -e PROGIT_ENABLE_ARTIFACTORY=true \
+  -v progit-data:/data/db \
+  -v progit-repositories:/data/repositories \
+  -v progit-config:/data/config \
+  -v progit-logs:/data/logs \
+  ghcr.io/sanjeevsenapati/progit:3.8.0
+
+# Verify health and enabled feature flags
+curl -sk https://progit.local:3443/api/health
+curl -sk https://progit.local:3443/api/v1/features</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
 
         <h2>Manual RHEL 9 / Rocky Linux 9 Installation Process</h2>
         <p>For enterprise Red Hat Enterprise Linux 9 (RHEL 9), Rocky Linux 9, or AlmaLinux 9 environments, follow this manual step-by-step procedure:</p>
@@ -3865,10 +3883,14 @@ Response:
         <h1 class="page-title">ProGit Actions CI/CD Runner</h1>
         <p class="page-subtitle">Built-in, zero-agent workflow automation with host and container runners, encrypted secrets, and turnkey deployments (<code>v3.8.0+</code>).</p>
 
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-actions-cicd.jpg" alt="ProGit Actions CI/CD Pipeline Run and Masked Deployment Logs" style="width: 100%; display: block;" />
+        </div>
+
         <h2>Workflow Discovery &amp; Triggers</h2>
         <p>Place YAML workflows in <code>.progit/workflows/*.yml</code> (or <code>.github/workflows/*.yml</code>). ProGit triggers runs on <code>push</code>, <code>pull_request</code>, or manual <code>workflow_dispatch</code>, and provides starter templates (<strong>Quickstart</strong>, <strong>Go CI</strong>, and <strong>Java Maven CI</strong>) in the repository <strong>Actions</strong> tab.</p>
 
-        <h2>Host &amp; Container Execution</h2>
+        <h2>Example 1: Container Build &amp; Artifactory Publish</h2>
         <pre><code>name: Java Maven CI &amp; Publish
 on: [push]
 jobs:
@@ -3882,6 +3904,26 @@ jobs:
         with:
           type: maven
           path: target/*.jar</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+
+        <h2>Example 2: Auto-Deploy Dev Branch over Pure-Go SSH</h2>
+        <pre><code>name: Auto-Deploy Dev Branch
+on:
+  push:
+    branches: [dev]
+jobs:
+  deploy:
+    runs-on: progit-local
+    steps:
+      - uses: actions/checkout@v4
+      - run: mvn -B package -DskipTests
+      - uses: progit/ssh-deploy@v1
+        with:
+          host: ${{ secrets.DEV_HOST }}
+          user: ${{ secrets.DEV_USER }}
+          password: ${{ secrets.DEV_PASS }}
+          source: target/app-dev.jar
+          target: /srv/myapp-dev/app.jar
+          post_script: sudo systemctl restart myapp-dev</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
 
         <h2>Built-in Workflow Actions</h2>
         <ul>
@@ -3917,14 +3959,21 @@ jobs:
         <h1 class="page-title">Built-in OCI Container Registry</h1>
         <p class="page-subtitle">Docker &amp; Podman V2 registry embedded directly inside ProGit with Bearer auth, retention policies, and GHCR-style pull snippets (<code>v3.8.0+</code>).</p>
 
-        <h2>Push &amp; Pull Workflow</h2>
-        <pre><code># Log in with your ProGit username and password or Personal Access Token
-podman login progit.local:3443
-docker login progit.local:3443
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-container-registry.jpg" alt="ProGit OCI Container Registry with Docker and Podman Pull Snippets" style="width: 100%; display: block;" />
+        </div>
 
-# Push a multi-architecture or single-arch container image
-docker tag app:latest progit.local:3443/alice/app:3.8.0
-docker push progit.local:3443/alice/app:3.8.0</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+        <h2>Test Push &amp; Pull Workflow (Docker / Podman)</h2>
+        <pre><code># Log in with your ProGit username and password or Personal Access Token
+podman login progit.local:3443 -u admin
+docker login progit.local:3443 -u admin
+
+# Tag and push a multi-architecture or single-arch container image
+docker tag app:latest progit.local:3443/admin/test-java-ci:1.0.0
+docker push progit.local:3443/admin/test-java-ci:1.0.0
+
+# Pull using the GHCR-style command shown in the Packages UI
+docker pull progit.local:3443/admin/test-java-ci:1.0.0</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
 
         <h2>Capabilities</h2>
         <ul>
@@ -3955,6 +4004,10 @@ docker push progit.local:3443/alice/app:3.8.0</code><button class="copy-btn" onc
         <h1 class="page-title">Native Artifactory (Package Registry)</h1>
         <p class="page-subtitle">Unified SHA-256 deduplicated artifact hosting across Generic, Maven 2, npm, PyPI, and Go modules (<code>v3.8.0+</code>).</p>
 
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-artifactory-packages.jpg" alt="ProGit Native Artifactory Supporting Maven, Generic, npm, PyPI and Go" style="width: 100%; display: block;" />
+        </div>
+
         <h2>Supported Package Ecosystems</h2>
         <div class="table-container">
           <table>
@@ -3970,6 +4023,21 @@ docker push progit.local:3443/alice/app:3.8.0</code><button class="copy-btn" onc
             </tbody>
           </table>
         </div>
+
+        <h2>Quick Publish &amp; Download Examples</h2>
+        <pre><code># 1. Generic binary / JAR upload &amp; download
+curl -X PUT "http://localhost:3000/api/v1/packages/localtester/generic/orders-app/1.0.0/orders-app.jar" \
+  -H "Authorization: Bearer $TOKEN" --data-binary @target/orders-app-1.0.0.jar
+curl -O "http://localhost:3000/api/v1/packages/localtester/generic/orders-app/1.0.0/orders-app.jar"
+
+# 2. Maven deploy
+mvn deploy -DaltDeploymentRepository=progit::default::http://localhost:3000/api/v1/packages/admin/maven
+
+# 3. Go Module Proxy
+GOPROXY=http://localhost:3000/api/v1/packages/localtester/go go get progit.local/localtester/orders-app@v1.0.0
+
+# 4. PyPI upload
+twine upload --repository-url http://localhost:3000/api/v1/packages/localtester/pypi dist/*</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
 
         <div class="page-nav-buttons">
           <a href="#feature-registry" class="nav-btn" onclick="navigate('feature-registry')">
@@ -3993,12 +4061,28 @@ docker push progit.local:3443/alice/app:3.8.0</code><button class="copy-btn" onc
         <h1 class="page-title">GitHub-Style Releases &amp; Asset Distribution</h1>
         <p class="page-subtitle">Versioned software releases with automatic Git tags, Markdown release notes, binary assets, and persistent merged-branch cleanup (<code>v3.8.0+</code>).</p>
 
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-releases-ui.jpg" alt="ProGit GitHub-Style Releases Page and Binary Asset Downloads" style="width: 100%; display: block;" />
+        </div>
+
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-repo-releases-sidebar.jpg" alt="ProGit Repository Code Browser Right Sidebar Releases Card" style="width: 100%; display: block;" />
+        </div>
+
         <h2>Key Capabilities</h2>
         <ul>
           <li><strong>Dedicated Releases Page &amp; Sidebar Card</strong>: Browse releases at <code>/{owner}/{repo}/releases</code>, toggle cleanly via the <code>Tags | Releases</code> switcher, or jump straight from the <strong>Releases (Latest)</strong> card in the repository right sidebar.</li>
           <li><strong>Auto-Tagging &amp; Binary Assets</strong>: Creating a release automatically creates the Git tag if absent, renders rich Markdown changelogs, flags prereleases, and supports multi-file binary asset uploads/downloads via <code>/api/v1/repos/{owner}/{repo}/releases</code>.</li>
           <li><strong>Post-Merge Branch State Persistence</strong>: Merged Pull Requests track live branch presence (<code>head_branch_exists</code>) so clicking <strong>Delete branch</strong> permanently shows <em>Branch deleted</em> across refreshes.</li>
         </ul>
+
+        <h2>Test Creating a Release &amp; Uploading an Asset via API</h2>
+        <pre><code>REL_ID=$(curl -s -X POST "http://localhost:3000/api/v1/repos/localtester/orders-app/releases" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"tag_name":"v1.0.1","title":"Orders Service v1.0.1","note":"Bugfixes and binary assets"}' | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+
+curl -s -X POST "http://localhost:3000/api/v1/repos/localtester/orders-app/releases/${REL_ID}/assets" \
+  -H "Authorization: Bearer $TOKEN" -F "file=@target/orders-app-1.0.1.jar"</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
 
         <div class="page-nav-buttons">
           <a href="#feature-artifactory" class="nav-btn" onclick="navigate('feature-artifactory')">
@@ -4146,6 +4230,14 @@ podman exec -it progit /usr/local/bin/progit admin create-user \
         <h1 class="page-title">Redesigned Admin Console: Storage, Backups &amp; Feature Toggles</h1>
         <p class="page-subtitle">Grouped left-side navigation, live disk &amp; SQLite telemetry, hot snapshots, live restore, scheduled backups, and subsystem toggles (<code>v3.8.0+</code>).</p>
 
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-admin-storage-backups.jpg" alt="ProGit Admin Storage Breakdown, SQLite WAL Engine, Hot Archives and Scheduled Backups" style="width: 100%; display: block;" />
+        </div>
+
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-admin-configuration.jpg" alt="ProGit Admin Configuration and Platform Feature Toggles" style="width: 100%; display: block;" />
+        </div>
+
         <h2>Left-Side Admin Menu Structure</h2>
         <ul>
           <li><strong>Platform</strong>: <code>System Overview</code> and <code>Storage, DB &amp; Backups</code></li>
@@ -4160,6 +4252,17 @@ podman exec -it progit /usr/local/bin/progit admin create-user \
           <li><strong>Import, Export &amp; Live Restore</strong>: Upload external <code>.tar.gz</code> archives (<code>POST /api/v1/admin/backups/upload</code>), download backups, or trigger point-in-time live restore (<code>POST /api/v1/admin/backups/{name}/restore</code>).</li>
           <li><strong>Scheduled Backups</strong> (<code>PUT /api/v1/admin/backups/schedule</code>): Autonomous background backups persisted in <code>schedule.json</code> with configurable <code>keep_last</code> rotation pruning.</li>
         </ul>
+
+        <h2>Test Hot Backups &amp; Scheduled Retention via API</h2>
+        <pre><code># Create atomic .tar.gz archive including Container Registry &amp; Artifactory
+curl -s -X POST http://localhost:3000/api/v1/admin/backups \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"include_registry":true,"include_artifactory":true}'
+
+# Enable daily automatic backups retaining the latest 7 archives
+curl -s -X PUT http://localhost:3000/api/v1/admin/backups/schedule \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"enabled":true,"interval_hours":24,"keep_last":7,"include_registry":true,"include_artifactory":true}'</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
 
         <h2>Registry &amp; Artifactory Feature Toggles</h2>
         <p>Toggle <code>ENABLE_REGISTRY</code> and <code>ENABLE_ARTIFACTORY</code> during initial <code>/install</code> setup, in <code>conf/app.ini</code> <code>[features]</code>, via <code>PROGIT_ENABLE_REGISTRY</code> / <code>PROGIT_ENABLE_ARTIFACTORY</code>, or live inside <strong>Admin &rarr; Configuration</strong>.</p>
