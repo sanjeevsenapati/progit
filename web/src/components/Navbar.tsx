@@ -445,8 +445,8 @@ export const Navbar: React.FC = () => {
                   }
                 }}
                 onKeyDown={handleSearchKeyDown}
-                placeholder="Search repositories (e.g. owner/name)..."
-                className="w-full pl-9 pr-8 py-1.5 text-xs rounded-lg bg-gray-100 dark:bg-dark-bg border border-transparent focus:border-emerald-500 focus:bg-white dark:focus:bg-dark-bg focus:outline-none dark:text-white placeholder-gray-400 shadow-inner transition-all"
+                placeholder="Search repositories..."
+                className="w-full pl-9 pr-9 py-1.5 text-xs rounded-lg bg-gray-100 dark:bg-dark-bg border border-transparent focus:border-emerald-500 focus:bg-white dark:focus:bg-dark-bg focus:outline-none dark:text-white placeholder-gray-400 shadow-inner transition-all"
               />
               {searchQuery ? (
                 <button
@@ -474,7 +474,7 @@ export const Navbar: React.FC = () => {
             {searchOpen && (searchQuery.trim() !== '' || searchResults.length > 0) && (
               <div
                 ref={searchDropdownRef}
-                className="absolute left-0 right-0 top-full mt-1.5 bg-white dark:bg-dark-surface border border-gray-200 dark:border-dark-border rounded-xl shadow-2xl z-50 text-sm overflow-hidden divide-y divide-gray-100 dark:divide-dark-border"
+                className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 w-[calc(100vw-2rem)] sm:w-[26rem] md:w-[28rem] bg-white dark:bg-dark-surface border border-gray-200 dark:border-dark-border rounded-xl shadow-2xl z-50 text-sm overflow-hidden divide-y divide-gray-100 dark:divide-dark-border"
               >
                 {searchLoading && searchResults.length === 0 ? (
                   <div className="p-4 text-center text-gray-400 flex items-center justify-center space-x-2 text-sm">
@@ -496,22 +496,26 @@ export const Navbar: React.FC = () => {
                           navigate(`/${repo.owner_name}/${repo.name}`);
                         }}
                       >
-                        <div className="flex items-start space-x-2.5 min-w-0 pr-2">
-                          <div className="mt-0.5 w-5 h-5 rounded-md bg-gray-100 dark:bg-dark-bg flex items-center justify-center text-gray-500 dark:text-dark-muted flex-shrink-0">
-                            {repo.is_private ? <Lock className="w-3 h-3 text-amber-500" /> : <GitBranch className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />}
+                        <div className="flex items-start space-x-2.5 min-w-0 flex-1 pr-3">
+                          <div className="mt-0.5 w-6 h-6 rounded-md bg-gray-100 dark:bg-dark-bg flex items-center justify-center text-gray-500 dark:text-dark-muted flex-shrink-0">
+                            {repo.is_private ? <Lock className="w-3.5 h-3.5 text-amber-500" /> : <GitBranch className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />}
                           </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center space-x-1.5">
-                              <span className="text-gray-500 dark:text-dark-muted font-normal">{repo.owner_name} /</span>
-                              <span className="font-bold text-gray-900 dark:text-white truncate">{repo.name}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-xs text-gray-500 dark:text-dark-muted font-normal whitespace-nowrap shrink-0">
+                                {repo.owner_name} /
+                              </span>
+                              <span className="text-xs font-bold text-gray-900 dark:text-white truncate">
+                                {repo.name}
+                              </span>
                               {repo.is_private && (
-                                <span className="text-xs px-1.5 py-0.2 rounded-full border border-amber-500/30 text-amber-500 bg-amber-500/10">
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full border border-amber-500/30 text-amber-600 dark:text-amber-400 bg-amber-500/10 shrink-0">
                                   Private
                                 </span>
                               )}
                             </div>
                             {repo.description && (
-                              <p className="text-xs text-gray-500 dark:text-dark-muted truncate mt-0.5 max-w-xs">
+                              <p className="text-xs text-gray-500 dark:text-dark-muted truncate mt-0.5">
                                 {repo.description}
                               </p>
                             )}
