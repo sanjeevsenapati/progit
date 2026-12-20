@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { useAuth } from './lib/theme';
+import { usePlatformFeatures } from './lib/useFeatures';
 import { Navbar } from './components/Navbar';
 import { Landing } from './pages/Landing';
 import { Login } from './pages/Login';
@@ -40,6 +41,8 @@ import { Messages } from './pages/Messages';
 import { ImportRepo } from './pages/ImportRepo';
 import { FormsWorkspace } from './pages/FormsWorkspace';
 import { PublicForm } from './pages/PublicForm';
+import { StudioWorkspace } from './pages/StudioWorkspace';
+import { PublicStudioView } from './pages/PublicStudioView';
 import { GlobalDialogProvider } from './components/ModalDialog';
 import { initLinkInterceptor, onNavigate, onProgress } from './lib/router';
 
@@ -47,6 +50,7 @@ const Toolbox = lazy(() => import('./pages/Toolbox'));
 
 export const App: React.FC = () => {
   const { user, loading } = useAuth();
+  const features = usePlatformFeatures();
   const [currentPath, setCurrentPath] = useState(window.location.pathname);
   const [currentSearch, setCurrentSearch] = useState(window.location.search);
   const [isNavigating, setIsNavigating] = useState(false);
@@ -90,7 +94,15 @@ export const App: React.FC = () => {
     const path = currentPath;
 
     if (path === '/') {
-      return user ? <Dashboard /> : <Landing />;
+      if (user) return <Dashboard />;
+      if (!features.loaded) {
+        return (
+          <div className="py-24 flex flex-col items-center justify-center text-gray-400 space-y-3">
+            <div className="w-6 h-6 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
+          </div>
+        );
+      }
+      return features.landingPageEnabled ? <Landing /> : <Login />;
     }
     if (path === '/login') return <Login />;
     if (path === '/register') return <Register />;
@@ -126,6 +138,22 @@ export const App: React.FC = () => {
       const fSegs = path.split('/').filter(Boolean);
       if (fSegs.length >= 3) {
         return <PublicForm key={currentPath} owner={fSegs[1]} slug={fSegs[2]} />;
+      }
+    }
+    if (path === '/studio') {
+      return <StudioWorkspace key={currentPath + currentSearch} />;
+    }
+    if (path.startsWith('/studio/')) {
+      const sSegs = path.split('/').filter(Boolean);
+      if (sSegs.length >= 3) {
+        return <StudioWorkspace key={currentPath} initialOwner={sSegs[1]} initialSlug={sSegs[2]} />;
+      }
+      return <StudioWorkspace key={currentPath} />;
+    }
+    if (path.startsWith('/s/')) {
+      const sSegs = path.split('/').filter(Boolean);
+      if (sSegs.length >= 3) {
+        return <PublicStudioView key={currentPath} owner={sSegs[1]} slug={sSegs[2]} />;
       }
     }
     if (path === '/toolbox' || path.startsWith('/toolbox/')) {

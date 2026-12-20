@@ -238,6 +238,8 @@ export const FormsWorkspace: React.FC<FormsWorkspaceProps> = ({
     cta_text: '',
   });
   const [savingForm, setSavingForm] = useState(false);
+  const [builderSection, setBuilderSection] = useState<'questions' | 'design' | 'settings'>('questions');
+  const [selectedFieldIdx, setSelectedFieldIdx] = useState(0);
   const [previewAnswers, setPreviewAnswers] = useState<Record<string, any>>({});
   const [previewSubmittedMsg, setPreviewSubmittedMsg] = useState('');
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
@@ -260,6 +262,7 @@ export const FormsWorkspace: React.FC<FormsWorkspaceProps> = ({
   // New Form Modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createPresetId, setCreatePresetId] = useState('bug');
+  const [createLayout, setCreateLayout] = useState<'conversational' | 'classic'>('conversational');
   const [createOwner, setCreateOwner] = useState('');
   const [createTitle, setCreateTitle] = useState(STARTER_PRESETS[1].title);
   const [createDescription, setCreateDescription] = useState(STARTER_PRESETS[1].description);
@@ -279,6 +282,8 @@ export const FormsWorkspace: React.FC<FormsWorkspaceProps> = ({
     setDraftDesign(resolveFormDesign(f.design));
     setPreviewAnswers({});
     setPreviewSubmittedMsg('');
+    setSelectedFieldIdx(0);
+    setBuilderSection('questions');
     setSortCol(null);
     setSortDir('desc');
     setColumnFilters({});
@@ -308,9 +313,6 @@ export const FormsWorkspace: React.FC<FormsWorkspaceProps> = ({
           loadDraftFromForm(match);
           return;
         }
-      }
-      if (list.length > 0 && !selectedForm) {
-        loadDraftFromForm(list[0]);
       }
     } catch (err: any) {
       showToast(err.message || 'Failed to load forms', 'error');
@@ -379,6 +381,11 @@ export const FormsWorkspace: React.FC<FormsWorkspaceProps> = ({
         title: createTitle.trim(),
         description: createDescription.trim(),
         fields: preset.fields,
+        design: {
+          layout: createLayout,
+          theme: 'emerald',
+          welcome_screen: createLayout === 'conversational',
+        },
         is_open: true,
       });
       setForms(prev => [created, ...prev]);
@@ -460,6 +467,23 @@ export const FormsWorkspace: React.FC<FormsWorkspaceProps> = ({
         options: needsOptions ? ['Option 1', 'Option 2', 'Option 3'] : undefined,
       },
     ]);
+    setSelectedFieldIdx(draftFields.length);
+  };
+
+  const duplicateField = (idx: number) => {
+    const src = draftFields[idx];
+    if (!src) return;
+    const copy: FormField = {
+      ...JSON.parse(JSON.stringify(src)),
+      id: `field_${Date.now().toString(36)}_copy`,
+      label: `${src.label} (Copy)`,
+    };
+    setDraftFields(prev => {
+      const next = [...prev];
+      next.splice(idx + 1, 0, copy);
+      return next;
+    });
+    setSelectedFieldIdx(idx + 1);
   };
 
   const updateField = (idx: number, patch: Partial<FormField>) => {
@@ -488,10 +512,12 @@ export const FormsWorkspace: React.FC<FormsWorkspaceProps> = ({
       next.splice(target, 0, item);
       return next;
     });
+    if (selectedFieldIdx === idx) setSelectedFieldIdx(target);
   };
 
   const removeField = (idx: number) => {
     setDraftFields(prev => prev.filter((_, i) => i !== idx));
+    setSelectedFieldIdx(prev => Math.max(0, Math.min(prev, draftFields.length - 2)));
   };
 
   const handleDeleteSubmission = async (subId: number) => {
@@ -776,105 +802,202 @@ export const FormsWorkspace: React.FC<FormsWorkspaceProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT SIDEBAR: Forms List (auto-collapsed in Data View so maximum table columns fit) */}
-        {!isFullWidthDataView && (
-          <aside className="lg:col-span-4 xl:col-span-3 space-y-3">
-          <div className="relative">
-            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              value={formSearch}
-              onChange={e => setFormSearch(e.target.value)}
-              placeholder="Filter your forms..."
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            />
-          </div>
+      <div className="space-y-4">
+        {/* TABULAR FORMS DIRECTORY (replaces stacked sidebar list) */}
+        {!selectedForm ? (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={formSearch}
+                  onChange={e => setFormSearch(e.target.value)}
+                  placeholder="Filter forms by title, slug, or owner..."
+                  className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <span className="text-xs font-semibold text-gray-500 dark:text-dark-muted">
+                {filteredForms.length} {filteredForms.length === 1 ? 'form' : 'forms'}
+              </span>
+            </div>
 
-          <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-xs divide-y divide-gray-100 dark:divide-dark-border/60 overflow-hidden">
             {loadingList ? (
-              <div className="p-6 text-center text-xs text-gray-400 flex items-center justify-center space-x-2">
+              <div className="p-12 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-center text-xs text-gray-400 flex items-center justify-center space-x-2">
                 <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
                 <span>Loading forms...</span>
               </div>
             ) : filteredForms.length === 0 ? (
-              <div className="p-6 text-center space-y-2 text-xs text-gray-500 dark:text-dark-muted">
-                <p>No forms yet.</p>
+              <div className="p-12 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-center space-y-3 shadow-xs">
+                <ClipboardList className="w-10 h-10 text-emerald-500 mx-auto" />
+                <h2 className="text-base font-bold text-gray-900 dark:text-white">
+                  {forms.length === 0 ? 'Create Your First Online Form' : 'No Matching Forms'}
+                </h2>
+                <p className="text-xs text-gray-500 dark:text-dark-muted max-w-md mx-auto">
+                  Every form automatically provisions a private Git repository (<code className="font-mono">progit-forms</code>) storing <code className="font-mono">schema.json</code> and live CSV/JSONL response tables.
+                </p>
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(true)}
-                  className="text-emerald-600 dark:text-emerald-400 font-bold hover:underline cursor-pointer"
+                  className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm cursor-pointer"
                 >
-                  Create your first form &rarr;
+                  <Plus className="w-4 h-4" />
+                  <span>Create New Form</span>
                 </button>
               </div>
             ) : (
-              filteredForms.map(f => {
-                const isSelected = selectedForm?.id === f.id;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => selectForm(f)}
-                    className={`w-full text-left p-3.5 transition-colors cursor-pointer space-y-1 ${
-                      isSelected
-                        ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-l-2 border-emerald-500'
-                        : 'hover:bg-gray-50 dark:hover:bg-dark-hover/40'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-gray-900 dark:text-white truncate">{f.title}</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 dark:bg-dark-hover text-gray-700 dark:text-dark-text shrink-0">
-                        {f.num_submissions}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] text-gray-500 dark:text-dark-muted font-mono">
-                      <span className="truncate">/f/{f.owner_name}/{f.slug}</span>
-                      <span className={f.is_open ? 'text-emerald-600 dark:text-emerald-400 font-sans font-semibold' : 'text-amber-600 dark:text-amber-400 font-sans font-semibold'}>
-                        {f.is_open ? 'Open' : 'Closed'}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })
+              <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-xs overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="min-w-full border-collapse text-xs">
+                    <thead className="bg-gray-50 dark:bg-dark-hover/70 border-b border-gray-200 dark:border-dark-border">
+                      <tr className="divide-x divide-gray-200/70 dark:divide-dark-border/70">
+                        <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                          Form
+                        </th>
+                        <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                          Share Look
+                        </th>
+                        <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                          Share URL
+                        </th>
+                        <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                          Status
+                        </th>
+                        <th className="px-4 py-3 text-right font-bold uppercase tracking-wider text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                          Responses
+                        </th>
+                        <th className="px-4 py-3 text-left font-bold uppercase tracking-wider text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                          Backing Git Repo
+                        </th>
+                        <th className="px-4 py-3 text-right font-bold uppercase tracking-wider text-gray-600 dark:text-gray-300 whitespace-nowrap">
+                          Actions
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 dark:divide-dark-border/60">
+                      {filteredForms.map(f => {
+                        const look = resolveFormDesign(f.design).layout;
+                        return (
+                          <tr
+                            key={f.id}
+                            onClick={() => selectForm(f, 'builder')}
+                            className="hover:bg-emerald-50/40 dark:hover:bg-dark-hover/40 cursor-pointer transition-colors divide-x divide-gray-100 dark:divide-dark-border/50"
+                          >
+                            <td className="px-4 py-3 font-bold text-gray-900 dark:text-white whitespace-nowrap">
+                              <div className="max-w-[220px] truncate">{f.title}</div>
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                                  look === 'conversational'
+                                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
+                                    : 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25'
+                                }`}
+                              >
+                                {look === 'conversational' ? (
+                                  <Layers className="w-3 h-3" />
+                                ) : (
+                                  <ListChecks className="w-3 h-3" />
+                                )}
+                                <span>{look === 'conversational' ? 'Modern Slides' : 'Classic Flat'}</span>
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-gray-500 dark:text-dark-muted whitespace-nowrap">
+                              /f/{f.owner_name}/{f.slug}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  f.is_open
+                                    ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                }`}
+                              >
+                                {f.is_open ? 'Open' : 'Closed'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono font-bold text-gray-900 dark:text-white whitespace-nowrap">
+                              {f.num_submissions}
+                            </td>
+                            <td
+                              className="px-4 py-3 font-mono whitespace-nowrap"
+                              onClick={e => e.stopPropagation()}
+                            >
+                              <a
+                                href={`/${f.owner_name}/${f.repo_name}/tree/main/forms/${f.slug}`}
+                                className="inline-flex items-center space-x-1 text-emerald-600 dark:text-emerald-400 hover:underline"
+                              >
+                                <GitBranch className="w-3.5 h-3.5" />
+                                <span>{f.owner_name}/{f.repo_name}</span>
+                              </a>
+                            </td>
+                            <td
+                              className="px-4 py-3 text-right whitespace-nowrap"
+                              onClick={e => e.stopPropagation()}
+                            >
+                              <div className="inline-flex items-center space-x-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => selectForm(f, 'builder')}
+                                  className="px-2.5 py-1 rounded-md border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg hover:bg-gray-50 dark:hover:bg-dark-hover text-[11px] font-semibold text-gray-700 dark:text-dark-text cursor-pointer"
+                                >
+                                  Design
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => selectForm(f, 'responses')}
+                                  className="px-2.5 py-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                                >
+                                  Data ({f.num_submissions})
+                                </button>
+                                <a
+                                  href={`/f/${f.owner_name}/${f.slug}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="p-1.5 rounded-md border border-gray-200 dark:border-dark-border text-gray-500 hover:text-emerald-600 dark:hover:text-emerald-400"
+                                  title="Open public form"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </a>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             )}
           </div>
-          </aside>
-        )}
-
-        {/* RIGHT PANE: Builder / Preview / Full-Width Tabular Data View */}
-        <section className={isFullWidthDataView ? 'lg:col-span-12 min-w-0 space-y-4' : 'lg:col-span-8 xl:col-span-9 min-w-0 space-y-5'}>
-          {!selectedForm ? (
-            <div className="p-12 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-center space-y-3 shadow-xs">
-              <ClipboardList className="w-10 h-10 text-emerald-500 mx-auto" />
-              <h2 className="text-base font-bold text-gray-900 dark:text-white">Create Your First Online Form</h2>
-              <p className="text-xs text-gray-500 dark:text-dark-muted max-w-md mx-auto">
-                Every form automatically provisions a private Git repository (<code className="font-mono">progit-forms</code>) in your user space storing <code className="font-mono">schema.json</code> and live CSV/JSONL response tables.
-              </p>
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(true)}
-                className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Create New Form</span>
-              </button>
-            </div>
-          ) : (
-            <>
+        ) : (
+          <section className="min-w-0 space-y-4">
               {/* Selected Form Header + Share Bar */}
               <div className="p-4 sm:p-5 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-xs space-y-3.5">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <div className="min-w-0 flex items-start sm:items-center gap-3">
-                    {isFullWidthDataView && (
+                    {isFullWidthDataView ? (
                       <button
                         type="button"
                         onClick={() => selectForm(selectedForm, 'builder')}
                         className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-gray-50 dark:bg-dark-bg hover:bg-gray-100 dark:hover:bg-dark-hover text-xs font-bold text-gray-700 dark:text-white shrink-0 transition-colors cursor-pointer"
-                        title="Return to Form Designer & Sidebar"
+                        title="Return to Form Designer"
                       >
                         <ArrowLeft className="w-3.5 h-3.5" />
                         <span>Back to Designer</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedForm(null);
+                          window.history.replaceState({}, '', '/forms');
+                        }}
+                        className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-gray-50 dark:bg-dark-bg hover:bg-gray-100 dark:hover:bg-dark-hover text-xs font-bold text-gray-700 dark:text-white shrink-0 transition-colors cursor-pointer"
+                        title="Back to All Forms Table"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>All Forms</span>
                       </button>
                     )}
                     <div className="min-w-0">
@@ -990,356 +1113,595 @@ export const FormsWorkspace: React.FC<FormsWorkspaceProps> = ({
                 </div>
               </div>
 
-              {/* TAB 1: DESIGNER & SETTINGS */}
+              {/* TAB 1: SPLIT STUDIO DESIGNER */}
               {activeTab === 'builder' && (
-                <form onSubmit={handleSaveForm} className="space-y-5">
-                  <div className="p-5 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-xs space-y-4">
-                    <h3 className="text-sm font-bold text-gray-900 dark:text-white border-b border-gray-100 dark:border-dark-border pb-2">
-                      Form Details &amp; Access Policy
-                    </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">
-                          Form Title *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={draftTitle}
-                          onChange={e => setDraftTitle(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">
-                          Confirmation Message
-                        </label>
-                        <input
-                          type="text"
-                          value={draftConfirmMsg}
-                          onChange={e => setDraftConfirmMsg(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                        />
-                      </div>
+                <form onSubmit={handleSaveForm} className="space-y-4">
+                  {/* Studio Sub-navigation & Sticky Save Bar */}
+                  <div className="p-3 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-xs flex flex-wrap items-center justify-between gap-3">
+                    <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-gray-100 dark:bg-dark-bg border border-gray-200/80 dark:border-dark-border">
+                      <button
+                        type="button"
+                        onClick={() => setBuilderSection('questions')}
+                        className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                          builderSection === 'questions'
+                            ? 'bg-white dark:bg-dark-surface text-gray-900 dark:text-white shadow-xs'
+                            : 'text-gray-600 dark:text-dark-muted hover:text-gray-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <ListChecks className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>Questions ({draftFields.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBuilderSection('design')}
+                        className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                          builderSection === 'design'
+                            ? 'bg-white dark:bg-dark-surface text-gray-900 dark:text-white shadow-xs'
+                            : 'text-gray-600 dark:text-dark-muted hover:text-gray-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Palette className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>Design &amp; Theme</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBuilderSection('settings')}
+                        className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                          builderSection === 'settings'
+                            ? 'bg-white dark:bg-dark-surface text-gray-900 dark:text-white shadow-xs'
+                            : 'text-gray-600 dark:text-dark-muted hover:text-gray-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Sliders className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>Settings &amp; Access</span>
+                      </button>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">
-                        Description
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={draftDescription}
-                        onChange={e => setDraftDescription(e.target.value)}
-                        placeholder="Instructions for respondents..."
-                        className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                      <label className="flex items-center justify-between gap-2 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/50 cursor-pointer">
-                        <span className="text-xs font-semibold text-gray-800 dark:text-white">Accepting Responses</span>
-                        <ToggleSwitch
-                          id="form_is_open_toggle"
-                          checked={draftIsOpen}
-                          onChange={setDraftIsOpen}
-                          ariaLabel="Accepting Responses"
-                        />
-                      </label>
-                      <label className="flex items-center justify-between gap-2 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/50 cursor-pointer">
-                        <span className="text-xs font-semibold text-gray-800 dark:text-white">Require Sign-in</span>
-                        <ToggleSwitch
-                          id="form_require_auth_toggle"
-                          checked={draftRequireAuth}
-                          onChange={v => {
-                            setDraftRequireAuth(v);
-                            if (!v) setDraftOnePerUser(false);
-                          }}
-                          ariaLabel="Require Sign-in"
-                        />
-                      </label>
-                      <label className="flex items-center justify-between gap-2 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/50 cursor-pointer">
-                        <span className="text-xs font-semibold text-gray-800 dark:text-white">Limit 1 Per User</span>
-                        <ToggleSwitch
-                          id="form_one_per_user_toggle"
-                          disabled={!draftRequireAuth}
-                          checked={draftRequireAuth && draftOnePerUser}
-                          onChange={setDraftOnePerUser}
-                          ariaLabel="Limit 1 Per User"
-                        />
-                      </label>
-                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingForm}
+                      className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                    >
+                      {savingForm ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                      <span>{savingForm ? 'Saving...' : 'Save Changes'}</span>
+                    </button>
                   </div>
 
-                  {/* Appearance & Theme Card */}
-                  <div className="p-5 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-xs space-y-4">
-                    <div className="flex items-center justify-between border-b border-gray-100 dark:border-dark-border pb-2">
-                      <div className="flex items-center space-x-2">
-                        <Palette className="w-4 h-4 text-emerald-500" />
-                        <h3 className="text-sm font-bold text-gray-900 dark:text-white">
-                          Appearance &amp; Flow Style
-                        </h3>
-                      </div>
-                      <span className="text-[11px] font-medium text-gray-500 dark:text-dark-muted">
-                        Modern Youform-inspired runner
-                      </span>
-                    </div>
+                  {/* Two-Column Split: Left Focused Controls, Right Real-Time Preview */}
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                    <div className="xl:col-span-7 space-y-4">
+                      {/* SECTION 1: QUESTIONS & VISUAL OPTIONS */}
+                      {builderSection === 'questions' && (
+                        <div className="space-y-3">
+                          {draftFields.map((field, idx) => {
+                            const isExpanded = selectedFieldIdx === idx;
+                            const hasOptions = field.type === 'select' || field.type === 'radio' || field.type === 'checkbox';
+                            const supportsPlaceholder =
+                              field.type === 'text' ||
+                              field.type === 'textarea' ||
+                              field.type === 'email' ||
+                              field.type === 'number';
+                            const typeLabel = FIELD_TYPE_OPTIONS.find(o => o.value === field.type)?.label || field.type;
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setDraftDesign(prev => ({ ...prev, layout: 'conversational' }))}
-                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                          draftDesign.layout === 'conversational'
-                            ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/30 ring-1 ring-emerald-500/30'
-                            : 'border-gray-200 dark:border-dark-border hover:border-gray-300 dark:hover:border-gray-600'
-                        }`}
-                      >
-                        <div className="flex items-center space-x-2 text-xs font-bold text-gray-900 dark:text-white">
-                          <Layers className="w-4 h-4 text-emerald-500" />
-                          <span>Conversational Flow</span>
+                            if (!isExpanded) {
+                              return (
+                                <div
+                                  key={field.id}
+                                  onClick={() => setSelectedFieldIdx(idx)}
+                                  className="px-4 py-3 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface hover:border-emerald-500/60 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                                >
+                                  <div className="flex items-center space-x-3 min-w-0">
+                                    <span className="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-dark-bg font-mono text-[11px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                                      #{idx + 1}
+                                    </span>
+                                    <span className="text-xs font-bold text-gray-900 dark:text-white truncate">
+                                      {field.label || 'Untitled question'}
+                                    </span>
+                                    <span className="hidden sm:inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-100 dark:bg-dark-hover text-gray-500 dark:text-dark-muted shrink-0">
+                                      {typeLabel}
+                                    </span>
+                                    {field.required && (
+                                      <span className="text-[10px] font-bold text-rose-500 shrink-0">* Required</span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center space-x-1 shrink-0" onClick={e => e.stopPropagation()}>
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      onClick={() => moveField(idx, -1)}
+                                      className="p-1 text-gray-400 hover:text-gray-700 dark:hover:text-white disabled:opacity-25 cursor-pointer"
+                                      title="Move up"
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === draftFields.length - 1}
+                                      onClick={() => moveField(idx, 1)}
+                                      className="p-1 text-gray-400 hover:text-gray-700 dark:hover:text-white disabled:opacity-25 cursor-pointer"
+                                      title="Move down"
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => duplicateField(idx)}
+                                      className="p-1 text-gray-400 hover:text-emerald-500 cursor-pointer"
+                                      title="Duplicate question"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={draftFields.length <= 1}
+                                      onClick={() => removeField(idx)}
+                                      className="p-1 text-gray-400 hover:text-red-500 disabled:opacity-25 cursor-pointer"
+                                      title="Delete question"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            }
+
+                            return (
+                              <div
+                                key={field.id}
+                                className="p-4 sm:p-5 rounded-xl border-2 border-emerald-500/70 bg-white dark:bg-dark-surface shadow-sm space-y-3.5"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-100 dark:border-dark-border">
+                                  <div className="flex items-center space-x-2">
+                                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                                      Question #{idx + 1}
+                                    </span>
+                                    <span className="text-[11px] font-medium text-gray-400 dark:text-dark-muted">
+                                      Editing
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center space-x-1">
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      onClick={() => moveField(idx, -1)}
+                                      className="p-1.5 rounded-md border border-gray-200 dark:border-dark-border text-gray-500 hover:bg-gray-50 dark:hover:bg-dark-hover disabled:opacity-30 cursor-pointer"
+                                      title="Move up"
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === draftFields.length - 1}
+                                      onClick={() => moveField(idx, 1)}
+                                      className="p-1.5 rounded-md border border-gray-200 dark:border-dark-border text-gray-500 hover:bg-gray-50 dark:hover:bg-dark-hover disabled:opacity-30 cursor-pointer"
+                                      title="Move down"
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => duplicateField(idx)}
+                                      className="p-1.5 rounded-md border border-gray-200 dark:border-dark-border text-gray-500 hover:text-emerald-500 hover:bg-gray-50 dark:hover:bg-dark-hover cursor-pointer"
+                                      title="Duplicate question"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={draftFields.length <= 1}
+                                      onClick={() => removeField(idx)}
+                                      className="p-1.5 rounded-md border border-red-200 dark:border-red-900/50 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-30 cursor-pointer"
+                                      title="Delete question"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                  <div className="sm:col-span-2">
+                                    <label className="block text-[11px] font-semibold text-gray-600 dark:text-dark-muted mb-1">
+                                      Question Label *
+                                    </label>
+                                    <input
+                                      type="text"
+                                      required
+                                      value={field.label}
+                                      onChange={e => updateField(idx, { label: e.target.value })}
+                                      placeholder="Ask your question..."
+                                      className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-xs font-semibold text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-gray-600 dark:text-dark-muted mb-1">
+                                      Answer Type
+                                    </label>
+                                    <ThemedSelect
+                                      value={field.type}
+                                      onChange={v => updateField(idx, { type: v as FormFieldType })}
+                                      ariaLabel="Field Type"
+                                      buttonClassName="w-full py-2 bg-white dark:bg-dark-bg"
+                                      options={FIELD_TYPE_OPTIONS}
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className={`grid grid-cols-1 ${supportsPlaceholder ? 'sm:grid-cols-2' : ''} gap-3`}>
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-gray-600 dark:text-dark-muted mb-1">
+                                      Helper Subtitle (optional)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={field.help_text || ''}
+                                      onChange={e => updateField(idx, { help_text: e.target.value })}
+                                      placeholder="Explain what to enter..."
+                                      className="w-full px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs text-gray-700 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                    />
+                                  </div>
+                                  {supportsPlaceholder && (
+                                    <div>
+                                      <label className="block text-[11px] font-semibold text-gray-600 dark:text-dark-muted mb-1">
+                                        Input Placeholder (optional)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={field.placeholder || ''}
+                                        onChange={e => updateField(idx, { placeholder: e.target.value })}
+                                        placeholder="e.g. Type your answer..."
+                                        className="w-full px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs text-gray-700 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* Visual Options Builder (individual rows, no commas needed) */}
+                                {hasOptions && (
+                                  <div className="space-y-2 pt-1">
+                                    <div className="flex items-center justify-between">
+                                      <label className="text-[11px] font-semibold text-gray-600 dark:text-dark-muted">
+                                        Choices ({(field.options || []).length})
+                                      </label>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const opts = field.options || [];
+                                          updateField(idx, { options: [...opts, `Option ${opts.length + 1}`] });
+                                        }}
+                                        className="inline-flex items-center space-x-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                                      >
+                                        <Plus className="w-3 h-3" />
+                                        <span>Add option</span>
+                                      </button>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                      {(field.options || []).map((opt, optIdx) => (
+                                        <div key={optIdx} className="flex items-center space-x-2">
+                                          <span className="w-6 h-6 rounded-md border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-[10px] font-mono font-bold text-gray-500 flex items-center justify-center shrink-0">
+                                            {String.fromCharCode(65 + (optIdx % 26))}
+                                          </span>
+                                          <input
+                                            type="text"
+                                            value={opt}
+                                            onChange={e => {
+                                              const next = [...(field.options || [])];
+                                              next[optIdx] = e.target.value;
+                                              updateField(idx, { options: next });
+                                            }}
+                                            placeholder={`Option ${optIdx + 1}`}
+                                            className="flex-1 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                          />
+                                          <button
+                                            type="button"
+                                            disabled={(field.options || []).length <= 1}
+                                            onClick={() => {
+                                              const next = (field.options || []).filter((_, i) => i !== optIdx);
+                                              updateField(idx, { options: next });
+                                            }}
+                                            className="p-1.5 text-gray-400 hover:text-red-500 disabled:opacity-25 cursor-pointer"
+                                            title="Remove option"
+                                          >
+                                            <X className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+
+                                <div className="pt-2 border-t border-gray-100 dark:border-dark-border flex items-center justify-between">
+                                  <label className="inline-flex items-center space-x-2.5 cursor-pointer">
+                                    <ToggleSwitch
+                                      checked={field.required}
+                                      onChange={v => updateField(idx, { required: v })}
+                                      ariaLabel={`Require ${field.label}`}
+                                    />
+                                    <span className="text-xs font-semibold text-gray-700 dark:text-dark-text">
+                                      Required question
+                                    </span>
+                                  </label>
+                                  <span className="text-[11px] font-mono text-gray-400">id: {field.id}</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {/* Add New Question Palette */}
+                          <div className="p-4 rounded-xl border border-dashed border-gray-300 dark:border-dark-border bg-gray-50/70 dark:bg-dark-surface/60 space-y-2.5">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-dark-muted">
+                              + Add Question Type
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                              {FIELD_TYPE_OPTIONS.map(opt => (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() => addField(opt.value)}
+                                  className="px-3 py-2 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400 text-left text-xs font-semibold text-gray-700 dark:text-dark-text transition-colors cursor-pointer"
+                                >
+                                  + {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                         </div>
-                        <p className="text-[11px] text-gray-500 dark:text-dark-muted mt-1">
-                          One focused question at a time with progress bar &amp; Enter-key navigation.
-                        </p>
-                      </button>
+                      )}
 
-                      <button
-                        type="button"
-                        onClick={() => setDraftDesign(prev => ({ ...prev, layout: 'classic' }))}
-                        className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                          draftDesign.layout === 'classic'
-                            ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/30 ring-1 ring-emerald-500/30'
-                            : 'border-gray-200 dark:border-dark-border hover:border-gray-300 dark:hover:border-gray-600'
-                        }`}
-                      >
-                        <div className="flex items-center space-x-2 text-xs font-bold text-gray-900 dark:text-white">
-                          <ListChecks className="w-4 h-4 text-emerald-500" />
-                          <span>Classic Editorial Cards</span>
-                        </div>
-                        <p className="text-[11px] text-gray-500 dark:text-dark-muted mt-1">
-                          Show all questions on one clean modern page with keycap option cards.
-                        </p>
-                      </button>
-                    </div>
-
-                    <div className="space-y-2">
-                      <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text">
-                        Color Theme Gallery
-                      </label>
-                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                        {(Object.keys(FORM_THEMES) as FormTheme[]).map(tId => {
-                          const spec = FORM_THEMES[tId];
-                          const active = draftDesign.theme === tId;
-                          return (
+                      {/* SECTION 2: DESIGN & THEME */}
+                      {builderSection === 'design' && (
+                        <div className="p-5 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-xs space-y-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <button
-                              key={tId}
                               type="button"
-                              onClick={() => setDraftDesign(prev => ({ ...prev, theme: tId }))}
-                              className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                                active
+                              onClick={() => setDraftDesign(prev => ({ ...prev, layout: 'conversational' }))}
+                              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                draftDesign.layout === 'conversational'
                                   ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/30 ring-1 ring-emerald-500/30'
                                   : 'border-gray-200 dark:border-dark-border hover:border-gray-300 dark:hover:border-gray-600'
                               }`}
                             >
-                              <div className="flex items-center space-x-1.5 mb-1.5">
-                                <span
-                                  className="w-4 h-4 rounded-full border border-black/10"
-                                  style={{ backgroundColor: spec.swatchPrimary }}
-                                />
-                                <span
-                                  className="w-3 h-3 rounded-full border border-black/10 opacity-85"
-                                  style={{ backgroundColor: spec.swatchSecondary }}
-                                />
+                              <div className="flex items-center space-x-2 text-xs font-bold text-gray-900 dark:text-white">
+                                <Layers className="w-4 h-4 text-emerald-500" />
+                                <span>Modern Look (Slides Style)</span>
                               </div>
-                              <div className="text-[11px] font-bold text-gray-900 dark:text-white truncate">
-                                {spec.name}
-                              </div>
-                              <div className="text-[10px] text-gray-500 dark:text-dark-muted truncate">
-                                {spec.tagline}
-                              </div>
+                              <p className="text-[11px] text-gray-500 dark:text-dark-muted mt-1">
+                                One focused question at a time with progress bar &amp; Enter-key flow.
+                              </p>
                             </button>
-                          );
-                        })}
-                      </div>
-                    </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                      <label className="flex items-center justify-between gap-2 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/50 cursor-pointer">
-                        <div>
-                          <div className="text-xs font-semibold text-gray-800 dark:text-white">Welcome Cover Screen</div>
-                          <div className="text-[11px] text-gray-500 dark:text-dark-muted">
-                            Show intro cover before Question 1
+                            <button
+                              type="button"
+                              onClick={() => setDraftDesign(prev => ({ ...prev, layout: 'classic' }))}
+                              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                draftDesign.layout === 'classic'
+                                  ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/30 ring-1 ring-emerald-500/30'
+                                  : 'border-gray-200 dark:border-dark-border hover:border-gray-300 dark:hover:border-gray-600'
+                              }`}
+                            >
+                              <div className="flex items-center space-x-2 text-xs font-bold text-gray-900 dark:text-white">
+                                <ListChecks className="w-4 h-4 text-emerald-500" />
+                                <span>Classic Look (Modern &amp; Flat)</span>
+                              </div>
+                              <p className="text-[11px] text-gray-500 dark:text-dark-muted mt-1">
+                                Clean flat single-page sheet showing all fields on desktop &amp; mobile.
+                              </p>
+                            </button>
+                          </div>
+
+                          <div className="space-y-2">
+                            <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text">
+                              Color Theme Gallery
+                            </label>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                              {(Object.keys(FORM_THEMES) as FormTheme[]).map(tId => {
+                                const spec = FORM_THEMES[tId];
+                                const active = draftDesign.theme === tId;
+                                return (
+                                  <button
+                                    key={tId}
+                                    type="button"
+                                    onClick={() => setDraftDesign(prev => ({ ...prev, theme: tId }))}
+                                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                      active
+                                        ? 'border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/30 ring-1 ring-emerald-500/30'
+                                        : 'border-gray-200 dark:border-dark-border hover:border-gray-300 dark:hover:border-gray-600'
+                                    }`}
+                                  >
+                                    <div className="flex items-center space-x-1.5 mb-1.5">
+                                      <span
+                                        className="w-4 h-4 rounded-full border border-black/10"
+                                        style={{ backgroundColor: spec.swatchPrimary }}
+                                      />
+                                      <span
+                                        className="w-3 h-3 rounded-full border border-black/10 opacity-85"
+                                        style={{ backgroundColor: spec.swatchSecondary }}
+                                      />
+                                    </div>
+                                    <div className="text-[11px] font-bold text-gray-900 dark:text-white truncate">
+                                      {spec.name}
+                                    </div>
+                                    <div className="text-[10px] text-gray-500 dark:text-dark-muted truncate">
+                                      {spec.tagline}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                            <label className="flex items-center justify-between gap-2 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/50 cursor-pointer">
+                              <div>
+                                <div className="text-xs font-semibold text-gray-800 dark:text-white">Welcome Cover Screen</div>
+                                <div className="text-[11px] text-gray-500 dark:text-dark-muted">
+                                  Intro screen in Slides mode
+                                </div>
+                              </div>
+                              <ToggleSwitch
+                                id="form_welcome_screen_toggle"
+                                checked={draftDesign.welcome_screen}
+                                onChange={v => setDraftDesign(prev => ({ ...prev, welcome_screen: v }))}
+                                ariaLabel="Welcome Cover Screen"
+                              />
+                            </label>
+                            <div className="p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/50">
+                              <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">
+                                Action Button Label (optional)
+                              </label>
+                              <input
+                                type="text"
+                                value={draftDesign.cta_text || ''}
+                                onChange={e => setDraftDesign(prev => ({ ...prev, cta_text: e.target.value }))}
+                                placeholder="Default: Start / Submit"
+                                className="w-full px-2.5 py-1 rounded-md border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                              />
+                            </div>
                           </div>
                         </div>
-                        <ToggleSwitch
-                          id="form_welcome_screen_toggle"
-                          checked={draftDesign.welcome_screen}
-                          onChange={v => setDraftDesign(prev => ({ ...prev, welcome_screen: v }))}
-                          ariaLabel="Welcome Cover Screen"
-                        />
-                      </label>
-                      <div className="p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/50">
-                        <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">
-                          Custom Action Button Text (optional)
-                        </label>
-                        <input
-                          type="text"
-                          value={draftDesign.cta_text || ''}
-                          onChange={e => setDraftDesign(prev => ({ ...prev, cta_text: e.target.value }))}
-                          placeholder="Default: Start / Submit"
-                          className="w-full px-2.5 py-1 rounded-md border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                        />
-                      </div>
-                    </div>
-                  </div>
+                      )}
 
-                  {/* Fields Builder */}
-                  <div className="p-5 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-xs space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 dark:border-dark-border pb-3">
-                      <h3 className="text-sm font-bold text-gray-900 dark:text-white">
-                        Questions &amp; Fields ({draftFields.length})
-                      </h3>
-                      <div className="flex flex-wrap gap-1.5">
-                        {FIELD_TYPE_OPTIONS.map(opt => (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            onClick={() => addField(opt.value)}
-                            className="px-2.5 py-1 rounded-md border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-hover hover:border-emerald-500 text-[11px] font-semibold text-gray-700 dark:text-dark-text cursor-pointer"
-                          >
-                            + {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="space-y-3">
-                      {draftFields.map((field, idx) => {
-                        const hasOptions = field.type === 'select' || field.type === 'radio' || field.type === 'checkbox';
-                        return (
-                          <div
-                            key={field.id}
-                            className="p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/40 space-y-3"
-                          >
-                            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                              <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
-                                #{idx + 1}
-                              </span>
+                      {/* SECTION 3: SETTINGS & ACCESS */}
+                      {builderSection === 'settings' && (
+                        <div className="p-5 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-xs space-y-4">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                              <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">
+                                Form Title *
+                              </label>
                               <input
                                 type="text"
                                 required
-                                value={field.label}
-                                onChange={e => updateField(idx, { label: e.target.value })}
-                                placeholder="Field question / label"
-                                className="flex-1 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                value={draftTitle}
+                                onChange={e => setDraftTitle(e.target.value)}
+                                className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                               />
-                              <div className="w-full sm:w-52">
-                                <ThemedSelect
-                                  value={field.type}
-                                  onChange={v => updateField(idx, { type: v as FormFieldType })}
-                                  ariaLabel="Field Type"
-                                  buttonClassName="w-full py-1.5 bg-white dark:bg-dark-surface"
-                                  options={FIELD_TYPE_OPTIONS}
-                                />
-                              </div>
-                              <div className="flex items-center space-x-1 shrink-0">
-                                <button
-                                  type="button"
-                                  disabled={idx === 0}
-                                  onClick={() => moveField(idx, -1)}
-                                  className="p-1.5 rounded border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-gray-500 disabled:opacity-30 cursor-pointer"
-                                  title="Move up"
-                                >
-                                  <ArrowUp className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={idx === draftFields.length - 1}
-                                  onClick={() => moveField(idx, 1)}
-                                  className="p-1.5 rounded border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-gray-500 disabled:opacity-30 cursor-pointer"
-                                  title="Move down"
-                                >
-                                  <ArrowDown className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={draftFields.length <= 1}
-                                  onClick={() => removeField(idx)}
-                                  className="p-1.5 rounded border border-red-200 dark:border-red-900/50 bg-white dark:bg-dark-surface text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-30 cursor-pointer"
-                                  title="Remove field"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
                             </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                              <input
-                                type="text"
-                                value={field.help_text || ''}
-                                onChange={e => updateField(idx, { help_text: e.target.value })}
-                                placeholder="Optional helper subtitle..."
-                                className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs text-gray-700 dark:text-dark-text"
-                              />
-                              <input
-                                type="text"
-                                value={field.placeholder || ''}
-                                onChange={e => updateField(idx, { placeholder: e.target.value })}
-                                placeholder="Optional placeholder text..."
-                                className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs text-gray-700 dark:text-dark-text"
-                              />
-                              <label className="flex items-center justify-between px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface cursor-pointer">
-                                <span className="text-xs font-semibold text-gray-700 dark:text-dark-text">Required</span>
-                                <ToggleSwitch
-                                  checked={field.required}
-                                  onChange={v => updateField(idx, { required: v })}
-                                  ariaLabel={`Require ${field.label}`}
-                                />
+                            <div>
+                              <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">
+                                Confirmation Message
                               </label>
+                              <input
+                                type="text"
+                                value={draftConfirmMsg}
+                                onChange={e => setDraftConfirmMsg(e.target.value)}
+                                className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                              />
                             </div>
-
-                            {hasOptions && (
-                              <div>
-                                <label className="block text-[11px] font-semibold text-gray-500 dark:text-dark-muted mb-1">
-                                  Options (comma-separated)
-                                </label>
-                                <input
-                                  type="text"
-                                  value={(field.options || []).join(', ')}
-                                  onChange={e =>
-                                    updateField(idx, {
-                                      options: e.target.value.split(',').map(s => s.trim()),
-                                    })
-                                  }
-                                  placeholder="Option 1, Option 2, Option 3"
-                                  className="w-full px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs text-gray-900 dark:text-white"
-                                />
-                              </div>
-                            )}
                           </div>
-                        );
-                      })}
+
+                          <div>
+                            <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">
+                              Description
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={draftDescription}
+                              onChange={e => setDraftDescription(e.target.value)}
+                              placeholder="Instructions for respondents..."
+                              className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                          </div>
+
+                          <div className="space-y-2.5 pt-1">
+                            <label className="flex items-center justify-between gap-2 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/50 cursor-pointer">
+                              <span className="text-xs font-semibold text-gray-800 dark:text-white">Accepting Responses</span>
+                              <ToggleSwitch
+                                id="form_is_open_toggle"
+                                checked={draftIsOpen}
+                                onChange={setDraftIsOpen}
+                                ariaLabel="Accepting Responses"
+                              />
+                            </label>
+                            <label className="flex items-center justify-between gap-2 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/50 cursor-pointer">
+                              <span className="text-xs font-semibold text-gray-800 dark:text-white">Require Sign-in</span>
+                              <ToggleSwitch
+                                id="form_require_auth_toggle"
+                                checked={draftRequireAuth}
+                                onChange={v => {
+                                  setDraftRequireAuth(v);
+                                  if (!v) setDraftOnePerUser(false);
+                                }}
+                                ariaLabel="Require Sign-in"
+                              />
+                            </label>
+                            <label className="flex items-center justify-between gap-2 p-3 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/50 cursor-pointer">
+                              <span className="text-xs font-semibold text-gray-800 dark:text-white">Limit 1 Per User</span>
+                              <ToggleSwitch
+                                id="form_one_per_user_toggle"
+                                disabled={!draftRequireAuth}
+                                checked={draftRequireAuth && draftOnePerUser}
+                                onChange={setDraftOnePerUser}
+                                ariaLabel="Limit 1 Per User"
+                              />
+                            </label>
+                          </div>
+
+                          <div className="pt-3 border-t border-gray-100 dark:border-dark-border flex items-center justify-between">
+                            <span className="text-[11px] text-gray-500 dark:text-dark-muted">
+                              Git commits in <code className="font-mono">{selectedForm.owner_name}/{selectedForm.repo_name}</code> remain in history.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleDeleteForm}
+                              className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete Form</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
-                    <div className="flex items-center justify-between pt-3 border-t border-gray-100 dark:border-dark-border">
-                      <button
-                        type="button"
-                        onClick={handleDeleteForm}
-                        className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-semibold cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete Form</span>
-                      </button>
-
-                      <button
-                        type="submit"
-                        disabled={savingForm}
-                        className="inline-flex items-center space-x-1.5 px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm cursor-pointer"
-                      >
-                        {savingForm ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                        <span>{savingForm ? 'Saving & Syncing Git...' : 'Save Form'}</span>
-                      </button>
+                    {/* RIGHT LIVE PREVIEW PANE (Real-time WYSIWYG beside builder) */}
+                    <div className="xl:col-span-5 xl:sticky xl:top-4 space-y-2.5">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-dark-muted flex items-center space-x-1.5">
+                          <Eye className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Live Interactive Preview</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPreviewAnswers({});
+                            setPreviewSubmittedMsg('');
+                            setPreviewSeed(s => s + 1);
+                          }}
+                          className="inline-flex items-center space-x-1 text-[11px] font-semibold text-gray-500 hover:text-emerald-500 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Restart</span>
+                        </button>
+                      </div>
+                      <ModernFormExperience
+                        key={`side-${selectedForm.id}-${previewSeed}-${draftDesign.layout}-${draftDesign.theme}`}
+                        isPreview
+                        form={{
+                          ...selectedForm,
+                          title: draftTitle || selectedForm.title,
+                          description: draftDescription,
+                          fields: draftFields,
+                          design: draftDesign,
+                          is_open: draftIsOpen,
+                          require_auth: draftRequireAuth,
+                          one_per_user: draftOnePerUser,
+                          confirm_message: draftConfirmMsg,
+                        }}
+                        answers={previewAnswers}
+                        onChange={(fid, v) => setPreviewAnswers(prev => ({ ...prev, [fid]: v }))}
+                        onSubmit={() => {
+                          setPreviewSubmittedMsg(
+                            draftConfirmMsg || 'Preview complete! Real submissions sync directly to your private Git repo.'
+                          );
+                        }}
+                        submittedMsg={previewSubmittedMsg}
+                        onReset={() => {
+                          setPreviewAnswers({});
+                          setPreviewSubmittedMsg('');
+                        }}
+                        user={user}
+                      />
                     </div>
                   </div>
                 </form>
@@ -1884,9 +2246,8 @@ export const FormsWorkspace: React.FC<FormsWorkspaceProps> = ({
                   </div>
                 </div>
               )}
-            </>
-          )}
-        </section>
+          </section>
+        )}
       </div>
 
       {/* New Form Creation Modal */}
@@ -1957,6 +2318,48 @@ export const FormsWorkspace: React.FC<FormsWorkspaceProps> = ({
                     placeholder="auto-from-title"
                     className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white"
                   />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1.5 uppercase tracking-wider">
+                  Share Look (Presentation Style)
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setCreateLayout('conversational')}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                      createLayout === 'conversational'
+                        ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 ring-1 ring-emerald-500/30'
+                        : 'border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-2 text-xs font-bold text-gray-900 dark:text-white">
+                      <Layers className="w-4 h-4 text-emerald-500" />
+                      <span>Modern Look (Slides Style)</span>
+                    </div>
+                    <p className="text-[11px] text-gray-500 dark:text-dark-muted mt-1">
+                      One question per slide with progress bar &amp; mobile swipe/tap flow.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreateLayout('classic')}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                      createLayout === 'classic'
+                        ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 ring-1 ring-emerald-500/30'
+                        : 'border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-2 text-xs font-bold text-gray-900 dark:text-white">
+                      <ListChecks className="w-4 h-4 text-emerald-500" />
+                      <span>Classic Look (Modern &amp; Flat)</span>
+                    </div>
+                    <p className="text-[11px] text-gray-500 dark:text-dark-muted mt-1">
+                      Clean flat single-page sheet showing all fields on desktop &amp; mobile.
+                    </p>
+                  </button>
                 </div>
               </div>
 

@@ -30,6 +30,8 @@ type FeaturesConfig struct {
 	EnableArtifactory bool
 	EnablePages       bool
 	EnableForms       bool
+	EnableStudio      bool
+	EnableLandingPage bool
 }
 
 // OIDCConfig holds OpenID Connect and OAuth2 Single Sign-On parameters.
@@ -180,6 +182,8 @@ func DefaultConfig() *Config {
 			EnableArtifactory: true,
 			EnablePages:       true,
 			EnableForms:       true,
+			EnableStudio:      true,
+			EnableLandingPage: true,
 		},
 	}
 }
@@ -378,6 +382,16 @@ func Load(configPath string) (*Config, error) {
 		cfg.Features.EnableForms = strings.ToLower(val) == "true" || val == "1"
 	} else if val := os.Getenv("PROGIT_FEATURES_ENABLE_FORMS"); val != "" {
 		cfg.Features.EnableForms = strings.ToLower(val) == "true" || val == "1"
+	}
+	if val := os.Getenv("PROGIT_ENABLE_STUDIO"); val != "" {
+		cfg.Features.EnableStudio = strings.ToLower(val) == "true" || val == "1"
+	} else if val := os.Getenv("PROGIT_FEATURES_ENABLE_STUDIO"); val != "" {
+		cfg.Features.EnableStudio = strings.ToLower(val) == "true" || val == "1"
+	}
+	if val := os.Getenv("PROGIT_ENABLE_LANDING_PAGE"); val != "" {
+		cfg.Features.EnableLandingPage = strings.ToLower(val) == "true" || val == "1"
+	} else if val := os.Getenv("PROGIT_FEATURES_ENABLE_LANDING_PAGE"); val != "" {
+		cfg.Features.EnableLandingPage = strings.ToLower(val) == "true" || val == "1"
 	}
 
 	if val := os.Getenv("PROGIT_DEFAULT_BRANCH"); val != "" {
@@ -616,6 +630,10 @@ func parseINIFile(path string, cfg *Config) error {
 				cfg.Features.EnablePages = val == "true" || val == "1"
 			case "ENABLE_FORMS", "FORMS_ENABLED":
 				cfg.Features.EnableForms = val == "true" || val == "1"
+			case "ENABLE_STUDIO", "STUDIO_ENABLED":
+				cfg.Features.EnableStudio = val == "true" || val == "1"
+			case "ENABLE_LANDING_PAGE", "LANDING_PAGE_ENABLED":
+				cfg.Features.EnableLandingPage = val == "true" || val == "1"
 			}
 		}
 	}
@@ -705,7 +723,9 @@ func Save(configPath string, cfg *Config) error {
 	sb.WriteString(fmt.Sprintf("ENABLE_REGISTRY = %v\n", cfg.Features.EnableRegistry))
 	sb.WriteString(fmt.Sprintf("ENABLE_ARTIFACTORY = %v\n", cfg.Features.EnableArtifactory))
 	sb.WriteString(fmt.Sprintf("ENABLE_PAGES = %v\n", cfg.Features.EnablePages))
-	sb.WriteString(fmt.Sprintf("ENABLE_FORMS = %v\n\n", cfg.Features.EnableForms))
+	sb.WriteString(fmt.Sprintf("ENABLE_FORMS = %v\n", cfg.Features.EnableForms))
+	sb.WriteString(fmt.Sprintf("ENABLE_STUDIO = %v\n", cfg.Features.EnableStudio))
+	sb.WriteString(fmt.Sprintf("ENABLE_LANDING_PAGE = %v\n\n", cfg.Features.EnableLandingPage))
 
 	return os.WriteFile(configPath, []byte(sb.String()), 0644)
 }

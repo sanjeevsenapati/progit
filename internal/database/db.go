@@ -733,6 +733,26 @@ func runMigrations(db *sql.DB) error {
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE INDEX IF NOT EXISTS idx_form_submissions_form ON form_submissions(form_id, created_at DESC);
+
+	CREATE TABLE IF NOT EXISTS studio_items (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		repo_id INTEGER NOT NULL DEFAULT 0,
+		repo_name TEXT NOT NULL DEFAULT 'progit-docs',
+		slug TEXT NOT NULL,
+		kind TEXT NOT NULL DEFAULT 'doc',
+		title TEXT NOT NULL,
+		summary TEXT NOT NULL DEFAULT '',
+		folder TEXT NOT NULL DEFAULT 'General',
+		content TEXT NOT NULL DEFAULT '',
+		theme TEXT NOT NULL DEFAULT 'emerald',
+		is_public BOOLEAN NOT NULL DEFAULT 0,
+		version INTEGER NOT NULL DEFAULT 1,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(owner_id, slug)
+	);
+	CREATE INDEX IF NOT EXISTS idx_studio_items_owner ON studio_items(owner_id, updated_at DESC);
 	`
 
 	if _, err := db.Exec(schema); err != nil {

@@ -604,6 +604,31 @@ export const api = {
     return fetchJSON<Commit[]>(url);
   },
 
+  async revertCommit(
+    owner: string,
+    repo: string,
+    sha: string,
+    data: { branch?: string; new_branch?: string; message?: string }
+  ) {
+    return fetchJSON<{ message: string; sha: string; branch: string }>(
+      `/api/v1/repos/${owner}/${repo}/commits/${encodeURIComponent(sha)}/revert`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+  },
+
+  async deleteHeadCommit(owner: string, repo: string, sha: string, branch?: string) {
+    const qs = branch ? `?branch=${encodeURIComponent(branch)}` : '';
+    return fetchJSON<{ message: string; branch: string; new_head: string }>(
+      `/api/v1/repos/${owner}/${repo}/commits/${encodeURIComponent(sha)}${qs}`,
+      {
+        method: 'DELETE',
+      }
+    );
+  },
+
   async getCommitDiff(owner: string, repo: string, sha: string) {
     return fetchJSON<CommitDiff>(`/api/v1/repos/${owner}/${repo}/commits/${sha}`);
   },
@@ -966,6 +991,8 @@ export const api = {
       enable_artifactory?: boolean;
       enable_pages?: boolean;
       enable_forms?: boolean;
+      enable_studio?: boolean;
+      enable_landing_page?: boolean;
     }>('/api/v1/install/status');
   },
 
@@ -983,6 +1010,8 @@ export const api = {
     enable_artifactory?: boolean;
     enable_pages?: boolean;
     enable_forms?: boolean;
+    enable_studio?: boolean;
+    enable_landing_page?: boolean;
   }) {
     return fetchJSON<{ message: string; token: string; user: User }>('/api/v1/install', {
       method: 'POST',
@@ -1017,6 +1046,8 @@ export const api = {
       enable_artifactory?: boolean;
       enable_pages?: boolean;
       enable_forms?: boolean;
+      enable_studio?: boolean;
+      enable_landing_page?: boolean;
     }>('/api/v1/admin/stats');
   },
 
@@ -1033,6 +1064,8 @@ export const api = {
     enable_artifactory?: boolean;
     enable_pages?: boolean;
     enable_forms?: boolean;
+    enable_studio?: boolean;
+    enable_landing_page?: boolean;
   }) {
     return fetchJSON<{
       message: string;
@@ -1048,6 +1081,8 @@ export const api = {
       enable_artifactory?: boolean;
       enable_pages?: boolean;
       enable_forms?: boolean;
+      enable_studio?: boolean;
+      enable_landing_page?: boolean;
     }>('/api/v1/admin/config', {
       method: 'PUT',
       body: JSON.stringify(config),
@@ -1475,7 +1510,76 @@ export const api = {
       artifactory_enabled?: boolean;
       pages_enabled?: boolean;
       forms_enabled?: boolean;
+      studio_enabled?: boolean;
+      landing_page_enabled?: boolean;
     }>('/api/v1/features');
+  },
+
+  // ProGit Docs & Decks Studio (with Offline Browser Cache)
+  async listStudioItems() {
+    return fetchJSON<{ items: StudioItem[] }>('/api/v1/studio/items');
+  },
+
+  async createStudioItem(data: {
+    kind: 'doc' | 'deck';
+    title: string;
+    slug?: string;
+    summary?: string;
+    folder?: string;
+    content: string;
+    theme?: string;
+    is_public?: boolean;
+  }) {
+    return fetchJSON<{ item: StudioItem }>('/api/v1/studio/items', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async getStudioItem(owner: string, slug: string) {
+    return fetchJSON<{ item: StudioItem }>(`/api/v1/studio/items/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}`);
+  },
+
+  async updateStudioItem(
+    owner: string,
+    slug: string,
+    data: {
+      title?: string;
+      summary?: string;
+      folder?: string;
+      content?: string;
+      theme?: string;
+      is_public?: boolean;
+      expected_version?: number;
+      commit_message?: string;
+    }
+  ) {
+    const res = await fetch(`/api/v1/studio/items/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(data),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err: any = new Error(json.error || `HTTP ${res.status}`);
+      err.status = res.status;
+      err.serverItem = json.server_item;
+      throw err;
+    }
+    return json as { item: StudioItem };
+  },
+
+  async deleteStudioItem(owner: string, slug: string) {
+    return fetchJSON<{ deleted: boolean }>(`/api/v1/studio/items/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getStudioItemHistory(owner: string, slug: string) {
+    return fetchJSON<{ history: StudioHistoryEntry[] }>(
+      `/api/v1/studio/items/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}/history`
+    );
   },
 
   // ProGit Forms (Designer, Submit & Tabular Data)
@@ -2351,6 +2455,33 @@ export interface FormDesign {
   theme: FormTheme;
   welcome_screen: boolean;
   cta_text?: string;
+}
+
+export interface StudioItem {
+  id: number;
+  owner_id: number;
+  owner_name: string;
+  repo_id: number;
+  repo_name: string;
+  slug: string;
+  kind: 'doc' | 'deck';
+  title: string;
+  summary: string;
+  folder: string;
+  content: string;
+  theme: string;
+  is_public: boolean;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudioHistoryEntry {
+  sha: string;
+  message: string;
+  author: string;
+  timestamp: string;
+  content: string;
 }
 
 export interface ProGitForm {

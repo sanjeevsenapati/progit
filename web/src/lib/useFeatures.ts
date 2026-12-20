@@ -10,6 +10,8 @@ export interface PlatformFeatures {
   artifactoryEnabled: boolean;
   pagesEnabled: boolean;
   formsEnabled: boolean;
+  studioEnabled: boolean;
+  landingPageEnabled: boolean;
 }
 
 const DEFAULT_FEATURES: PlatformFeatures = {
@@ -21,6 +23,8 @@ const DEFAULT_FEATURES: PlatformFeatures = {
   artifactoryEnabled: true,
   pagesEnabled: true,
   formsEnabled: true,
+  studioEnabled: true,
+  landingPageEnabled: true,
 };
 
 export function usePlatformFeatures(): PlatformFeatures {
@@ -39,6 +43,8 @@ export function usePlatformFeatures(): PlatformFeatures {
           artifactoryEnabled: res.artifactory_enabled !== false,
           pagesEnabled: res.pages_enabled !== false,
           formsEnabled: res.forms_enabled !== false,
+          studioEnabled: res.studio_enabled !== false,
+          landingPageEnabled: res.landing_page_enabled !== false,
         });
       })
       .catch(() => {

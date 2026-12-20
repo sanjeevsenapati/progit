@@ -785,5 +785,58 @@ func TestStreamRawAndBoundedDiff(t *testing.T) {
 	}
 }
 
+func TestRevertAndDropHeadCommit(t *testing.T) {
+	tempDir := t.TempDir()
+	repoPath := filepath.Join(tempDir, "test-revert.git")
+
+	if err := InitRepositoryWithReadme(repoPath, "test-revert", "Test repo", "main", "Tester", "tester@example.com"); err != nil {
+		t.Fatalf("InitRepositoryWithReadme: %v", err)
+	}
+
+	c1, _, err := SaveFile(repoPath, "main", "feature.txt", "v1\n", "Tester", "tester@example.com", "Add feature.txt", "")
+	if err != nil {
+		t.Fatalf("SaveFile c1: %v", err)
+	}
+	c2, _, err := SaveFile(repoPath, "main", "second.txt", "v2\n", "Tester", "tester@example.com", "Add second.txt", "")
+	if err != nil {
+		t.Fatalf("SaveFile c2: %v", err)
+	}
+
+	// Non-tip commit must be rejected by both DropHeadCommit and RevertCommit
+	if _, err := DropHeadCommit(repoPath, "main", c1); err == nil {
+		t.Fatalf("expected DropHeadCommit to reject non-tip commit %s", c1)
+	}
+	if _, _, err := RevertCommit(repoPath, "main", c1, "Tester", "tester@example.com", "", ""); err == nil {
+		t.Fatalf("expected RevertCommit to reject non-tip commit %s", c1)
+	}
+
+	// Tip commit c2 can be cleanly dropped back to c1
+	parentSHA, err := DropHeadCommit(repoPath, "main", c2)
+	if err != nil {
+		t.Fatalf("DropHeadCommit c2 failed: %v", err)
+	}
+	if parentSHA != c1 {
+		t.Fatalf("expected HEAD to reset to %s, got %s", c1, parentSHA)
+	}
+
+	// Now c1 IS the latest commit on main -> RevertCommit on c1 to new branch must succeed
+	revSHA, targetBranch, err := RevertCommit(repoPath, "main", c1, "Tester", "tester@example.com", "", "revert-c1")
+	if err != nil {
+		t.Fatalf("RevertCommit to new branch failed: %v", err)
+	}
+	if targetBranch != "revert-c1" || revSHA == "" {
+		t.Fatalf("unexpected revert result: branch=%q sha=%q", targetBranch, revSHA)
+	}
+
+	// feature.txt should be gone on revert-c1, while still present on main
+	if _, err := GetBlobWithLimit(repoPath, "revert-c1", "feature.txt", 1024); err == nil {
+		t.Fatalf("expected feature.txt to be removed on revert-c1")
+	}
+	if blob, err := GetBlobWithLimit(repoPath, "main", "feature.txt", 1024); err != nil || blob.Content != "v1\n" {
+		t.Fatalf("expected feature.txt to remain on main, got content=%q err=%v", blob.Content, err)
+	}
+}
+
+
 
 

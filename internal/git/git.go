@@ -1051,9 +1051,12 @@ func GetCommitDiff(repoPath, sha string) (*CommitDiff, error) {
 		c = &commits[0]
 	}
 
-	files, err := streamAndParseDiff(repoPath, "-c", "core.quotePath=false", "diff-tree", "-r", "-p", "-M", "--root", "--end-of-options", sha)
+	files, err := streamAndParseDiff(repoPath, "-c", "core.quotePath=false", "diff-tree", "-r", "-p", "-M", "--root", "--first-parent", "--end-of-options", sha)
 	if err != nil {
 		return nil, err
+	}
+	if files == nil {
+		files = []FileDiff{}
 	}
 
 	return &CommitDiff{
@@ -1323,6 +1326,147 @@ func MergeBranches(repoPath, baseBranch, headBranch, mergeStyle, message, author
 		return "", err
 	}
 	return strings.TrimSpace(string(shaOut)), nil
+}
+
+// RevertCommit creates a new commit on branch (or newBranch) that cleanly reverses sha.
+func RevertCommit(repoPath, branch, sha, authorName, authorEmail, message, newBranch string) (string, string, error) {
+	if abs, err := filepath.Abs(repoPath); err == nil {
+		repoPath = abs
+	}
+	branch = strings.TrimSpace(branch)
+	sha = strings.TrimSpace(sha)
+	newBranch = strings.TrimSpace(newBranch)
+	if branch == "" || sha == "" || strings.HasPrefix(branch, "-") || strings.HasPrefix(sha, "-") || strings.HasPrefix(newBranch, "-") {
+		return "", "", fmt.Errorf("invalid branch or commit reference")
+	}
+
+	refName := "refs/heads/" + branch
+	curOut, err := RunGit(repoPath, "rev-parse", "--verify", refName)
+	if err != nil {
+		return "", "", fmt.Errorf("branch '%s' not found", branch)
+	}
+	currentHead := strings.TrimSpace(string(curOut))
+
+	targetOut, err := RunGit(repoPath, "rev-parse", "--verify", sha+"^{commit}")
+	if err != nil {
+		return "", "", fmt.Errorf("commit '%s' not found", sha)
+	}
+	resolvedSHA := strings.TrimSpace(string(targetOut))
+
+	if currentHead != resolvedSHA {
+		return "", "", fmt.Errorf("only the latest (HEAD) commit of branch '%s' can be reverted", branch)
+	}
+
+	tempDir, err := os.MkdirTemp("", "progit-revert-*")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.RemoveAll(tempDir)
+
+	if _, err := RunGit("", "clone", "--branch", branch, repoPath, tempDir); err != nil {
+		return "", "", fmt.Errorf("clone branch '%s': %w", branch, err)
+	}
+
+	targetBranch := branch
+	if newBranch != "" && newBranch != branch {
+		if _, err := RunGit(tempDir, "checkout", "-b", newBranch); err != nil {
+			return "", "", fmt.Errorf("create branch '%s': %w", newBranch, err)
+		}
+		targetBranch = newBranch
+	}
+
+	// Verify commit exists and check whether it is a merge commit (>1 parent)
+	parentsOut, err := RunGit(tempDir, "rev-list", "--parents", "-n", "1", sha)
+	if err != nil {
+		return "", "", fmt.Errorf("commit '%s' not found: %w", sha, err)
+	}
+	parentFields := strings.Fields(strings.TrimSpace(string(parentsOut)))
+	if len(parentFields) <= 1 {
+		return "", "", fmt.Errorf("cannot revert the initial root commit")
+	}
+
+	revertArgs := []string{"revert", "--no-commit"}
+	if len(parentFields) > 2 {
+		revertArgs = append(revertArgs, "-m", "1")
+	}
+	revertArgs = append(revertArgs, sha)
+	if _, err := RunGit(tempDir, revertArgs...); err != nil {
+		return "", "", fmt.Errorf("revert conflict or failure (resolve locally via git CLI): %w", err)
+	}
+
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		subjOut, _ := RunGit(tempDir, "log", "-1", "--format=%s", sha)
+		subj := strings.TrimSpace(string(subjOut))
+		if subj == "" {
+			subj = sha
+		}
+		msg = fmt.Sprintf("Revert %q\n\nThis reverts commit %s.", subj, parentFields[0])
+	}
+
+	if strings.TrimSpace(authorName) == "" {
+		authorName = "ProGit"
+	}
+	if strings.TrimSpace(authorEmail) == "" {
+		authorEmail = "noreply@progit.local"
+	}
+	authorStr := fmt.Sprintf("%s <%s>", authorName, authorEmail)
+	commitArgs := []string{
+		"-c", "core.hooksPath=",
+		"-c", "user.name=" + authorName,
+		"-c", "user.email=" + authorEmail,
+		"commit", "-m", msg, "--author=" + authorStr,
+	}
+	if _, err := RunGit(tempDir, commitArgs...); err != nil {
+		return "", "", fmt.Errorf("commit revert: %w", err)
+	}
+
+	if _, err := RunGit(tempDir, "push", "origin", targetBranch); err != nil {
+		return "", "", fmt.Errorf("push revert commit: %w", err)
+	}
+
+	newSHAOut, err := RunGit(repoPath, "rev-parse", targetBranch)
+	if err != nil {
+		return "", targetBranch, err
+	}
+	return strings.TrimSpace(string(newSHAOut)), targetBranch, nil
+}
+
+// DropHeadCommit removes the tip (HEAD) commit from an unprotected branch by moving the branch ref to its parent.
+func DropHeadCommit(repoPath, branch, expectedHeadSHA string) (string, error) {
+	branch = strings.TrimSpace(branch)
+	expectedHeadSHA = strings.TrimSpace(expectedHeadSHA)
+	if branch == "" || expectedHeadSHA == "" || strings.HasPrefix(branch, "-") || strings.HasPrefix(expectedHeadSHA, "-") {
+		return "", fmt.Errorf("invalid branch or commit reference")
+	}
+
+	refName := "refs/heads/" + branch
+	curOut, err := RunGit(repoPath, "rev-parse", "--verify", refName)
+	if err != nil {
+		return "", fmt.Errorf("branch '%s' not found", branch)
+	}
+	currentHead := strings.TrimSpace(string(curOut))
+
+	expOut, err := RunGit(repoPath, "rev-parse", "--verify", expectedHeadSHA+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("commit '%s' not found", expectedHeadSHA)
+	}
+	resolvedExpected := strings.TrimSpace(string(expOut))
+
+	if currentHead != resolvedExpected {
+		return "", fmt.Errorf("commit %s is not the tip (HEAD) of branch '%s' (current HEAD is %s). Use Revert Commit to undo historical commits safely", resolvedExpected[:7], branch, currentHead[:7])
+	}
+
+	parentOut, err := RunGit(repoPath, "rev-parse", "--verify", refName+"^")
+	if err != nil {
+		return "", fmt.Errorf("cannot remove the initial root commit of branch '%s'", branch)
+	}
+	parentSHA := strings.TrimSpace(string(parentOut))
+
+	if _, err := RunGit(repoPath, "update-ref", refName, parentSHA, currentHead); err != nil {
+		return "", fmt.Errorf("failed to reset branch '%s' to parent commit: %w", branch, err)
+	}
+	return parentSHA, nil
 }
 
 func parseDiffOutput(diffText string) []FileDiff {

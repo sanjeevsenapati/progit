@@ -113,6 +113,8 @@ export const AdminDashboard: React.FC = () => {
   const [cfgEnableArtifactory, setCfgEnableArtifactory] = useState(true);
   const [cfgEnablePages, setCfgEnablePages] = useState(true);
   const [cfgEnableForms, setCfgEnableForms] = useState(true);
+  const [cfgEnableStudio, setCfgEnableStudio] = useState(true);
+  const [cfgEnableLandingPage, setCfgEnableLandingPage] = useState(true);
   const [cfgLoading, setCfgLoading] = useState(false);
 
   // OIDC / SSO Configuration state
@@ -481,6 +483,8 @@ export const AdminDashboard: React.FC = () => {
       setCfgEnableArtifactory(stats.enable_artifactory !== false);
       setCfgEnablePages(stats.enable_pages !== false);
       setCfgEnableForms(stats.enable_forms !== false);
+      setCfgEnableStudio(stats.enable_studio !== false);
+      setCfgEnableLandingPage(stats.enable_landing_page !== false);
     }
     setShowEditConfigModal(true);
   };
@@ -501,6 +505,8 @@ export const AdminDashboard: React.FC = () => {
         enable_artifactory: cfgEnableArtifactory,
         enable_pages: cfgEnablePages,
         enable_forms: cfgEnableForms,
+        enable_studio: cfgEnableStudio,
+        enable_landing_page: cfgEnableLandingPage,
       });
       setShowEditConfigModal(false);
       window.dispatchEvent(new CustomEvent('progit:features-updated'));
@@ -1874,6 +1880,18 @@ export const AdminDashboard: React.FC = () => {
               </span>
             </div>
             <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-hover flex justify-between">
+              <span className="text-gray-500">Docs &amp; Decks Studio (Offline Docs &amp; Slides):</span>
+              <span className={`font-bold ${stats.enable_studio !== false ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                {stats.enable_studio !== false ? 'Enabled' : 'Disabled'}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-hover flex justify-between">
+              <span className="text-gray-500">Default Landing Page (at /):</span>
+              <span className={`font-bold ${stats.enable_landing_page !== false ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                {stats.enable_landing_page !== false ? 'Enabled' : 'Disabled (Shows Login)'}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-hover flex justify-between">
               <span className="text-gray-500">Installation Lock Status:</span>
               <span className="font-bold text-emerald-600 dark:text-emerald-400">
                 {stats.install_locked ? 'Locked (Production Safe)' : 'Unlocked'}
@@ -2188,6 +2206,28 @@ export const AdminDashboard: React.FC = () => {
                     checked={cfgEnableForms}
                     onChange={setCfgEnableForms}
                     ariaLabel="Enable ProGit Forms"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
+                  <span className="text-xs">
+                    <span className="block font-bold text-gray-900 dark:text-white">Docs &amp; Decks Studio</span>
+                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Offline docs &amp; Marp slides</span>
+                  </span>
+                  <ToggleSwitch
+                    checked={cfgEnableStudio}
+                    onChange={setCfgEnableStudio}
+                    ariaLabel="Enable Docs & Decks Studio"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
+                  <span className="text-xs">
+                    <span className="block font-bold text-gray-900 dark:text-white">Default Landing Page</span>
+                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Disable to show Login at /</span>
+                  </span>
+                  <ToggleSwitch
+                    checked={cfgEnableLandingPage}
+                    onChange={setCfgEnableLandingPage}
+                    ariaLabel="Enable Default Landing Page"
                   />
                 </label>
               </div>
