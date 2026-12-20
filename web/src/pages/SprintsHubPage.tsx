@@ -108,21 +108,6 @@ export const SprintsHubPage: React.FC<SprintsHubPageProps> = ({ currentUser, ini
               />
             </div>
           )}
-          {selectedOrg && (
-            <a
-              href={`/org/${encodeURIComponent(selectedOrg)}`}
-              className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover whitespace-nowrap shrink-0"
-            >
-              Org Profile
-            </a>
-          )}
-          <a
-            href="/org/new"
-            className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Org</span>
-          </a>
         </div>
       </div>
 
