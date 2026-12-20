@@ -1,16 +1,23 @@
-import React, { useMemo, useState } from 'react';
-import { Download, Globe, Mail, Phone, QrCode, Sparkles, Type, Wifi } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Download, Globe, Mail, Type, Wifi } from 'lucide-react';
+import QRCode from 'qrcode';
 import { CopyButton, ThemedSelect } from '../components/ToolUI';
-import { QrErrorCorrectionLevel, generateQrMatrix, qrMatrixToSvg } from '../lib/qrcode';
 
+type QrErrorCorrectionLevel = 'L' | 'M' | 'Q' | 'H';
 type DataType = 'url' | 'text' | 'wifi' | 'email';
+
+const isHexColor = (v: string) => /^#[0-9a-fA-F]{6}$/.test(v);
 
 export const QrCodeTool: React.FC = () => {
   const [dataType, setDataType] = useState<DataType>('url');
   const [textVal, setTextVal] = useState<string>('https://progit.co.in');
+  const [emailTo, setEmailTo] = useState<string>('hello@progit.co.in');
+  const [emailSubject, setEmailSubject] = useState<string>('');
   const [ecLevel, setEcLevel] = useState<QrErrorCorrectionLevel>('M');
   const [fgColor, setFgColor] = useState<string>('#000000');
   const [bgColor, setBgColor] = useState<string>('#ffffff');
+  const [svgString, setSvgString] = useState<string>('');
+  const [qrError, setQrError] = useState<string>('');
 
   // WiFi helper state
   const [wifiSsid, setWifiSsid] = useState('Office-ProGit');
@@ -20,20 +27,47 @@ export const QrCodeTool: React.FC = () => {
   // Compute payload text
   const payload = useMemo(() => {
     if (dataType === 'wifi') {
-      return `WIFI:S:${wifiSsid};T:${wifiAuth};P:${wifiPass};;`;
+      return `WIFI:S:${wifiSsid};T:${wifiAuth};P:${wifiAuth === 'nopass' ? '' : wifiPass};;`;
+    }
+    if (dataType === 'email') {
+      const sub = emailSubject.trim() ? `?subject=${encodeURIComponent(emailSubject.trim())}` : '';
+      return `mailto:${emailTo.trim()}${sub}`;
     }
     return textVal;
-  }, [dataType, textVal, wifiSsid, wifiPass, wifiAuth]);
+  }, [dataType, textVal, wifiSsid, wifiPass, wifiAuth, emailTo, emailSubject]);
 
-  // Generate SVG string
-  const svgString = useMemo(() => {
-    try {
-      const matrix = generateQrMatrix(payload || 'progit', ecLevel);
-      return qrMatrixToSvg(matrix, fgColor, bgColor, 4, 8);
-    } catch {
-      return '';
-    }
-  }, [payload, ecLevel, fgColor, bgColor]);
+  const safeFg = isHexColor(fgColor) ? fgColor : '#000000';
+  const safeBg = isHexColor(bgColor) ? bgColor : '#ffffff';
+
+  // Generate standard ISO/IEC 18004 SVG string
+  useEffect(() => {
+    let cancelled = false;
+    const content = payload.trim() || 'https://progit.co.in';
+    QRCode.toString(content, {
+      type: 'svg',
+      errorCorrectionLevel: ecLevel,
+      margin: 2,
+      color: {
+        dark: safeFg,
+        light: safeBg,
+      },
+    })
+      .then((svg) => {
+        if (!cancelled) {
+          setSvgString(svg);
+          setQrError('');
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setSvgString('');
+          setQrError(err?.message || 'Failed to generate QR code');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [payload, ecLevel, safeFg, safeBg]);
 
   const handleDownloadSvg = () => {
     if (!svgString) return;
@@ -46,29 +80,25 @@ export const QrCodeTool: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  const handleDownloadPng = () => {
-    if (!svgString) return;
-    const img = new Image();
-    const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(svgBlob);
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 600;
-      canvas.height = 600;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = bgColor;
-        ctx.fillRect(0, 0, 600, 600);
-        ctx.drawImage(img, 0, 0, 600, 600);
-        const pngUrl = canvas.toDataURL('image/png');
-        const a = document.createElement('a');
-        a.href = pngUrl;
-        a.download = `qrcode-${Date.now()}.png`;
-        a.click();
-      }
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
+  const handleDownloadPng = async () => {
+    const content = payload.trim() || 'https://progit.co.in';
+    try {
+      const pngUrl = await QRCode.toDataURL(content, {
+        errorCorrectionLevel: ecLevel,
+        width: 600,
+        margin: 2,
+        color: {
+          dark: safeFg,
+          light: safeBg,
+        },
+      });
+      const a = document.createElement('a');
+      a.href = pngUrl;
+      a.download = `qrcode-${Date.now()}.png`;
+      a.click();
+    } catch (err: any) {
+      setQrError(err?.message || 'Failed to export PNG');
+    }
   };
 
   return (
@@ -80,6 +110,7 @@ export const QrCodeTool: React.FC = () => {
             { id: 'url', label: 'Website URL', icon: Globe },
             { id: 'text', label: 'Plain Text', icon: Type },
             { id: 'wifi', label: 'Wi-Fi Network', icon: Wifi },
+            { id: 'email', label: 'Email', icon: Mail },
           ].map(t => {
             const Icon = t.icon;
             return (
@@ -141,7 +172,41 @@ export const QrCodeTool: React.FC = () => {
                   <input
                     type="text"
                     value={wifiPass}
+                    disabled={wifiAuth === 'nopass'}
                     onChange={e => setWifiPass(e.target.value)}
+                    className="w-full p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 dark:text-dark-text block mb-1">Security</label>
+                  <ThemedSelect
+                    value={wifiAuth}
+                    onChange={setWifiAuth}
+                    options={[
+                      { value: 'WPA', label: 'WPA / WPA2 / WPA3' },
+                      { value: 'WEP', label: 'WEP' },
+                      { value: 'nopass', label: 'Open (No Password)' },
+                    ]}
+                  />
+                </div>
+              </div>
+            ) : dataType === 'email' ? (
+              <div className="space-y-3">
+                <div>
+                  <label className="font-semibold text-gray-700 dark:text-dark-text block mb-1">Email Address</label>
+                  <input
+                    type="email"
+                    value={emailTo}
+                    onChange={e => setEmailTo(e.target.value)}
+                    className="w-full p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-gray-700 dark:text-dark-text block mb-1">Subject (optional)</label>
+                  <input
+                    type="text"
+                    value={emailSubject}
+                    onChange={e => setEmailSubject(e.target.value)}
                     className="w-full p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg"
                   />
                 </div>
@@ -219,11 +284,15 @@ export const QrCodeTool: React.FC = () => {
         <div className="lg:col-span-5 flex flex-col items-center justify-center p-6 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg space-y-3">
           <div
             className="p-4 rounded-xl border border-gray-100 dark:border-dark-border shadow-sm flex items-center justify-center"
-            style={{ backgroundColor: bgColor }}
+            style={{ backgroundColor: safeBg }}
           >
-            {svgString ? (
+            {qrError ? (
+              <div className="w-56 h-56 flex items-center justify-center text-center text-xs text-rose-500 p-3">
+                {qrError}
+              </div>
+            ) : svgString ? (
               <div
-                className="w-56 h-56 flex items-center justify-center"
+                className="w-56 h-56 flex items-center justify-center [&>svg]:w-full [&>svg]:h-full"
                 dangerouslySetInnerHTML={{ __html: svgString }}
               />
             ) : (
