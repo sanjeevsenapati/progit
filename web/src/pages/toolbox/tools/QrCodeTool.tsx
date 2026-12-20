@@ -7,7 +7,7 @@ type DataType = 'url' | 'text' | 'wifi' | 'email';
 
 export const QrCodeTool: React.FC = () => {
   const [dataType, setDataType] = useState<DataType>('url');
-  const [textVal, setTextVal] = useState<string>('https://progit.dev');
+  const [textVal, setTextVal] = useState<string>('https://progit.co.in');
   const [ecLevel, setEcLevel] = useState<QrErrorCorrectionLevel>('M');
   const [fgColor, setFgColor] = useState<string>('#000000');
   const [bgColor, setBgColor] = useState<string>('#ffffff');

@@ -75,6 +75,7 @@ type Repository struct {
 	SecretScanEnabled     bool      `json:"secret_scan_enabled"`
 	SecretScanSeverity    string    `json:"secret_scan_severity"`
 	SecretScanBlock       bool      `json:"secret_scan_block"`
+	RepoType              string    `json:"repo_type"`
 	CreatedAt             time.Time `json:"created_at"`
 	UpdatedAt             time.Time `json:"updated_at"`
 }

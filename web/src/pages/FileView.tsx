@@ -5,6 +5,8 @@ import { useTheme } from '../lib/theme';
 import { RepoNav } from '../components/RepoNav';
 import { FileExplorerSidebar } from '../components/FileExplorerSidebar';
 import { MarkdownViewer } from '../components/MarkdownViewer';
+import { CsvTableViewer } from '../components/CsvTableViewer';
+import { DeckPresenterModal, parseMarpDeck } from '../components/DeckPresenter';
 import { showToast } from '../components/ModalDialog';
 import { 
   detectLanguage, 
@@ -27,8 +29,47 @@ import {
   Code, 
   History, 
   PanelLeft, 
-  Clock 
+  Clock,
+  Presentation,
+  Table as TableIcon,
+  ExternalLink
 } from 'lucide-react';
+
+function parseDelimitedRows(text: string, delimiter: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell);
+      if (row.some(c => c !== '')) rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell);
+  if (row.some(c => c !== '')) rows.push(row);
+  return rows;
+}
 
 interface FileViewProps {
   owner: string;
@@ -66,9 +107,19 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
   const [deleteMessage, setDeleteMessage] = useState(`Delete ${filePath}`);
   const [deleting, setDeleting] = useState(false);
 
-  // Markdown view mode
-  const isMarkdown = filePath.toLowerCase().endsWith('.md');
-  const [viewMode, setViewMode] = useState<'rendered' | 'source'>(isMarkdown ? 'rendered' : 'source');
+  // Markdown / SVG / CSV / PDF / Image viewer modes
+  const lowerPath = filePath.toLowerCase();
+  const isMarkdown = lowerPath.endsWith('.md');
+  const isSvg = lowerPath.endsWith('.svg');
+  const isPdf = lowerPath.endsWith('.pdf');
+  const isCsv = lowerPath.endsWith('.csv') || lowerPath.endsWith('.tsv');
+  const isRasterImage = /\.(png|jpe?g|gif|webp|bmp|ico)$/i.test(lowerPath);
+  const supportsPreview = isMarkdown || isSvg || isCsv;
+
+  const [viewMode, setViewMode] = useState<'rendered' | 'source'>(supportsPreview ? 'rendered' : 'source');
+  const [presentingMd, setPresentingMd] = useState(false);
+  const [svgBg, setSvgBg] = useState<'checker' | 'light' | 'dark'>('checker');
+  const [svgZoom, setSvgZoom] = useState<number>(100);
 
   // Code vs Blame view mode
   const [activeTab, setActiveTab] = useState<'code' | 'blame'>('code');
@@ -137,7 +188,8 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
         setSize(b.size || 0);
         setIsBinary(Boolean(b.is_binary));
         setIsTruncated(Boolean(b.truncated));
-        if (filePath.toLowerCase().endsWith('.md')) {
+        const lower = filePath.toLowerCase();
+        if (lower.endsWith('.md') || lower.endsWith('.svg') || lower.endsWith('.csv') || lower.endsWith('.tsv')) {
           setViewMode(b.truncated || (b.size || 0) > 300_000 ? 'source' : 'rendered');
         } else {
           setViewMode('source');
@@ -190,20 +242,14 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
     }
   };
 
-  if (loading && !repoData) {
-    return (
-      <div className="py-20 text-center text-sm text-gray-400">
-        <div className="w-6 h-6 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
-        Loading file...
-      </div>
-    );
-  }
-
-  if (!repoData) {
-    return <div className="py-20 text-center text-sm">Repository not found</div>;
-  }
-
   const lines = useMemo(() => (isBinary ? [] : content.split('\n')), [content, isBinary]);
+  const csvRows = useMemo(() => {
+    if (!isCsv || isBinary || !content) return [];
+    return parseDelimitedRows(content, lowerPath.endsWith('.tsv') ? '\t' : ',');
+  }, [isCsv, isBinary, content, lowerPath]);
+
+  const inlineRawUrl = `/api/v1/repos/${owner}/${repoName}/raw?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(filePath)}&inline=1`;
+  const downloadRawUrl = `/api/v1/repos/${owner}/${repoName}/raw?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(filePath)}`;
   const pathParts = filePath.split('/');
   const fileName = pathParts[pathParts.length - 1];
   const language = detectLanguage(filePath);
@@ -230,6 +276,19 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
       ),
     [visibleBlameLines, shouldHighlight, language]
   );
+
+  if (loading && !repoData) {
+    return (
+      <div className="py-20 text-center text-sm text-gray-400">
+        <div className="w-6 h-6 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto mb-2"></div>
+        Loading file...
+      </div>
+    );
+  }
+
+  if (!repoData) {
+    return <div className="py-20 text-center text-sm">Repository not found</div>;
+  }
 
   return (
     <div>
@@ -385,7 +444,7 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                     </button>
                   </div>
 
-                  {isMarkdown && activeTab === 'code' && (
+                  {supportsPreview && activeTab === 'code' && (
                     <div className="flex space-x-1 p-0.5 rounded-lg bg-gray-200/60 dark:bg-dark-hover border border-gray-200 dark:border-dark-border text-xs font-semibold">
                       <button
                         type="button"
@@ -396,8 +455,8 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                             : 'text-gray-600 dark:text-dark-muted hover:text-gray-900'
                         }`}
                       >
-                        <BookOpen className="w-3.5 h-3.5" />
-                        <span>Preview</span>
+                        {isCsv ? <TableIcon className="w-3.5 h-3.5" /> : <BookOpen className="w-3.5 h-3.5" />}
+                        <span>{isCsv ? 'Table' : 'Preview'}</span>
                       </button>
                       <button
                         type="button"
@@ -412,6 +471,18 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                         <span>Source</span>
                       </button>
                     </div>
+                  )}
+
+                  {isMarkdown && !isBinary && activeTab === 'code' && (
+                    <button
+                      type="button"
+                      onClick={() => setPresentingMd(true)}
+                      className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                      title="Present this Markdown file as slides"
+                    >
+                      <Presentation className="w-3.5 h-3.5" />
+                      <span>Present</span>
+                    </button>
                   )}
 
                   <div className="flex items-center space-x-2 font-mono text-[11px] text-gray-500">
@@ -491,7 +562,42 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
               )}
 
               {/* File Content Body */}
-              {isBinary ? (
+              {isPdf ? (
+                <div className="flex flex-col">
+                  <div className="px-4 py-2 border-b border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-white/[0.02] flex items-center justify-between text-xs">
+                    <span className="font-semibold text-gray-700 dark:text-gray-300">
+                      PDF Document Viewer ({(size / 1024).toFixed(1)} KB)
+                    </span>
+                    <div className="flex items-center space-x-3">
+                      <a
+                        href={inlineRawUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center space-x-1 text-emerald-600 dark:text-emerald-400 font-semibold hover:underline"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Open in New Tab</span>
+                      </a>
+                    </div>
+                  </div>
+                  <iframe
+                    src={inlineRawUrl}
+                    title={fileName}
+                    className="w-full h-[78vh] border-0 bg-white"
+                  />
+                </div>
+              ) : isBinary && isRasterImage ? (
+                <div className="p-6 flex flex-col items-center justify-center space-y-3 bg-gray-50/50 dark:bg-[#0d1117]">
+                  <img
+                    src={inlineRawUrl}
+                    alt={fileName}
+                    className="max-h-[75vh] max-w-full object-contain rounded-lg border border-gray-200 dark:border-dark-border"
+                  />
+                  <div className="text-xs font-mono text-gray-500 dark:text-dark-muted">
+                    {fileName} • {(size / 1024).toFixed(1)} KB
+                  </div>
+                </div>
+              ) : isBinary ? (
                 <div className="py-16 px-6 text-center space-y-3">
                   <FileText className="w-10 h-10 text-gray-400 mx-auto" />
                   <div className="text-sm font-semibold text-gray-700 dark:text-dark-text">
@@ -499,7 +605,7 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                   </div>
                   {canDownload && (
                     <a
-                      href={`/api/v1/repos/${owner}/${repoName}/raw?ref=${encodeURIComponent(branch)}&path=${encodeURIComponent(filePath)}`}
+                      href={downloadRawUrl}
                       download={fileName}
                       className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-hover text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50"
                     >
@@ -592,6 +698,68 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                 <div className="p-6">
                   <MarkdownViewer content={content || '*Empty markdown file*'} owner={owner} repo={repoName} branch={branch} />
                 </div>
+              ) : isSvg && viewMode === 'rendered' ? (
+                <div className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center space-x-1.5">
+                      <span className="text-gray-500 dark:text-dark-muted font-semibold">Backdrop:</span>
+                      {(['checker', 'light', 'dark'] as const).map(bg => (
+                        <button
+                          key={bg}
+                          type="button"
+                          onClick={() => setSvgBg(bg)}
+                          className={`px-2 py-1 rounded border capitalize cursor-pointer ${
+                            svgBg === bg
+                              ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold'
+                              : 'border-gray-200 dark:border-dark-border text-gray-600 dark:text-dark-muted'
+                          }`}
+                        >
+                          {bg}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center space-x-1.5">
+                      <span className="text-gray-500 dark:text-dark-muted font-semibold">Zoom:</span>
+                      {[50, 100, 150, 200].map(z => (
+                        <button
+                          key={z}
+                          type="button"
+                          onClick={() => setSvgZoom(z)}
+                          className={`px-2 py-1 rounded border font-mono cursor-pointer ${
+                            svgZoom === z
+                              ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold'
+                              : 'border-gray-200 dark:border-dark-border text-gray-600 dark:text-dark-muted'
+                          }`}
+                        >
+                          {z}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div
+                    className={`rounded-xl border border-gray-200 dark:border-dark-border p-8 flex items-center justify-center overflow-auto min-h-[320px] ${
+                      svgBg === 'dark'
+                        ? 'bg-[#0d1117]'
+                        : svgBg === 'light'
+                        ? 'bg-white'
+                        : 'bg-[length:16px_16px] bg-[linear-gradient(45deg,#e5e7eb_25%,transparent_25%,transparent_75%,#e5e7eb_75%,#e5e7eb),linear-gradient(45deg,#e5e7eb_25%,transparent_25%,transparent_75%,#e5e7eb_75%,#e5e7eb)] dark:bg-[linear-gradient(45deg,#1f2937_25%,transparent_25%,transparent_75%,#1f2937_75%,#1f2937),linear-gradient(45deg,#1f2937_25%,transparent_25%,transparent_75%,#1f2937_75%,#1f2937)] bg-[position:0_0,8px_8px]'
+                    }`}
+                  >
+                    <img
+                      src={`data:image/svg+xml;utf8,${encodeURIComponent(content)}`}
+                      alt={fileName}
+                      style={{ transform: `scale(${svgZoom / 100})`, transformOrigin: 'center' }}
+                      className="max-w-full max-h-[60vh] transition-transform"
+                    />
+                  </div>
+                </div>
+              ) : isCsv && viewMode === 'rendered' ? (
+                <CsvTableViewer
+                  text={content}
+                  delimiter={lowerPath.endsWith('.tsv') ? '\t' : 'auto'}
+                  title={fileName}
+                  maxHeightClass="max-h-[75vh]"
+                />
               ) : (
                 <div className={`overflow-x-auto text-xs font-mono transition-colors ${autoEditorTheme}`}>
                   <table className="w-full border-collapse">
@@ -713,6 +881,18 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
           </div>
         </div>
       )}
+
+      {presentingMd && (() => {
+        const parsed = parseMarpDeck(content, fileName);
+        return (
+          <DeckPresenterModal
+            title={fileName}
+            slides={parsed.slides}
+            themeKey={parsed.meta.theme || 'emerald'}
+            onClose={() => setPresentingMd(false)}
+          />
+        );
+      })()}
     </div>
   );
 };

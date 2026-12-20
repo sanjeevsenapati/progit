@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth, useTheme } from '../lib/theme';
 import { api, Repository } from '../lib/api';
-import { navigate } from '../lib/router';
+import { navigate, onNavigate } from '../lib/router';
 import { 
   GitBranch, 
   Search, 
@@ -23,7 +23,13 @@ import {
   DownloadCloud,
   Wrench,
   Package,
-  ClipboardList
+  ClipboardList,
+  BookOpen,
+  ChevronDown,
+  Layers,
+  Briefcase,
+  Bookmark,
+  ShieldCheck
 } from 'lucide-react';
 import { usePlatformFeatures } from '../lib/useFeatures';
 
@@ -33,16 +39,45 @@ export const Navbar: React.FC = () => {
   const features = usePlatformFeatures();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [openNavGroup, setOpenNavGroup] = useState<'devtools' | 'workspace' | null>(null);
+  const navGroupRef = useRef<HTMLDivElement>(null);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [currentPath, setCurrentPath] = useState(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
   const [messagingEnabled, setMessagingEnabled] = useState(features.messagingEnabled);
   const toolboxEnabled = features.toolboxEnabled;
   const formsEnabled = features.formsEnabled;
+  const studioEnabled = features.studioEnabled;
   const packagesVisible = features.registryEnabled || features.artifactoryEnabled;
   const packagesLabel = !features.registryEnabled && features.artifactoryEnabled ? 'Artifactory' : 'Packages';
 
   useEffect(() => {
     setMessagingEnabled(features.messagingEnabled);
   }, [features.messagingEnabled]);
+
+  useEffect(() => {
+    const syncPath = () => {
+      setCurrentPath(window.location.pathname);
+      setOpenNavGroup(null);
+    };
+    const unsub = onNavigate((path) => {
+      setCurrentPath(path);
+      setOpenNavGroup(null);
+    });
+    window.addEventListener('popstate', syncPath);
+    const onDocClick = (e: MouseEvent) => {
+      if (navGroupRef.current && !navGroupRef.current.contains(e.target as Node)) {
+        setOpenNavGroup(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => {
+      unsub();
+      window.removeEventListener('popstate', syncPath);
+      document.removeEventListener('mousedown', onDocClick);
+    };
+  }, []);
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -181,41 +216,189 @@ export const Navbar: React.FC = () => {
               <span className="tracking-tight hidden xs:inline">ProGit</span>
             </a>
 
-            <div className="hidden md:flex items-center space-x-1 text-sm font-medium">
-              {user && (
-                <a href="/dashboard" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">
-                  <LayoutDashboard className="w-4 h-4 text-gray-500 dark:text-dark-muted" />
-                  <span>Dashboard</span>
-                </a>
-              )}
-              <a href="/explore" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">
-                <Compass className="w-4 h-4 text-gray-500 dark:text-dark-muted" />
-                <span>Explore</span>
-              </a>
-              {packagesVisible && (
-                <a href="/packages" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">
-                  <Package className="w-4 h-4 text-gray-500 dark:text-dark-muted" />
-                  <span>{packagesLabel}</span>
-                </a>
-              )}
-              {toolboxEnabled && (
-                <a href="/toolbox" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">
-                  <Wrench className="w-4 h-4 text-gray-500 dark:text-dark-muted" />
-                  <span>Toolbox</span>
-                </a>
-              )}
-              {formsEnabled && user && (
-                <a href="/forms" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover">
-                  <ClipboardList className="w-4 h-4 text-gray-500 dark:text-dark-muted" />
-                  <span>Forms</span>
-                </a>
-              )}
-              {user?.is_admin && (
-                <a href="/admin" className="flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-emerald-600 dark:text-emerald-400 font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors">
-                  <Shield className="w-4 h-4" />
-                  <span>Admin</span>
-                </a>
-              )}
+            <div ref={navGroupRef} className="hidden md:flex items-center space-x-1 text-sm font-medium">
+              {(() => {
+                const isDashboard = currentPath === '/dashboard';
+                const isExplore = currentPath === '/explore' || currentPath.startsWith('/explore/');
+                const isPackages = currentPath === '/packages' || currentPath.startsWith('/packages/');
+                const isToolbox = currentPath === '/toolbox' || currentPath.startsWith('/toolbox/');
+                const isVault = currentPath === '/vault' || currentPath.startsWith('/vault/');
+                const isForms = currentPath === '/forms' || currentPath.startsWith('/forms/');
+                const isStudio = currentPath === '/studio' || currentPath.startsWith('/studio/');
+                const isBookmarks = currentPath === '/bookmarks' || currentPath.startsWith('/bookmarks/');
+                const isAdmin = currentPath === '/admin' || currentPath.startsWith('/admin/');
+
+                const isDevToolsActive = isPackages || isToolbox || isVault;
+                const isWorkspaceActive = isForms || isStudio || isBookmarks;
+                const showDevTools = packagesVisible || toolboxEnabled || Boolean(user);
+                const showWorkspace = Boolean(user);
+
+                const linkCls = (active: boolean) =>
+                  `flex items-center space-x-1.5 px-3 py-1.5 rounded-md transition-colors ${
+                    active
+                      ? 'bg-emerald-50 text-emerald-700 font-semibold dark:bg-emerald-500/15 dark:text-emerald-300'
+                      : 'text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover'
+                  }`;
+                const iconCls = (active: boolean) =>
+                  `w-4 h-4 ${active ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-500 dark:text-dark-muted'}`;
+                const dropItemCls = (active: boolean) =>
+                  `flex items-start space-x-2.5 px-3 py-2 rounded-lg transition-colors ${
+                    active
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                      : 'text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-hover'
+                  }`;
+
+                return (
+                  <>
+                    {user && (
+                      <a href="/dashboard" aria-current={isDashboard ? 'page' : undefined} className={linkCls(isDashboard)}>
+                        <LayoutDashboard className={iconCls(isDashboard)} />
+                        <span>Dashboard</span>
+                      </a>
+                    )}
+                    <a href="/explore" aria-current={isExplore ? 'page' : undefined} className={linkCls(isExplore)}>
+                      <Compass className={iconCls(isExplore)} />
+                      <span>Explore</span>
+                    </a>
+
+                    {showDevTools && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setOpenNavGroup(prev => (prev === 'devtools' ? null : 'devtools'))}
+                          aria-expanded={openNavGroup === 'devtools'}
+                          className={`${linkCls(isDevToolsActive)} cursor-pointer`}
+                        >
+                          <Layers className={iconCls(isDevToolsActive)} />
+                          <span>Dev Tools</span>
+                          <ChevronDown className={`w-3.5 h-3.5 opacity-60 transition-transform ${openNavGroup === 'devtools' ? 'rotate-180' : ''}`} />
+                        </button>
+                        {openNavGroup === 'devtools' && (
+                          <div className="absolute left-0 mt-1.5 w-60 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-lg p-1.5 z-50">
+                            {packagesVisible && (
+                              <a
+                                href="/packages"
+                                aria-current={isPackages ? 'page' : undefined}
+                                onClick={() => setOpenNavGroup(null)}
+                                className={dropItemCls(isPackages)}
+                              >
+                                <Package className={`w-4 h-4 mt-0.5 shrink-0 ${isPackages ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'}`} />
+                                <div>
+                                  <div className="text-xs font-semibold">{packagesLabel}</div>
+                                  <div className="text-[11px] text-gray-500 dark:text-dark-muted">Containers &amp; build artifacts</div>
+                                </div>
+                              </a>
+                            )}
+                            {toolboxEnabled && (
+                              <a
+                                href="/toolbox"
+                                aria-current={isToolbox ? 'page' : undefined}
+                                onClick={() => setOpenNavGroup(null)}
+                                className={dropItemCls(isToolbox)}
+                              >
+                                <Wrench className={`w-4 h-4 mt-0.5 shrink-0 ${isToolbox ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'}`} />
+                                <div>
+                                  <div className="text-xs font-semibold">Toolbox</div>
+                                  <div className="text-[11px] text-gray-500 dark:text-dark-muted">Offline developer utilities</div>
+                                </div>
+                              </a>
+                            )}
+                            {user && (
+                              <a
+                                href="/vault"
+                                aria-current={isVault ? 'page' : undefined}
+                                onClick={() => setOpenNavGroup(null)}
+                                className={dropItemCls(isVault)}
+                              >
+                                <ShieldCheck className={`w-4 h-4 mt-0.5 shrink-0 ${isVault ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'}`} />
+                                <div>
+                                  <div className="text-xs font-semibold">Certs &amp; Vault</div>
+                                  <div className="text-[11px] text-gray-500 dark:text-dark-muted">Passwords &amp; TLS certificates</div>
+                                </div>
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {showWorkspace && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setOpenNavGroup(prev => (prev === 'workspace' ? null : 'workspace'))}
+                          aria-expanded={openNavGroup === 'workspace'}
+                          className={`${linkCls(isWorkspaceActive)} cursor-pointer`}
+                        >
+                          <Briefcase className={iconCls(isWorkspaceActive)} />
+                          <span>Workspace</span>
+                          <ChevronDown className={`w-3.5 h-3.5 opacity-60 transition-transform ${openNavGroup === 'workspace' ? 'rotate-180' : ''}`} />
+                        </button>
+                        {openNavGroup === 'workspace' && (
+                          <div className="absolute left-0 mt-1.5 w-60 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-lg p-1.5 z-50">
+                            {formsEnabled && (
+                              <a
+                                href="/forms"
+                                aria-current={isForms ? 'page' : undefined}
+                                onClick={() => setOpenNavGroup(null)}
+                                className={dropItemCls(isForms)}
+                              >
+                                <ClipboardList className={`w-4 h-4 mt-0.5 shrink-0 ${isForms ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'}`} />
+                                <div>
+                                  <div className="text-xs font-semibold">Forms</div>
+                                  <div className="text-[11px] text-gray-500 dark:text-dark-muted">Online forms &amp; tabular data</div>
+                                </div>
+                              </a>
+                            )}
+                            {studioEnabled && (
+                              <a
+                                href="/studio"
+                                aria-current={isStudio ? 'page' : undefined}
+                                onClick={() => setOpenNavGroup(null)}
+                                className={dropItemCls(isStudio)}
+                              >
+                                <BookOpen className={`w-4 h-4 mt-0.5 shrink-0 ${isStudio ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'}`} />
+                                <div>
+                                  <div className="text-xs font-semibold">Docs &amp; Decks</div>
+                                  <div className="text-[11px] text-gray-500 dark:text-dark-muted">Offline docs &amp; Marp slides</div>
+                                </div>
+                              </a>
+                            )}
+                            {user && (
+                              <a
+                                href="/bookmarks"
+                                aria-current={isBookmarks ? 'page' : undefined}
+                                onClick={() => setOpenNavGroup(null)}
+                                className={dropItemCls(isBookmarks)}
+                              >
+                                <Bookmark className={`w-4 h-4 mt-0.5 shrink-0 ${isBookmarks ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'}`} />
+                                <div>
+                                  <div className="text-xs font-semibold">Bookmarks</div>
+                                  <div className="text-[11px] text-gray-500 dark:text-dark-muted">Saved links, folders &amp; tags</div>
+                                </div>
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {user?.is_admin && (
+                      <a
+                        href="/admin"
+                        aria-current={isAdmin ? 'page' : undefined}
+                        className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                          isAdmin
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                            : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                        }`}
+                      >
+                        <Shield className="w-4 h-4" />
+                        <span>Admin</span>
+                      </a>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>
 

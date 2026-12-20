@@ -1051,9 +1051,12 @@ func GetCommitDiff(repoPath, sha string) (*CommitDiff, error) {
 		c = &commits[0]
 	}
 
-	files, err := streamAndParseDiff(repoPath, "-c", "core.quotePath=false", "diff-tree", "-r", "-p", "-M", "--root", "--end-of-options", sha)
+	files, err := streamAndParseDiff(repoPath, "-c", "core.quotePath=false", "diff-tree", "-r", "-p", "-M", "--root", "--first-parent", "--end-of-options", sha)
 	if err != nil {
 		return nil, err
+	}
+	if files == nil {
+		files = []FileDiff{}
 	}
 
 	return &CommitDiff{
@@ -1323,6 +1326,147 @@ func MergeBranches(repoPath, baseBranch, headBranch, mergeStyle, message, author
 		return "", err
 	}
 	return strings.TrimSpace(string(shaOut)), nil
+}
+
+// RevertCommit creates a new commit on branch (or newBranch) that cleanly reverses sha.
+func RevertCommit(repoPath, branch, sha, authorName, authorEmail, message, newBranch string) (string, string, error) {
+	if abs, err := filepath.Abs(repoPath); err == nil {
+		repoPath = abs
+	}
+	branch = strings.TrimSpace(branch)
+	sha = strings.TrimSpace(sha)
+	newBranch = strings.TrimSpace(newBranch)
+	if branch == "" || sha == "" || strings.HasPrefix(branch, "-") || strings.HasPrefix(sha, "-") || strings.HasPrefix(newBranch, "-") {
+		return "", "", fmt.Errorf("invalid branch or commit reference")
+	}
+
+	refName := "refs/heads/" + branch
+	curOut, err := RunGit(repoPath, "rev-parse", "--verify", refName)
+	if err != nil {
+		return "", "", fmt.Errorf("branch '%s' not found", branch)
+	}
+	currentHead := strings.TrimSpace(string(curOut))
+
+	targetOut, err := RunGit(repoPath, "rev-parse", "--verify", sha+"^{commit}")
+	if err != nil {
+		return "", "", fmt.Errorf("commit '%s' not found", sha)
+	}
+	resolvedSHA := strings.TrimSpace(string(targetOut))
+
+	if currentHead != resolvedSHA {
+		return "", "", fmt.Errorf("only the latest (HEAD) commit of branch '%s' can be reverted", branch)
+	}
+
+	tempDir, err := os.MkdirTemp("", "progit-revert-*")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.RemoveAll(tempDir)
+
+	if _, err := RunGit("", "clone", "--branch", branch, repoPath, tempDir); err != nil {
+		return "", "", fmt.Errorf("clone branch '%s': %w", branch, err)
+	}
+
+	targetBranch := branch
+	if newBranch != "" && newBranch != branch {
+		if _, err := RunGit(tempDir, "checkout", "-b", newBranch); err != nil {
+			return "", "", fmt.Errorf("create branch '%s': %w", newBranch, err)
+		}
+		targetBranch = newBranch
+	}
+
+	// Verify commit exists and check whether it is a merge commit (>1 parent)
+	parentsOut, err := RunGit(tempDir, "rev-list", "--parents", "-n", "1", sha)
+	if err != nil {
+		return "", "", fmt.Errorf("commit '%s' not found: %w", sha, err)
+	}
+	parentFields := strings.Fields(strings.TrimSpace(string(parentsOut)))
+	if len(parentFields) <= 1 {
+		return "", "", fmt.Errorf("cannot revert the initial root commit")
+	}
+
+	revertArgs := []string{"revert", "--no-commit"}
+	if len(parentFields) > 2 {
+		revertArgs = append(revertArgs, "-m", "1")
+	}
+	revertArgs = append(revertArgs, sha)
+	if _, err := RunGit(tempDir, revertArgs...); err != nil {
+		return "", "", fmt.Errorf("revert conflict or failure (resolve locally via git CLI): %w", err)
+	}
+
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		subjOut, _ := RunGit(tempDir, "log", "-1", "--format=%s", sha)
+		subj := strings.TrimSpace(string(subjOut))
+		if subj == "" {
+			subj = sha
+		}
+		msg = fmt.Sprintf("Revert %q\n\nThis reverts commit %s.", subj, parentFields[0])
+	}
+
+	if strings.TrimSpace(authorName) == "" {
+		authorName = "ProGit"
+	}
+	if strings.TrimSpace(authorEmail) == "" {
+		authorEmail = "noreply@progit.local"
+	}
+	authorStr := fmt.Sprintf("%s <%s>", authorName, authorEmail)
+	commitArgs := []string{
+		"-c", "core.hooksPath=",
+		"-c", "user.name=" + authorName,
+		"-c", "user.email=" + authorEmail,
+		"commit", "-m", msg, "--author=" + authorStr,
+	}
+	if _, err := RunGit(tempDir, commitArgs...); err != nil {
+		return "", "", fmt.Errorf("commit revert: %w", err)
+	}
+
+	if _, err := RunGit(tempDir, "push", "origin", targetBranch); err != nil {
+		return "", "", fmt.Errorf("push revert commit: %w", err)
+	}
+
+	newSHAOut, err := RunGit(repoPath, "rev-parse", targetBranch)
+	if err != nil {
+		return "", targetBranch, err
+	}
+	return strings.TrimSpace(string(newSHAOut)), targetBranch, nil
+}
+
+// DropHeadCommit removes the tip (HEAD) commit from an unprotected branch by moving the branch ref to its parent.
+func DropHeadCommit(repoPath, branch, expectedHeadSHA string) (string, error) {
+	branch = strings.TrimSpace(branch)
+	expectedHeadSHA = strings.TrimSpace(expectedHeadSHA)
+	if branch == "" || expectedHeadSHA == "" || strings.HasPrefix(branch, "-") || strings.HasPrefix(expectedHeadSHA, "-") {
+		return "", fmt.Errorf("invalid branch or commit reference")
+	}
+
+	refName := "refs/heads/" + branch
+	curOut, err := RunGit(repoPath, "rev-parse", "--verify", refName)
+	if err != nil {
+		return "", fmt.Errorf("branch '%s' not found", branch)
+	}
+	currentHead := strings.TrimSpace(string(curOut))
+
+	expOut, err := RunGit(repoPath, "rev-parse", "--verify", expectedHeadSHA+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("commit '%s' not found", expectedHeadSHA)
+	}
+	resolvedExpected := strings.TrimSpace(string(expOut))
+
+	if currentHead != resolvedExpected {
+		return "", fmt.Errorf("commit %s is not the tip (HEAD) of branch '%s' (current HEAD is %s). Use Revert Commit to undo historical commits safely", resolvedExpected[:7], branch, currentHead[:7])
+	}
+
+	parentOut, err := RunGit(repoPath, "rev-parse", "--verify", refName+"^")
+	if err != nil {
+		return "", fmt.Errorf("cannot remove the initial root commit of branch '%s'", branch)
+	}
+	parentSHA := strings.TrimSpace(string(parentOut))
+
+	if _, err := RunGit(repoPath, "update-ref", refName, parentSHA, currentHead); err != nil {
+		return "", fmt.Errorf("failed to reset branch '%s' to parent commit: %w", branch, err)
+	}
+	return parentSHA, nil
 }
 
 func parseDiffOutput(diffText string) []FileDiff {
@@ -2331,6 +2475,114 @@ func CreateArchiveZip(repoPath, resolvedSHA, prefix string, out io.Writer) error
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("git archive failed: %w (stderr: %s)", err, stderr.String())
 	}
+	return nil
+}
+
+func runGitSimple(repoPath string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	ConfigureGitCmd(cmd)
+	cmd.Dir = repoPath
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s failed: %w (%s)", strings.Join(args, " "), err, stderr.String())
+	}
+	return stdout.String(), nil
+}
+
+// PruneOldCommitsKeepLast compacts a branch so only the latest `keep` commits remain,
+// reclaiming older binary blobs (used for executive workspaces).
+func PruneOldCommitsKeepLast(repoPath, branch string, keep int) error {
+	if keep < 1 {
+		keep = 3
+	}
+	if err := ValidateGitRef(branch); err != nil {
+		return err
+	}
+	if abs, err := filepath.Abs(repoPath); err == nil {
+		repoPath = abs
+	}
+
+	out, err := runGitSimple(repoPath, "rev-list", "--reverse", "refs/heads/"+branch)
+	if err != nil {
+		return err
+	}
+	rawLines := strings.Split(strings.TrimSpace(out), "\n")
+	shas := make([]string, 0, len(rawLines))
+	for _, l := range rawLines {
+		l = strings.TrimSpace(l)
+		if l != "" {
+			shas = append(shas, l)
+		}
+	}
+	if len(shas) <= keep {
+		return nil
+	}
+
+	tail := shas[len(shas)-keep:]
+	var parentSHA string
+	for idx, oldSHA := range tail {
+		metaOut, err := runGitSimple(repoPath, "log", "-1", "--format=%an%x00%ae%x00%aI%x00%B", oldSHA)
+		if err != nil {
+			return err
+		}
+		parts := strings.SplitN(metaOut, "\x00", 4)
+		authorName, authorEmail, authorDate, msg := "ProGit", "progit@local", "", "Snapshot"
+		if len(parts) == 4 {
+			authorName = strings.TrimSpace(parts[0])
+			authorEmail = strings.TrimSpace(parts[1])
+			authorDate = strings.TrimSpace(parts[2])
+			msg = strings.TrimSpace(parts[3])
+		}
+		if msg == "" {
+			msg = "Snapshot"
+		}
+
+		treeOut, err := runGitSimple(repoPath, "rev-parse", oldSHA+"^{tree}")
+		if err != nil {
+			return err
+		}
+		treeSHA := strings.TrimSpace(treeOut)
+
+		args := []string{"commit-tree", treeSHA, "-m", msg}
+		if idx > 0 && parentSHA != "" {
+			args = []string{"commit-tree", treeSHA, "-p", parentSHA, "-m", msg}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cmd := exec.CommandContext(ctx, "git", args...)
+		ConfigureGitCmd(cmd)
+		cmd.Dir = repoPath
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME="+authorName,
+			"GIT_AUTHOR_EMAIL="+authorEmail,
+			"GIT_AUTHOR_DATE="+authorDate,
+			"GIT_COMMITTER_NAME="+authorName,
+			"GIT_COMMITTER_EMAIL="+authorEmail,
+			"GIT_COMMITTER_DATE="+authorDate,
+		)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			cancel()
+			return fmt.Errorf("commit-tree failed: %w (%s)", err, stderr.String())
+		}
+		cancel()
+		parentSHA = strings.TrimSpace(stdout.String())
+	}
+
+	if parentSHA == "" {
+		return nil
+	}
+	if _, err := runGitSimple(repoPath, "update-ref", "refs/heads/"+branch, parentSHA); err != nil {
+		return err
+	}
+	_, _ = runGitSimple(repoPath, "reflog", "expire", "--expire=now", "--all")
+	_, _ = runGitSimple(repoPath, "gc", "--prune=now")
 	return nil
 }
 

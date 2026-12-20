@@ -51,8 +51,8 @@ function rsGeneratorPoly(degree: number): Uint8Array {
     const next = new Uint8Array(poly.length + 1);
     const root = EXP_TABLE[i];
     for (let j = 0; j < poly.length; j++) {
-      next[j] ^= gfMul(poly[j], root);
-      next[j + 1] ^= poly[j];
+      next[j] ^= poly[j];
+      next[j + 1] ^= gfMul(poly[j], root);
     }
     poly = next;
   }
@@ -177,8 +177,14 @@ export function generateQrMatrix(text: string, ecLevel: QrErrorCorrectionLevel =
     }
   }
 
-  // Create matrix
+  // Create matrix & function pattern mask
   const matrix: (boolean | null)[][] = Array.from({ length: size }, () => Array(size).fill(null));
+  const isFunc: boolean[][] = Array.from({ length: size }, () => Array(size).fill(false));
+
+  const setFunc = (r: number, c: number, val: boolean) => {
+    matrix[r][c] = val;
+    isFunc[r][c] = true;
+  };
 
   // 1. Finder patterns
   const placeFinder = (r: number, c: number) => {
@@ -190,9 +196,9 @@ export function generateQrMatrix(text: string, ecLevel: QrErrorCorrectionLevel =
         if (dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6) {
           const isEdge = dr === 0 || dr === 6 || dc === 0 || dc === 6;
           const isCenter = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
-          matrix[nr][nc] = isEdge || isCenter;
+          setFunc(nr, nc, isEdge || isCenter);
         } else {
-          matrix[nr][nc] = false; // Separator
+          setFunc(nr, nc, false); // Separator
         }
       }
     }
@@ -224,7 +230,7 @@ export function generateQrMatrix(text: string, ecLevel: QrErrorCorrectionLevel =
           for (let dc = -2; dc <= 2; dc++) {
             const isEdge = Math.abs(dr) === 2 || Math.abs(dc) === 2;
             const isCenter = dr === 0 && dc === 0;
-            matrix[r + dr][c + dc] = isEdge || isCenter;
+            setFunc(r + dr, c + dc, isEdge || isCenter);
           }
         }
       }
@@ -233,21 +239,21 @@ export function generateQrMatrix(text: string, ecLevel: QrErrorCorrectionLevel =
 
   // 3. Timing patterns
   for (let i = 8; i < size - 8; i++) {
-    if (matrix[6][i] === null) matrix[6][i] = i % 2 === 0;
-    if (matrix[i][6] === null) matrix[i][6] = i % 2 === 0;
+    if (matrix[6][i] === null) setFunc(6, i, i % 2 === 0);
+    if (matrix[i][6] === null) setFunc(i, 6, i % 2 === 0);
   }
 
   // 4. Dark module
-  matrix[4 * version + 9][8] = true;
+  setFunc(4 * version + 9, 8, true);
 
   // 5. Reserve format info
   for (let i = 0; i < 9; i++) {
-    if (matrix[8][i] === null) matrix[8][i] = false;
-    if (matrix[i][8] === null) matrix[i][8] = false;
+    if (matrix[8][i] === null) setFunc(8, i, false);
+    if (matrix[i][8] === null) setFunc(i, 8, false);
   }
   for (let i = size - 8; i < size; i++) {
-    if (matrix[8][i] === null) matrix[8][i] = false;
-    if (matrix[i][8] === null) matrix[i][8] = false;
+    if (matrix[8][i] === null) setFunc(8, i, false);
+    if (matrix[i][8] === null) setFunc(i, 8, false);
   }
 
   // 6. Place data bits using zigzag scan
@@ -273,14 +279,10 @@ export function generateQrMatrix(text: string, ecLevel: QrErrorCorrectionLevel =
     upwards = !upwards;
   }
 
-  // 7. Format Information (EC Level + Mask Pattern, e.g. Mask 0: (r + c) % 2 === 0)
-  // Mask 0 pattern
+  // 7. Mask Pattern 0: (r + c) % 2 === 0 (only non-function modules)
   for (let r = 0; r < size; r++) {
     for (let c = 0; c < size; c++) {
-      // Don't mask function patterns (finder, timing, alignment)
-      const isFinder = (r < 9 && c < 9) || (r < 9 && c >= size - 8) || (r >= size - 8 && c < 9);
-      const isTiming = r === 6 || c === 6;
-      if (!isFinder && !isTiming && (r + c) % 2 === 0) {
+      if (!isFunc[r][c] && (r + c) % 2 === 0) {
         matrix[r][c] = !matrix[r][c];
       }
     }
@@ -296,17 +298,18 @@ export function generateQrMatrix(text: string, ecLevel: QrErrorCorrectionLevel =
   }
   const formatString = ((formatData << 10) | formatRem) ^ 0x5412;
 
-  // Write format info
+  // Write format info (ISO/IEC 18004)
   for (let i = 0; i < 15; i++) {
     const bit = ((formatString >>> i) & 1) === 1;
     // Top-left
     if (i < 6) matrix[i][8] = bit;
-    else if (i < 8) matrix[i + 1][8] = bit;
-    else matrix[8][size - 15 + i] = bit;
-
-    // Bottom-left / Top-right
-    if (i < 8) matrix[8][size - 1 - i] = bit;
+    else if (i === 6) matrix[7][8] = bit;
+    else if (i === 7) matrix[8][8] = bit;
     else if (i === 8) matrix[8][7] = bit;
+    else matrix[8][14 - i] = bit;
+
+    // Top-right & Bottom-left
+    if (i < 8) matrix[8][size - 1 - i] = bit;
     else matrix[size - 15 + i][8] = bit;
   }
 

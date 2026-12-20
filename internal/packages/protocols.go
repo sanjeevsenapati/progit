@@ -138,7 +138,7 @@ func streamPackageBlob(cfg *config.Config, w http.ResponseWriter, r *http.Reques
 		w.Header().Set("X-Checksum-Md5", pf.MD5)
 	}
 	if !inline {
-		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, pf.Filename))
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", path.Base(pf.Filename)))
 	}
 
 	if r.Method == http.MethodGet {

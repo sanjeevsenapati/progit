@@ -42,6 +42,8 @@ export const Branches: React.FC<BranchesProps> = ({ owner, repo: repoName }) => 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
   const [baseBranch, setBaseBranch] = useState('');
+  const [baseSourceMode, setBaseSourceMode] = useState<'branch' | 'commit'>('branch');
+  const [baseCommitSha, setBaseCommitSha] = useState('');
   const [branchScanMode, setBranchScanMode] = useState('inherit');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
@@ -109,13 +111,25 @@ export const Branches: React.FC<BranchesProps> = ({ owner, repo: repoName }) => 
       return;
     }
 
+    const targetBase =
+      baseSourceMode === 'commit'
+        ? baseCommitSha.trim()
+        : baseBranch || repoData?.default_branch || 'main';
+    if (!targetBase) {
+      setCreateError('Please enter a commit ID (SHA) to branch from');
+      return;
+    }
+
     try {
       setCreating(true);
       setCreateError('');
-      await api.createBranch(owner, repoName, cleanName, baseBranch || repoData?.default_branch || 'main', branchScanMode);
+      await api.createBranch(owner, repoName, cleanName, targetBase, branchScanMode);
       setNewBranchName('');
+      setBaseCommitSha('');
+      setBaseSourceMode('branch');
       setBranchScanMode('inherit');
       setShowCreateModal(false);
+      showToast(`Created branch '${cleanName}' from ${targetBase.slice(0, 12)}`);
       await loadBranches();
     } catch (err: any) {
       setCreateError(err.message || 'Failed to create branch');
@@ -563,21 +577,61 @@ export const Branches: React.FC<BranchesProps> = ({ owner, repo: repoName }) => 
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1 uppercase tracking-wider">
-                  Branch source (base)
-                </label>
-                <ThemedSelect
-                  value={baseBranch}
-                  onChange={setBaseBranch}
-                  ariaLabel="Branch Source Base"
-                  buttonClassName="w-full py-2 font-mono bg-white dark:bg-dark-bg"
-                  options={branchDetails.map(b => ({
-                    value: b.name,
-                    label: `${b.name}${b.is_default ? ' (default)' : ''}`,
-                  }))}
-                />
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text uppercase tracking-wider">
+                    Branch source (base)
+                  </label>
+                  <div className="inline-flex rounded-lg border border-gray-200 dark:border-dark-border bg-gray-100 dark:bg-dark-bg p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setBaseSourceMode('branch')}
+                      className={`px-2.5 py-0.5 rounded-md transition-colors cursor-pointer ${
+                        baseSourceMode === 'branch'
+                          ? 'bg-white dark:bg-dark-surface text-gray-900 dark:text-white shadow-xs'
+                          : 'text-gray-500 dark:text-dark-muted hover:text-gray-800 dark:hover:text-white'
+                      }`}
+                    >
+                      Branch
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBaseSourceMode('commit')}
+                      className={`px-2.5 py-0.5 rounded-md transition-colors cursor-pointer ${
+                        baseSourceMode === 'commit'
+                          ? 'bg-white dark:bg-dark-surface text-gray-900 dark:text-white shadow-xs'
+                          : 'text-gray-500 dark:text-dark-muted hover:text-gray-800 dark:hover:text-white'
+                      }`}
+                    >
+                      Commit ID (SHA)
+                    </button>
+                  </div>
+                </div>
+                {baseSourceMode === 'branch' ? (
+                  <ThemedSelect
+                    value={baseBranch}
+                    onChange={setBaseBranch}
+                    ariaLabel="Branch Source Base"
+                    buttonClassName="w-full py-2 font-mono bg-white dark:bg-dark-bg"
+                    options={branchDetails.map(b => ({
+                      value: b.name,
+                      label: `${b.name}${b.is_default ? ' (default)' : ''}${b.commit_sha ? ` · ${b.commit_sha.slice(0, 7)}` : ''}`,
+                    }))}
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    required
+                    placeholder="Paste full or short commit SHA (e.g. a1b2c3d)"
+                    value={baseCommitSha}
+                    onChange={(e) => setBaseCommitSha(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                )}
                 <p className="mt-1 text-[11px] text-gray-500 dark:text-dark-muted">
-                  New branch will be branched from <strong className="font-mono text-gray-700 dark:text-white">{baseBranch || defaultBranchName}</strong>.
+                  New branch will be created from{' '}
+                  <strong className="font-mono text-gray-700 dark:text-white">
+                    {baseSourceMode === 'commit' ? (baseCommitSha.trim() || 'commit SHA') : (baseBranch || defaultBranchName)}
+                  </strong>.
                 </p>
               </div>
 

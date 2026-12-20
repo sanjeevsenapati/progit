@@ -495,7 +495,7 @@ interface FormFieldRendererProps {
   design?: FormDesign;
 }
 
-/** Modern classic card renderer preserved as a reusable export. */
+/** Modern flat classic renderer preserved as a reusable export. */
 export const FormFieldsRenderer: React.FC<FormFieldRendererProps> = ({
   fields,
   answers,
@@ -507,11 +507,11 @@ export const FormFieldsRenderer: React.FC<FormFieldRendererProps> = ({
   const theme = FORM_THEMES[resolved.theme];
 
   return (
-    <div className="space-y-4">
+    <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#10151c] divide-y divide-gray-200/80 dark:divide-white/10 overflow-hidden">
       {fields.map((field, idx) => (
         <div
           key={field.id}
-          className="p-5 sm:p-6 rounded-2xl border border-gray-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.03] backdrop-blur-md shadow-xs space-y-3 transition-shadow hover:shadow-md"
+          className="p-4 sm:p-6 space-y-3"
         >
           <div className="flex items-start gap-3">
             <span
@@ -529,7 +529,7 @@ export const FormFieldsRenderer: React.FC<FormFieldRendererProps> = ({
               )}
             </div>
           </div>
-          <div className="pt-1">
+          <div className="pt-0.5">
             <ModernFieldInput
               field={field}
               value={answers[field.id]}
@@ -698,7 +698,7 @@ export const ModernFormExperience: React.FC<ModernFormExperienceProps> = ({
   return (
     <div
       className={`relative flex flex-col overflow-x-hidden transition-colors duration-300 ${theme.canvasBg} ${
-        isPreview ? 'min-h-[640px] rounded-2xl border border-gray-200 dark:border-dark-border shadow-xl' : 'min-h-screen'
+        isPreview ? 'min-h-[600px] rounded-2xl border border-gray-200 dark:border-dark-border shadow-xl' : 'min-h-[100dvh]'
       }`}
     >
       <style>{`
@@ -753,40 +753,42 @@ export const ModernFormExperience: React.FC<ModernFormExperienceProps> = ({
         </div>
 
         <div className="flex items-center space-x-2 shrink-0">
-          {/* Mode Switcher Pill */}
-          <div className="inline-flex items-center p-0.5 rounded-xl bg-gray-200/70 dark:bg-white/10 border border-gray-200/80 dark:border-white/10 text-[11px] font-semibold">
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('conversational');
-                if (stepIndex < 0 && !design.welcome_screen) setStepIndex(0);
-              }}
-              aria-label="One-by-one mode"
-              title="One-by-one conversational mode"
-              className={`inline-flex items-center space-x-1 px-2 sm:px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                viewMode === 'conversational'
-                  ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
-                  : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
-              }`}
-            >
-              <Layers className="w-3 h-3" />
-              <span className="hidden sm:inline">One-by-one</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('classic')}
-              aria-label="All fields mode"
-              title="All fields editorial mode"
-              className={`inline-flex items-center space-x-1 px-2 sm:px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
-                viewMode === 'classic'
-                  ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
-                  : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
-              }`}
-            >
-              <ListChecks className="w-3 h-3" />
-              <span className="hidden sm:inline">All fields</span>
-            </button>
-          </div>
+          {/* Mode Switcher Pill (only shown in Designer Live Preview, never on shared public URLs) */}
+          {isPreview && (
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-gray-200/70 dark:bg-white/10 border border-gray-200/80 dark:border-white/10 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('conversational');
+                  if (stepIndex < 0 && !design.welcome_screen) setStepIndex(0);
+                }}
+                aria-label="One-by-one mode"
+                title="One-by-one conversational mode"
+                className={`inline-flex items-center space-x-1 px-2 sm:px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                  viewMode === 'conversational'
+                    ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
+                    : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
+                }`}
+              >
+                <Layers className="w-3 h-3" />
+                <span className="hidden sm:inline">One-by-one</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('classic')}
+                aria-label="All fields mode"
+                title="All fields editorial mode"
+                className={`inline-flex items-center space-x-1 px-2 sm:px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                  viewMode === 'classic'
+                    ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
+                    : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
+                }`}
+              >
+                <ListChecks className="w-3 h-3" />
+                <span className="hidden sm:inline">All fields</span>
+              </button>
+            </div>
+          )}
 
           {canManage && !isPreview && (
             <a
@@ -813,7 +815,7 @@ export const ModernFormExperience: React.FC<ModernFormExperienceProps> = ({
 
       {/* Main Content Stage */}
       <div className="relative z-10 flex-1 flex flex-col justify-center px-4 sm:px-8 py-8 sm:py-12">
-        <div className="w-full max-w-2xl mx-auto">
+        <div className="w-full max-w-2xl mx-auto min-w-0">
           {/* Confirmation State */}
           {submittedMsg ? (
             <div className="yf-animate-in p-8 sm:p-12 rounded-3xl border border-gray-200/80 dark:border-white/12 bg-white/85 dark:bg-white/[0.04] backdrop-blur-xl shadow-2xl text-center space-y-5">
@@ -1038,34 +1040,99 @@ export const ModernFormExperience: React.FC<ModernFormExperienceProps> = ({
               </div>
             ) : null
           ) : (
-            /* ==================== MODERN CLASSIC EDITORIAL LAYOUT ==================== */
-            <form onSubmit={handleClassicSubmit} className="yf-animate-in space-y-5">
-              {/* Header Banner */}
-              <div className="rounded-3xl border border-gray-200/80 dark:border-white/12 bg-white/90 dark:bg-white/[0.04] backdrop-blur-xl shadow-lg overflow-hidden">
-                <div className={`h-2 bg-gradient-to-r ${theme.progressBar}`} />
-                <div className="p-6 sm:p-8 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className={`inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold ${theme.accentBadge}`}>
-                      <Sparkles className="w-3 h-3" />
-                      <span>@{form.owner_name} / ProGit Forms</span>
-                    </span>
-                    <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
-                      {answeredCount} of {fields.length} answered
+            /* ==================== CLASSIC LOOK (MODERN & FLAT) ==================== */
+            <form onSubmit={handleClassicSubmit} className="yf-animate-in space-y-4 min-w-0">
+              {/* Flat Editorial Header */}
+              <div className="rounded-2xl border border-gray-200/90 dark:border-white/10 bg-white dark:bg-[#10151c] overflow-hidden">
+                <div className={`h-1.5 bg-gradient-to-r ${theme.progressBar}`} />
+                <div
+                  className="p-5 sm:p-8 space-y-5"
+                  style={{
+                    backgroundImage: `radial-gradient(560px circle at 100% 0%, ${theme.swatchPrimary}14, transparent 58%)`,
+                  }}
+                >
+                  {/* Top Editorial Eyebrow & Metadata */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center space-x-3 min-w-0">
+                      <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${theme.accentBadge}`}>
+                        <ClipboardList className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className={`text-[10px] font-bold uppercase tracking-[0.14em] ${theme.accentText}`}>
+                          ProGit Forms
+                        </div>
+                        <div className="flex items-center space-x-2 text-xs text-gray-500 dark:text-gray-400 truncate">
+                          <span className="font-semibold text-gray-700 dark:text-gray-200 truncate">@{form.owner_name}</span>
+                          {form.is_open && (
+                            <>
+                              <span className="text-gray-300 dark:text-gray-600">•</span>
+                              <span className="inline-flex items-center space-x-1 text-emerald-600 dark:text-emerald-400 font-medium">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                <span>Open</span>
+                              </span>
+                            </>
+                          )}
+                          {form.require_auth && (
+                            <>
+                              <span className="text-gray-300 dark:text-gray-600">•</span>
+                              <span className="inline-flex items-center space-x-1 text-gray-500 dark:text-gray-400">
+                                <Lock className="w-3 h-3" />
+                                <span>Sign-in required</span>
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                      <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-gray-100/80 dark:bg-white/[0.05] border border-gray-200/70 dark:border-white/10">
+                        <ListChecks className="w-3.5 h-3.5" />
+                        <span>{fields.length} {fields.length === 1 ? 'question' : 'questions'}</span>
+                      </span>
+                      <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-gray-100/80 dark:bg-white/[0.05] border border-gray-200/70 dark:border-white/10">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>~{estMinutes} min</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Title & Description */}
+                  <div className="space-y-2 pt-1">
+                    <h1 className="text-2xl sm:text-[2rem] font-extrabold tracking-tight leading-[1.15] text-gray-900 dark:text-white break-words">
+                      {form.title}
+                    </h1>
+                    {form.description && (
+                      <p className="text-sm sm:text-base text-gray-600 dark:text-gray-300 whitespace-pre-line leading-relaxed max-w-2xl">
+                        {form.description}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Sleek Completion Progress Footer */}
+                <div className="px-5 sm:px-8 py-3 border-t border-gray-100 dark:border-white/[0.07] bg-gray-50/70 dark:bg-white/[0.02] flex items-center justify-between gap-4">
+                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    <span className="font-semibold text-gray-800 dark:text-gray-200">{answeredCount}</span> of {fields.length} answered
+                  </span>
+                  <div className="flex items-center space-x-2.5">
+                    <div className="w-24 sm:w-32 h-1.5 rounded-full bg-gray-200 dark:bg-white/10 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full bg-gradient-to-r ${theme.progressBar} transition-all duration-300`}
+                        style={{
+                          width: `${fields.length > 0 ? Math.round((answeredCount / fields.length) * 100) : 0}%`,
+                        }}
+                      />
+                    </div>
+                    <span className="text-[11px] font-bold tabular-nums text-gray-600 dark:text-gray-300 w-8 text-right">
+                      {fields.length > 0 ? Math.round((answeredCount / fields.length) * 100) : 0}%
                     </span>
                   </div>
-                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-gray-900 dark:text-white">
-                    {form.title}
-                  </h1>
-                  {form.description && (
-                    <p className="text-sm sm:text-base text-gray-600 dark:text-gray-300 whitespace-pre-line leading-relaxed">
-                      {form.description}
-                    </p>
-                  )}
                 </div>
               </div>
 
               {error && (
-                <div className="p-4 rounded-2xl border border-rose-200 dark:border-rose-500/30 bg-rose-50/90 dark:bg-rose-950/30 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center space-x-2">
+                <div className="p-4 rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50/90 dark:bg-rose-950/30 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center space-x-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{error}</span>
                 </div>
@@ -1078,14 +1145,14 @@ export const ModernFormExperience: React.FC<ModernFormExperienceProps> = ({
                 design={design}
               />
 
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
-                <span className="text-xs text-gray-500 dark:text-gray-400">
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                <span className="text-xs text-gray-500 dark:text-gray-400 text-center sm:text-left">
                   {user ? `Submitting as @${user.username}` : 'Anonymous submission enabled'}
                 </span>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className={`inline-flex items-center justify-center space-x-2 px-7 py-3.5 rounded-2xl text-sm font-bold transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer focus:outline-none focus:ring-2 ${theme.primaryButton}`}
+                  className={`w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center space-x-2 px-7 py-3 rounded-xl text-sm font-bold transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer focus:outline-none focus:ring-2 ${theme.primaryButton}`}
                 >
                   {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                   <span>{submitting ? 'Submitting...' : design.cta_text || 'Submit Response'}</span>

@@ -42,6 +42,7 @@ export interface Repository {
   secret_scan_enabled?: boolean;
   secret_scan_severity?: string;
   secret_scan_block?: boolean;
+  repo_type?: 'development' | 'executive';
   enable_wiki?: boolean;
   enable_pages?: boolean;
   enable_packages?: boolean;
@@ -475,6 +476,7 @@ export const api = {
     secret_scan_enabled?: boolean;
     secret_scan_severity?: string;
     secret_scan_block?: boolean;
+    repo_type?: 'development' | 'executive';
     auto_setup_scan?: boolean;
     enable_wiki?: boolean;
     enable_pages?: boolean;
@@ -602,6 +604,31 @@ export const api = {
     const qs = params.toString();
     const url = qs ? `/api/v1/repos/${owner}/${repo}/commits?${qs}` : `/api/v1/repos/${owner}/${repo}/commits`;
     return fetchJSON<Commit[]>(url);
+  },
+
+  async revertCommit(
+    owner: string,
+    repo: string,
+    sha: string,
+    data: { branch?: string; new_branch?: string; message?: string }
+  ) {
+    return fetchJSON<{ message: string; sha: string; branch: string }>(
+      `/api/v1/repos/${owner}/${repo}/commits/${encodeURIComponent(sha)}/revert`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
+  },
+
+  async deleteHeadCommit(owner: string, repo: string, sha: string, branch?: string) {
+    const qs = branch ? `?branch=${encodeURIComponent(branch)}` : '';
+    return fetchJSON<{ message: string; branch: string; new_head: string }>(
+      `/api/v1/repos/${owner}/${repo}/commits/${encodeURIComponent(sha)}${qs}`,
+      {
+        method: 'DELETE',
+      }
+    );
   },
 
   async getCommitDiff(owner: string, repo: string, sha: string) {
@@ -759,10 +786,24 @@ export const api = {
     );
   },
 
-  async mergePull(owner: string, repo: string, index: number, mergeStyle: 'merge' | 'squash' | 'rebase' = 'merge') {
+  async mergePull(owner: string, repo: string, index: number, mergeStyle: 'merge' | 'squash' | 'rebase' = 'merge', otpCode?: string) {
     return fetchJSON<{ message: string; merge_commit_sha: string }>(`/api/v1/repos/${owner}/${repo}/pulls/${index}/merge`, {
       method: 'POST',
-      body: JSON.stringify({ merge_style: mergeStyle }),
+      body: JSON.stringify({ merge_style: mergeStyle, otp_code: otpCode || undefined }),
+    });
+  },
+
+  async requestPullOTP(owner: string, repo: string, index: number, channel: 'email' | 'mobile' = 'email', target?: string) {
+    return fetchJSON<{
+      sent: boolean;
+      channel: 'email' | 'mobile';
+      masked_target: string;
+      delivery_mode: 'smtp' | 'webhook' | 'local_log';
+      expires_at: string;
+      dev_otp?: string;
+    }>(`/api/v1/repos/${owner}/${repo}/pulls/${index}/otp/request`, {
+      method: 'POST',
+      body: JSON.stringify({ channel, target: target || undefined }),
     });
   },
 
@@ -939,6 +980,7 @@ export const api = {
     secret_scan_enabled?: boolean;
     secret_scan_severity?: string;
     secret_scan_block?: boolean;
+    repo_type?: 'development' | 'executive';
   }) {
     const res = await fetchJSON<Repository>(`/api/v1/repos/${owner}/${repo}/settings`, {
       method: 'PATCH',
@@ -966,6 +1008,8 @@ export const api = {
       enable_artifactory?: boolean;
       enable_pages?: boolean;
       enable_forms?: boolean;
+      enable_studio?: boolean;
+      enable_landing_page?: boolean;
     }>('/api/v1/install/status');
   },
 
@@ -983,6 +1027,8 @@ export const api = {
     enable_artifactory?: boolean;
     enable_pages?: boolean;
     enable_forms?: boolean;
+    enable_studio?: boolean;
+    enable_landing_page?: boolean;
   }) {
     return fetchJSON<{ message: string; token: string; user: User }>('/api/v1/install', {
       method: 'POST',
@@ -1017,7 +1063,18 @@ export const api = {
       enable_artifactory?: boolean;
       enable_pages?: boolean;
       enable_forms?: boolean;
+      enable_studio?: boolean;
+      enable_landing_page?: boolean;
     }>('/api/v1/admin/stats');
+  },
+
+  async getAdminAuditLogs(params?: { q?: string; op_type?: string; limit?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.op_type) qs.set('op_type', params.op_type);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return fetchJSON<{ logs: Activity[]; total: number }>(`/api/v1/admin/audit-logs${suffix}`);
   },
 
   async updateAdminConfig(config: {
@@ -1033,6 +1090,8 @@ export const api = {
     enable_artifactory?: boolean;
     enable_pages?: boolean;
     enable_forms?: boolean;
+    enable_studio?: boolean;
+    enable_landing_page?: boolean;
   }) {
     return fetchJSON<{
       message: string;
@@ -1048,6 +1107,8 @@ export const api = {
       enable_artifactory?: boolean;
       enable_pages?: boolean;
       enable_forms?: boolean;
+      enable_studio?: boolean;
+      enable_landing_page?: boolean;
     }>('/api/v1/admin/config', {
       method: 'PUT',
       body: JSON.stringify(config),
@@ -1475,7 +1536,152 @@ export const api = {
       artifactory_enabled?: boolean;
       pages_enabled?: boolean;
       forms_enabled?: boolean;
+      studio_enabled?: boolean;
+      landing_page_enabled?: boolean;
     }>('/api/v1/features');
+  },
+
+  // ProGit Docs & Decks Studio (with Offline Browser Cache)
+  async listStudioItems() {
+    return fetchJSON<{ items: StudioItem[] }>('/api/v1/studio/items');
+  },
+
+  async createStudioItem(data: {
+    kind: 'doc' | 'deck' | 'file';
+    title: string;
+    slug?: string;
+    summary?: string;
+    folder?: string;
+    content: string;
+    theme?: string;
+    is_public?: boolean;
+  }) {
+    return fetchJSON<{ item: StudioItem }>('/api/v1/studio/items', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async getStudioItem(owner: string, slug: string) {
+    return fetchJSON<{ item: StudioItem }>(`/api/v1/studio/items/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}`);
+  },
+
+  async updateStudioItem(
+    owner: string,
+    slug: string,
+    data: {
+      title?: string;
+      summary?: string;
+      folder?: string;
+      content?: string;
+      theme?: string;
+      is_public?: boolean;
+      expected_version?: number;
+      commit_message?: string;
+    }
+  ) {
+    const res = await fetch(`/api/v1/studio/items/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(data),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err: any = new Error(json.error || `HTTP ${res.status}`);
+      err.status = res.status;
+      err.serverItem = json.server_item;
+      throw err;
+    }
+    return json as { item: StudioItem };
+  },
+
+  async deleteStudioItem(owner: string, slug: string) {
+    return fetchJSON<{ deleted: boolean }>(`/api/v1/studio/items/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async getStudioItemHistory(owner: string, slug: string) {
+    return fetchJSON<{ history: StudioHistoryEntry[] }>(
+      `/api/v1/studio/items/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}/history`
+    );
+  },
+
+  // Certificate Manager & Password Vault
+  async listVaultItems() {
+    return fetchJSON<VaultItem[]>('/api/v1/vault');
+  },
+
+  async createVaultItem(data: {
+    kind: 'password' | 'api_key' | 'certificate';
+    name: string;
+    username?: string;
+    url?: string;
+    folder?: string;
+    secret?: string;
+    private_key?: string;
+    cert_pem?: string;
+    notes?: string;
+  }) {
+    return fetchJSON<VaultItem>('/api/v1/vault', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async revealVaultItem(id: number) {
+    return fetchJSON<{ id: number; secret: string; private_key: string }>(`/api/v1/vault/${id}/reveal`, {
+      method: 'POST',
+    });
+  },
+
+  async deleteVaultItem(id: number) {
+    return fetchJSON<{ deleted: boolean; id: number }>(`/api/v1/vault/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Bookmark Links
+  async listBookmarks() {
+    return fetchJSON<BookmarkItem[]>('/api/v1/bookmarks');
+  },
+
+  async createBookmark(data: {
+    title: string;
+    url: string;
+    description?: string;
+    folder?: string;
+    tags?: string;
+    is_pinned?: boolean;
+  }) {
+    return fetchJSON<BookmarkItem>('/api/v1/bookmarks', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async updateBookmark(
+    id: number,
+    data: Partial<{
+      title: string;
+      url: string;
+      description: string;
+      folder: string;
+      tags: string;
+      is_pinned: boolean;
+    }>
+  ) {
+    return fetchJSON<BookmarkItem>(`/api/v1/bookmarks/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async deleteBookmark(id: number) {
+    return fetchJSON<{ deleted: boolean; id: number }>(`/api/v1/bookmarks/${id}`, {
+      method: 'DELETE',
+    });
   },
 
   // ProGit Forms (Designer, Submit & Tabular Data)
@@ -1642,6 +1848,7 @@ export const api = {
     required_approvals?: number;
     prevent_force_push: boolean;
     secret_scan_mode?: string;
+    require_otp?: boolean;
   }) {
     return fetchJSON<BranchProtection>(`/api/v1/repos/${owner}/${repo}/branch-protections`, {
       method: 'POST',
@@ -2159,6 +2366,7 @@ export interface BranchProtection {
   required_approvals: number;
   prevent_force_push: boolean;
   secret_scan_mode?: string;
+  require_otp?: boolean;
   created_at: string;
 }
 
@@ -2353,6 +2561,33 @@ export interface FormDesign {
   cta_text?: string;
 }
 
+export interface StudioItem {
+  id: number;
+  owner_id: number;
+  owner_name: string;
+  repo_id: number;
+  repo_name: string;
+  slug: string;
+  kind: 'doc' | 'deck' | 'file';
+  title: string;
+  summary: string;
+  folder: string;
+  content: string;
+  theme: string;
+  is_public: boolean;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudioHistoryEntry {
+  sha: string;
+  message: string;
+  author: string;
+  timestamp: string;
+  content: string;
+}
+
 export interface ProGitForm {
   id: number;
   owner_id: number;
@@ -2369,6 +2604,42 @@ export interface ProGitForm {
   one_per_user: boolean;
   confirm_message: string;
   num_submissions: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VaultItem {
+  id: number;
+  user_id: number;
+  kind: 'password' | 'api_key' | 'certificate';
+  name: string;
+  username: string;
+  url: string;
+  folder: string;
+  has_secret: boolean;
+  has_private_key: boolean;
+  cert_pem?: string;
+  cert_subject?: string;
+  cert_issuer?: string;
+  cert_sans?: string;
+  cert_not_before?: string;
+  cert_not_after?: string;
+  cert_status?: 'valid' | 'expiring_soon' | 'expired';
+  days_remaining?: number;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BookmarkItem {
+  id: number;
+  user_id: number;
+  title: string;
+  url: string;
+  description: string;
+  folder: string;
+  tags: string;
+  is_pinned: boolean;
   created_at: string;
   updated_at: string;
 }

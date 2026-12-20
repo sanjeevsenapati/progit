@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { useAuth } from './lib/theme';
+import { usePlatformFeatures } from './lib/useFeatures';
 import { Navbar } from './components/Navbar';
 import { Landing } from './pages/Landing';
 import { Login } from './pages/Login';
@@ -40,13 +41,69 @@ import { Messages } from './pages/Messages';
 import { ImportRepo } from './pages/ImportRepo';
 import { FormsWorkspace } from './pages/FormsWorkspace';
 import { PublicForm } from './pages/PublicForm';
+import { StudioWorkspace } from './pages/StudioWorkspace';
+import { PublicStudioView } from './pages/PublicStudioView';
 import { GlobalDialogProvider } from './components/ModalDialog';
-import { initLinkInterceptor, onNavigate, onProgress } from './lib/router';
+import { initLinkInterceptor, navigate, onNavigate, onProgress } from './lib/router';
 
-const Toolbox = lazy(() => import('./pages/Toolbox'));
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    const retryKey = 'progit_chunk_reload';
+    try {
+      const mod = await importer();
+      sessionStorage.removeItem(retryKey);
+      return mod;
+    } catch (err) {
+      if (!sessionStorage.getItem(retryKey)) {
+        sessionStorage.setItem(retryKey, '1');
+        window.location.reload();
+      }
+      throw err;
+    }
+  });
+}
+
+class RouteErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(err: Error) {
+    return { hasError: true, message: err?.message || 'Failed to load page' };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="py-24 px-4 text-center space-y-3">
+          <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+            Unable to load this view ({this.state.message})
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+          >
+            Reload Page
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const Toolbox = lazyWithRetry(() => import('./pages/Toolbox'));
+const BookmarksPage = lazyWithRetry(() => import('./pages/BookmarksPage'));
+const VaultPage = lazyWithRetry(() => import('./pages/VaultPage'));
 
 export const App: React.FC = () => {
   const { user, loading } = useAuth();
+  const features = usePlatformFeatures();
   const [currentPath, setCurrentPath] = useState(window.location.pathname);
   const [currentSearch, setCurrentSearch] = useState(window.location.search);
   const [isNavigating, setIsNavigating] = useState(false);
@@ -90,7 +147,15 @@ export const App: React.FC = () => {
     const path = currentPath;
 
     if (path === '/') {
-      return user ? <Dashboard /> : <Landing />;
+      if (user) return <Dashboard />;
+      if (!features.loaded) {
+        return (
+          <div className="py-24 flex flex-col items-center justify-center text-gray-400 space-y-3">
+            <div className="w-6 h-6 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
+          </div>
+        );
+      }
+      return features.landingPageEnabled ? <Landing /> : <Login />;
     }
     if (path === '/login') return <Login />;
     if (path === '/register') return <Register />;
@@ -104,6 +169,12 @@ export const App: React.FC = () => {
     if (path === '/messages') return <Messages key={currentPath + currentSearch} />;
     if (path === '/admin') return <AdminDashboard />;
     if (path === '/install') return <Install />;
+    if (path === '/bookmarks' || path.startsWith('/bookmarks/')) {
+      return <BookmarksPage key={currentPath} currentUser={user} onNavigate={navigate} />;
+    }
+    if (path === '/vault' || path.startsWith('/vault/')) {
+      return <VaultPage key={currentPath} currentUser={user} onNavigate={navigate} />;
+    }
     if (path === '/forms') {
       return <FormsWorkspace key={currentPath + currentSearch} />;
     }
@@ -128,19 +199,37 @@ export const App: React.FC = () => {
         return <PublicForm key={currentPath} owner={fSegs[1]} slug={fSegs[2]} />;
       }
     }
+    if (path === '/studio') {
+      return <StudioWorkspace key={currentPath + currentSearch} />;
+    }
+    if (path.startsWith('/studio/')) {
+      const sSegs = path.split('/').filter(Boolean);
+      if (sSegs.length >= 3) {
+        return <StudioWorkspace key={currentPath} initialOwner={sSegs[1]} initialSlug={sSegs[2]} />;
+      }
+      return <StudioWorkspace key={currentPath} />;
+    }
+    if (path.startsWith('/s/')) {
+      const sSegs = path.split('/').filter(Boolean);
+      if (sSegs.length >= 3) {
+        return <PublicStudioView key={currentPath} owner={sSegs[1]} slug={sSegs[2]} />;
+      }
+    }
     if (path === '/toolbox' || path.startsWith('/toolbox/')) {
       const toolId = path.startsWith('/toolbox/') ? decodeURIComponent(path.slice('/toolbox/'.length).split('/')[0] || '') : undefined;
       return (
-        <Suspense
-          fallback={
-            <div className="py-24 flex flex-col items-center justify-center text-gray-400 space-y-3">
-              <div className="w-7 h-7 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-              <p className="text-xs font-semibold">Loading Developer Toolbox...</p>
-            </div>
-          }
-        >
-          <Toolbox toolId={toolId || undefined} />
-        </Suspense>
+        <RouteErrorBoundary>
+          <Suspense
+            fallback={
+              <div className="py-24 flex flex-col items-center justify-center text-gray-400 space-y-3">
+                <div className="w-7 h-7 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                <p className="text-xs font-semibold">Loading Developer Toolbox...</p>
+              </div>
+            }
+          >
+            <Toolbox toolId={toolId || undefined} />
+          </Suspense>
+        </RouteErrorBoundary>
       );
     }
     if (path === '/org/new') return <NewOrg />;

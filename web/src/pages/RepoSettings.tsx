@@ -123,6 +123,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
   const [protBranch, setProtBranch] = useState('main');
   const [protRequirePR, setProtRequirePR] = useState(true);
   const [protPreventForcePush, setProtPreventForcePush] = useState(true);
+  const [protRequireOTP, setProtRequireOTP] = useState(false);
   const [protSecretScanMode, setProtSecretScanMode] = useState('inherit');
   const [savingProt, setSavingProt] = useState(false);
 
@@ -133,6 +134,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
   const [isPrivate, setIsPrivate] = useState(false);
   const [enableWiki, setEnableWiki] = useState(true);
   const [allowDownloadAndPulls, setAllowDownloadAndPulls] = useState(true);
+  const [repoType, setRepoType] = useState<'development' | 'executive'>('development');
   const [secretScanEnabled, setSecretScanEnabled] = useState(true);
   const [secretScanSeverity, setSecretScanSeverity] = useState('medium');
   const [secretScanBlock, setSecretScanBlock] = useState(true);
@@ -159,6 +161,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
         setIsPrivate(r.repository.is_private);
         setEnableWiki(r.repository.enable_wiki !== false);
         setAllowDownloadAndPulls(r.repository.allow_download_and_pulls !== false);
+        setRepoType(r.repository.repo_type === 'executive' ? 'executive' : 'development');
         setSecretScanEnabled(r.repository.secret_scan_enabled !== false);
         setSecretScanSeverity(r.repository.secret_scan_severity || 'medium');
         setSecretScanBlock(r.repository.secret_scan_block !== false);
@@ -434,6 +437,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
         is_private: isPrivate,
         enable_wiki: enableWiki,
         allow_download_and_pulls: allowDownloadAndPulls,
+        repo_type: repoType,
         secret_scan_enabled: secretScanEnabled,
         secret_scan_severity: secretScanSeverity,
         secret_scan_block: secretScanBlock,
@@ -445,6 +449,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
       setRepoData(updated);
       setDefaultBranch(updated.default_branch || 'main');
       setAllowDownloadAndPulls(updated.allow_download_and_pulls !== false);
+      setRepoType(updated.repo_type === 'executive' ? 'executive' : 'development');
       setEnablePackages(updated.enable_packages !== false);
       setEnableProjects(updated.enable_projects !== false);
       setEnableActions(updated.enable_actions !== false);
@@ -1102,6 +1107,11 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                           Leak Scan: {bp.secret_scan_mode}
                         </span>
                       )}
+                      {bp.require_otp && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full border font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-900/40">
+                          Require OTP Merge
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -1137,6 +1147,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                   branch_name: protBranch.trim(),
                   require_pr: protRequirePR,
                   prevent_force_push: protPreventForcePush,
+                  require_otp: protRequireOTP,
                   secret_scan_mode: protSecretScanMode,
                 });
                 const data = await api.listBranchProtections(owner, repoName);
@@ -1188,6 +1199,16 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                     className="w-4 h-4 text-emerald-600 rounded border-gray-300 dark:border-dark-border focus:ring-emerald-500"
                   />
                   <span>Prevent force pushes</span>
+                </label>
+
+                <label className="flex items-center space-x-2 cursor-pointer text-xs text-gray-700 dark:text-dark-text">
+                  <input
+                    type="checkbox"
+                    checked={protRequireOTP}
+                    onChange={e => setProtRequireOTP(e.target.checked)}
+                    className="w-4 h-4 text-emerald-600 rounded border-gray-300 dark:border-dark-border focus:ring-emerald-500"
+                  />
+                  <span>Require OTP verification to merge PR</span>
                 </label>
 
                 <div>

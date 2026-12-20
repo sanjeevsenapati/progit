@@ -4,7 +4,7 @@ import { useAuth } from '../lib/theme';
 import { navigate } from '../lib/router';
 import { ThemedSelect } from '../components/ThemedSelect';
 import { ToggleSwitch } from '../components/ToggleSwitch';
-import { GitBranch, Lock, Globe, AlertCircle, Building2, ShieldCheck, BookOpen, Package, Kanban, PlayCircle } from 'lucide-react';
+import { GitBranch, Lock, Globe, AlertCircle, Building2, ShieldCheck, BookOpen, Package, Kanban, PlayCircle, Briefcase } from 'lucide-react';
 
 export const NewRepo: React.FC = () => {
   const { user } = useAuth();
@@ -25,6 +25,7 @@ export const NewRepo: React.FC = () => {
   const [enablePackages, setEnablePackages] = useState(true);
   const [enableProjects, setEnableProjects] = useState(true);
   const [enableActions, setEnableActions] = useState(true);
+  const [repoType, setRepoType] = useState<'development' | 'executive'>('development');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -75,6 +76,7 @@ export const NewRepo: React.FC = () => {
         enable_packages: enablePackages,
         enable_projects: enableProjects,
         enable_actions: enableActions,
+        repo_type: repoType,
       });
       navigate(`/${repo.owner_name}/${repo.name}`);
     } catch (err: any) {
@@ -221,6 +223,60 @@ export const NewRepo: React.FC = () => {
               </p>
             </div>
           </label>
+        </div>
+
+        {/* Repository Type */}
+        <div className="space-y-2.5 pt-4 border-t border-gray-200 dark:border-dark-border">
+          <label className="block text-sm font-semibold text-gray-800 dark:text-gray-200">
+            Repository Type
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className={`flex items-start space-x-3 p-3 rounded-lg border cursor-pointer transition-colors ${repoType === 'development' ? 'border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20' : 'border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface'}`}>
+              <input
+                type="radio"
+                name="repoType"
+                checked={repoType === 'development'}
+                onChange={() => setRepoType('development')}
+                className="mt-1 text-emerald-600 focus:ring-emerald-500"
+              />
+              <div className="flex-1">
+                <div className="flex items-center space-x-1.5 font-semibold text-sm text-gray-900 dark:text-white">
+                  <GitBranch className="w-4 h-4 text-emerald-500" />
+                  <span>Development</span>
+                </div>
+                <p className="text-xs text-gray-500 dark:text-dark-muted mt-0.5">
+                  Pure Git &amp; DevOps: full history, PRs, Issues, CI/CD Actions, Releases, and Registry.
+                </p>
+              </div>
+            </label>
+
+            <label className={`flex items-start space-x-3 p-3 rounded-lg border cursor-pointer transition-colors ${repoType === 'executive' ? 'border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20' : 'border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface'}`}>
+              <input
+                type="radio"
+                name="repoType"
+                checked={repoType === 'executive'}
+                onChange={() => {
+                  setRepoType('executive');
+                  setIsPrivate(true);
+                  setEnableWiki(false);
+                  setEnablePages(false);
+                  setEnablePackages(false);
+                  setEnableProjects(false);
+                  setEnableActions(false);
+                }}
+                className="mt-1 text-emerald-600 focus:ring-emerald-500"
+              />
+              <div className="flex-1">
+                <div className="flex items-center space-x-1.5 font-semibold text-sm text-gray-900 dark:text-white">
+                  <Briefcase className="w-4 h-4 text-indigo-500" />
+                  <span>Executive Workspace</span>
+                </div>
+                <p className="text-xs text-gray-500 dark:text-dark-muted mt-0.5">
+                  Docs, Slides, Forms &amp; PDFs without Git complexity. Retains last 3 snapshots + full audit trail.
+                </p>
+              </div>
+            </label>
+          </div>
         </div>
 
         {/* Initialize with README */}

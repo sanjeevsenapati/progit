@@ -368,6 +368,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	w.Header().Set("X-XSS-Protection", "1; mode=block")
 	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 
 	// HSTS when HTTPS is active or configured
 	if r.cfg.Server.HSTSMaxAge > 0 && (req.TLS != nil || req.Header.Get("X-Forwarded-Proto") == "https" || r.cfg.Server.Protocol == "https") {
@@ -492,6 +493,8 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/tags", r.handleListTags)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/commits", r.handleListCommits)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/commits/{sha}", r.handleGetCommitDiff)
+	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/commits/{sha}/revert", r.handleRevertCommit)
+	r.mux.HandleFunc("DELETE /api/v1/repos/{owner}/{repo}/commits/{sha}", r.handleDeleteCommit)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/tree", r.handleGetTree)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/blob", r.handleGetBlob)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/raw", r.handleGetRaw)
@@ -567,6 +570,7 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/pulls/{index}", r.handleGetPull)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/pulls/{index}/diff", r.handleGetPullDiff)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/pulls/{index}/merge", r.handleMergePull)
+	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/pulls/{index}/otp/request", r.handleRequestPullOTP)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/pulls/{index}/reviews", r.handleListPullReviews)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/pulls/{index}/reviews", r.handleCreatePullReview)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/pulls/{index}/reviews/comments", r.handleListPullReviewComments)
@@ -662,6 +666,26 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("DELETE /api/v1/forms/{owner}/{slug}/responses/{id}", r.handleDeleteFormResponse)
 	r.mux.HandleFunc("GET /api/v1/forms/{owner}/{slug}/export", r.handleExportFormResponses)
 
+	// ProGit Docs & Decks Studio routes
+	r.mux.HandleFunc("GET /api/v1/studio/items", r.handleListStudioItems)
+	r.mux.HandleFunc("POST /api/v1/studio/items", r.handleCreateStudioItem)
+	r.mux.HandleFunc("GET /api/v1/studio/items/{owner}/{slug}", r.handleGetStudioItem)
+	r.mux.HandleFunc("PUT /api/v1/studio/items/{owner}/{slug}", r.handleUpdateStudioItem)
+	r.mux.HandleFunc("DELETE /api/v1/studio/items/{owner}/{slug}", r.handleDeleteStudioItem)
+	r.mux.HandleFunc("GET /api/v1/studio/items/{owner}/{slug}/history", r.handleGetStudioItemHistory)
+
+	// Bookmark Links routes
+	r.mux.HandleFunc("GET /api/v1/bookmarks", r.handleListBookmarks)
+	r.mux.HandleFunc("POST /api/v1/bookmarks", r.handleCreateBookmark)
+	r.mux.HandleFunc("PUT /api/v1/bookmarks/{id}", r.handleUpdateBookmark)
+	r.mux.HandleFunc("DELETE /api/v1/bookmarks/{id}", r.handleDeleteBookmark)
+
+	// Certificate Manager & Password Vault routes
+	r.mux.HandleFunc("GET /api/v1/vault", r.handleListVaultItems)
+	r.mux.HandleFunc("POST /api/v1/vault", r.handleCreateVaultItem)
+	r.mux.HandleFunc("POST /api/v1/vault/{id}/reveal", r.handleRevealVaultItem)
+	r.mux.HandleFunc("DELETE /api/v1/vault/{id}", r.handleDeleteVaultItem)
+
 	// Static Pages Web Hosting
 	r.mux.HandleFunc("GET /pages/{owner}/{repo}", r.handleServePagesRedirect)
 	r.mux.HandleFunc("GET /pages/{owner}/{repo}/{path...}", r.handleServePages)
@@ -672,6 +696,7 @@ func (r *Router) registerRoutes() {
 
 	// Admin Endpoints
 	r.mux.HandleFunc("GET /api/v1/admin/stats", r.handleAdminStats)
+	r.mux.HandleFunc("GET /api/v1/admin/audit-logs", r.handleAdminAuditLogs)
 	r.mux.HandleFunc("GET /api/v1/admin/users", r.handleAdminUsers)
 	r.mux.HandleFunc("POST /api/v1/admin/users", r.handleAdminCreateUser)
 	r.mux.HandleFunc("PATCH /api/v1/admin/users/{id}", r.handleAdminUpdateUser)
@@ -821,6 +846,8 @@ func (r *Router) handleRegister(w http.ResponseWriter, req *http.Request) {
 		})
 	}
 
+	database.CreateActivity(user.ID, user.Username, nil, "", "auth_register", fmt.Sprintf("Registered user @%s from %s", user.Username, clientIP))
+
 	jsonResponse(w, http.StatusCreated, map[string]any{
 		"message": "User registered successfully",
 		"user":    user,
@@ -885,6 +912,8 @@ func (r *Router) handleLogin(w http.ResponseWriter, req *http.Request) {
 		Expires:  sess.ExpiresAt,
 	})
 
+	database.CreateActivity(user.ID, user.Username, nil, "", "auth_login", fmt.Sprintf("Signed in from %s", clientIP))
+
 	jsonResponse(w, http.StatusOK, map[string]any{
 		"message": "Login successful",
 		"user":    user,
@@ -893,6 +922,9 @@ func (r *Router) handleLogin(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Router) handleLogout(w http.ResponseWriter, req *http.Request) {
+	if u := auth.AuthenticateRequest(req); u != nil {
+		database.CreateActivity(u.ID, u.Username, nil, "", "auth_logout", fmt.Sprintf("Signed out from %s", getClientIP(req)))
+	}
 	cookie, err := req.Cookie(auth.SessionCookieName)
 	if err == nil && cookie.Value != "" {
 		auth.DeleteSession(cookie.Value)
@@ -1671,6 +1703,7 @@ func (r *Router) handleCreateRepo(w http.ResponseWriter, req *http.Request) {
 		EnablePackages     *bool  `json:"enable_packages"`
 		EnableProjects     *bool  `json:"enable_projects"`
 		EnableActions      *bool  `json:"enable_actions"`
+		RepoType           string `json:"repo_type"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		jsonError(w, http.StatusBadRequest, "Invalid request body")
@@ -1794,7 +1827,7 @@ func (r *Router) handleCreateRepo(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	if body.EnableWiki != nil || body.EnablePages != nil || body.EnablePackages != nil || body.EnableProjects != nil || body.EnableActions != nil {
+	if body.RepoType == "executive" || body.EnableWiki != nil || body.EnablePages != nil || body.EnablePackages != nil || body.EnableProjects != nil || body.EnableActions != nil {
 		wiki := repo.EnableWiki
 		if body.EnableWiki != nil {
 			wiki = *body.EnableWiki
@@ -1814,6 +1847,24 @@ func (r *Router) handleCreateRepo(w http.ResponseWriter, req *http.Request) {
 		actEnabled := repo.EnableActions
 		if body.EnableActions != nil {
 			actEnabled = *body.EnableActions
+		}
+		if body.RepoType == "executive" {
+			_ = database.UpdateRepoType(repo.ID, "executive")
+			if body.EnableWiki == nil {
+				wiki = false
+			}
+			if body.EnablePages == nil {
+				pages = false
+			}
+			if body.EnablePackages == nil {
+				pkgs = false
+			}
+			if body.EnableProjects == nil {
+				projects = false
+			}
+			if body.EnableActions == nil {
+				actEnabled = false
+			}
 		}
 		_ = database.UpdateRepositorySettings(repo.ID, repo.Description, repo.IsPrivate, wiki, pages, defaultBranch, "/", repo.AllowDownloadAndPulls)
 		_ = database.UpdateRepoPackagesEnabled(repo.ID, pkgs)
@@ -2414,6 +2465,113 @@ func (r *Router) handleGetCommitDiff(w http.ResponseWriter, req *http.Request) {
 	jsonResponse(w, http.StatusOK, diff)
 }
 
+func (r *Router) handleRevertCommit(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	sha := strings.TrimSpace(req.PathValue("sha"))
+	repo, user, ok := r.getRepoWithAccess(w, req, owner, repoName, true)
+	if !ok {
+		return
+	}
+	if repo.IsArchived {
+		jsonError(w, http.StatusBadRequest, "Repository is archived and read-only")
+		return
+	}
+
+	var body struct {
+		Branch    string `json:"branch"`
+		NewBranch string `json:"new_branch"`
+		Message   string `json:"message"`
+	}
+	if req.Body != nil {
+		_ = json.NewDecoder(req.Body).Decode(&body)
+	}
+	branch := strings.TrimSpace(body.Branch)
+	if branch == "" {
+		branch = repo.DefaultBranch
+		if branch == "" {
+			branch = "main"
+		}
+	}
+	newBranch := strings.TrimSpace(body.NewBranch)
+	if newBranch == "" {
+		bp, _ := database.GetBranchProtection(repo.ID, branch)
+		if bp != nil && bp.RequirePR {
+			jsonError(w, http.StatusForbidden, fmt.Sprintf("Branch '%s' is protected. Specify new_branch to create a revert pull request instead.", branch))
+			return
+		}
+	} else if strings.ContainsAny(newBranch, " ~^:?*[\\]") || strings.Contains(newBranch, "..") || strings.Contains(newBranch, "@{") || strings.HasPrefix(newBranch, "-") {
+		jsonError(w, http.StatusBadRequest, "Invalid new branch name format")
+		return
+	}
+
+	repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")
+	newSHA, targetBranch, err := git.RevertCommit(repoDir, branch, sha, user.Username, user.Email, body.Message, newBranch)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	shortSHA := sha
+	if len(shortSHA) > 7 {
+		shortSHA = shortSHA[:7]
+	}
+	database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "commit", fmt.Sprintf("Reverted commit %s on %s", shortSHA, targetBranch))
+
+	jsonResponse(w, http.StatusCreated, map[string]string{
+		"message": "Commit reverted successfully",
+		"sha":     newSHA,
+		"branch":  targetBranch,
+	})
+}
+
+func (r *Router) handleDeleteCommit(w http.ResponseWriter, req *http.Request) {
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	sha := strings.TrimSpace(req.PathValue("sha"))
+	repo, user, ok := r.getRepoWithAccess(w, req, owner, repoName, true)
+	if !ok {
+		return
+	}
+	if repo.IsArchived {
+		jsonError(w, http.StatusBadRequest, "Repository is archived and read-only")
+		return
+	}
+
+	branch := strings.TrimSpace(req.URL.Query().Get("branch"))
+	if branch == "" {
+		branch = repo.DefaultBranch
+		if branch == "" {
+			branch = "main"
+		}
+	}
+
+	bp, _ := database.GetBranchProtection(repo.ID, branch)
+	if bp != nil && (bp.PreventForcePush || bp.RequirePR) {
+		jsonError(w, http.StatusForbidden, fmt.Sprintf("Cannot remove commits from protected branch '%s'. Use Revert Commit instead.", branch))
+		return
+	}
+
+	repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")
+	parentSHA, err := git.DropHeadCommit(repoDir, branch, sha)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	shortSHA := sha
+	if len(shortSHA) > 7 {
+		shortSHA = shortSHA[:7]
+	}
+	database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "commit", fmt.Sprintf("Removed tip commit %s from %s", shortSHA, branch))
+
+	jsonResponse(w, http.StatusOK, map[string]string{
+		"message":  fmt.Sprintf("Removed commit %s from branch '%s'", shortSHA, branch),
+		"branch":   branch,
+		"new_head": parentSHA,
+	})
+}
+
 func (r *Router) handleGetTree(w http.ResponseWriter, req *http.Request) {
 	owner := req.PathValue("owner")
 	repoName := req.PathValue("repo")
@@ -2554,7 +2712,31 @@ func (r *Router) handleGetRaw(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/octet-stream")
+	contentType := "application/octet-stream"
+	if req.URL.Query().Get("inline") == "1" {
+		switch strings.ToLower(filepath.Ext(filePath)) {
+		case ".pdf":
+			contentType = "application/pdf"
+		case ".svg":
+			contentType = "image/svg+xml"
+		case ".png":
+			contentType = "image/png"
+		case ".jpg", ".jpeg":
+			contentType = "image/jpeg"
+		case ".gif":
+			contentType = "image/gif"
+		case ".webp":
+			contentType = "image/webp"
+		case ".bmp":
+			contentType = "image/bmp"
+		case ".ico":
+			contentType = "image/x-icon"
+		case ".csv", ".tsv", ".txt", ".md":
+			contentType = "text/plain; charset=utf-8"
+		}
+		w.Header().Set("Content-Disposition", "inline")
+	}
+	w.Header().Set("Content-Type", contentType)
 	if err := git.StreamRaw(req.Context(), repoDir, ref, filePath, w); err != nil {
 		log.Printf("raw blob stream failed (%s %s:%s): %v", repoDir, ref, filePath, err)
 		return
@@ -2698,6 +2880,9 @@ func (r *Router) handleSaveFile(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if repo.RepoType == "executive" {
+		_ = git.PruneOldCommitsKeepLast(repoDir, targetBranch, 3)
+	}
 	database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "push", fmt.Sprintf("Committed file '%s' to branch '%s'", filePath, targetBranch))
 	database.DispatchRepoWebhooks(repo.ID, "push", map[string]any{
 		"repository": repo,
@@ -2777,6 +2962,9 @@ func (r *Router) handleDeleteFile(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if repo.RepoType == "executive" {
+		_ = git.PruneOldCommitsKeepLast(repoDir, targetBranch, 3)
+	}
 	database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "push", fmt.Sprintf("Deleted file '%s' from branch '%s'", filePath, targetBranch))
 	database.DispatchWorkflowTrigger(repo.ID, "push", targetBranch, commitSHA, user.Username, 0)
 
@@ -2877,6 +3065,9 @@ func (r *Router) handleUploadFiles(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if repo.RepoType == "executive" {
+		_ = git.PruneOldCommitsKeepLast(repoDir, targetBranch, 3)
+	}
 	database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "push", fmt.Sprintf("Uploaded %d files to branch '%s'", len(files), targetBranch))
 	database.DispatchWorkflowTrigger(repo.ID, "push", targetBranch, commitSHA, user.Username, 0)
 
@@ -3485,10 +3676,28 @@ func (r *Router) handleMergePull(w http.ResponseWriter, req *http.Request) {
 	var body struct {
 		MergeStyle string `json:"merge_style"` // "merge", "squash", "rebase"
 		Message    string `json:"message"`
+		OTPCode    string `json:"otp_code"`
 	}
 	_ = json.NewDecoder(req.Body).Decode(&body)
 	if body.MergeStyle == "" {
 		body.MergeStyle = "merge"
+	}
+
+	if bp, bpErr := database.GetBranchProtection(repo.ID, pr.BaseBranch); bpErr == nil && bp != nil && bp.RequireOTP {
+		if strings.TrimSpace(body.OTPCode) == "" {
+			jsonError(w, http.StatusForbidden, fmt.Sprintf("OTP verification required to merge into protected branch %q", pr.BaseBranch))
+			return
+		}
+		ok, otpErr := database.VerifyAndConsumePullOTP(repo.ID, index, user.ID, body.OTPCode)
+		if otpErr != nil {
+			jsonError(w, http.StatusInternalServerError, "Failed to verify OTP code")
+			return
+		}
+		if !ok {
+			jsonError(w, http.StatusForbidden, "Invalid or expired OTP code")
+			return
+		}
+		database.CreateActivity(user.ID, user.Username, &repo.ID, owner+"/"+repoName, "pr_otp_verified", fmt.Sprintf("PR #%d verified OTP for %s", index, pr.BaseBranch))
 	}
 
 	repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")
@@ -4257,6 +4466,7 @@ func (r *Router) handleUpdateRepoSettings(w http.ResponseWriter, req *http.Reque
 		SecretScanEnabled     *bool   `json:"secret_scan_enabled"`
 		SecretScanSeverity    *string `json:"secret_scan_severity"`
 		SecretScanBlock       *bool   `json:"secret_scan_block"`
+		RepoType              *string `json:"repo_type"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		jsonError(w, http.StatusBadRequest, "Invalid request body")
@@ -4375,6 +4585,9 @@ func (r *Router) handleUpdateRepoSettings(w http.ResponseWriter, req *http.Reque
 			return
 		}
 		database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "repo_settings", fmt.Sprintf("Changed default branch of %s/%s from '%s' to '%s'", repo.OwnerName, repo.Name, repo.DefaultBranch, targetDefaultBranch))
+	}
+	if body.RepoType != nil {
+		_ = database.UpdateRepoType(repo.ID, *body.RepoType)
 	}
 
 	updatedRepo, _ := database.GetRepositoryByID(repo.ID)
@@ -5026,6 +5239,8 @@ func (r *Router) handleInstallStatus(w http.ResponseWriter, req *http.Request) {
 		"enable_artifactory":  r.cfg.Features.EnableArtifactory,
 		"enable_pages":        r.cfg.Features.EnablePages,
 		"enable_forms":        r.cfg.Features.EnableForms,
+		"enable_studio":       r.cfg.Features.EnableStudio,
+		"enable_landing_page": r.cfg.Features.EnableLandingPage,
 	})
 }
 
@@ -5050,6 +5265,8 @@ func (r *Router) handleInstall(w http.ResponseWriter, req *http.Request) {
 		EnableArtifactory *bool  `json:"enable_artifactory"`
 		EnablePages       *bool  `json:"enable_pages"`
 		EnableForms       *bool  `json:"enable_forms"`
+		EnableStudio      *bool  `json:"enable_studio"`
+		EnableLandingPage *bool  `json:"enable_landing_page"`
 	}
 
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
@@ -5105,6 +5322,12 @@ func (r *Router) handleInstall(w http.ResponseWriter, req *http.Request) {
 	}
 	if body.EnableForms != nil {
 		r.cfg.Features.EnableForms = *body.EnableForms
+	}
+	if body.EnableStudio != nil {
+		r.cfg.Features.EnableStudio = *body.EnableStudio
+	}
+	if body.EnableLandingPage != nil {
+		r.cfg.Features.EnableLandingPage = *body.EnableLandingPage
 	}
 	r.cfg.Security.InstallLock = true
 	_ = config.Save("conf/app.ini", r.cfg)
@@ -5197,6 +5420,8 @@ func (r *Router) handleAdminStats(w http.ResponseWriter, req *http.Request) {
 		"enable_artifactory":              r.cfg.Features.EnableArtifactory,
 		"enable_pages":                    r.cfg.Features.EnablePages,
 		"enable_forms":                    r.cfg.Features.EnableForms,
+		"enable_studio":                   r.cfg.Features.EnableStudio,
+		"enable_landing_page":             r.cfg.Features.EnableLandingPage,
 	})
 }
 
@@ -5864,6 +6089,8 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 		EnableArtifactory           *bool   `json:"enable_artifactory"`
 		EnablePages                 *bool   `json:"enable_pages"`
 		EnableForms                 *bool   `json:"enable_forms"`
+		EnableStudio                *bool   `json:"enable_studio"`
+		EnableLandingPage           *bool   `json:"enable_landing_page"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		jsonError(w, http.StatusBadRequest, "Invalid request body")
@@ -5919,6 +6146,12 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 	if body.EnableForms != nil {
 		r.cfg.Features.EnableForms = *body.EnableForms
 	}
+	if body.EnableStudio != nil {
+		r.cfg.Features.EnableStudio = *body.EnableStudio
+	}
+	if body.EnableLandingPage != nil {
+		r.cfg.Features.EnableLandingPage = *body.EnableLandingPage
+	}
 
 	// Persist to configuration file if standard directory exists
 	configPaths := []string{
@@ -5956,6 +6189,45 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 		"enable_artifactory":              r.cfg.Features.EnableArtifactory,
 		"enable_pages":                    r.cfg.Features.EnablePages,
 		"enable_forms":                    r.cfg.Features.EnableForms,
+		"enable_studio":                   r.cfg.Features.EnableStudio,
+		"enable_landing_page":             r.cfg.Features.EnableLandingPage,
+	})
+}
+
+func (r *Router) handleAdminAuditLogs(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil || !user.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Administrator privileges required")
+		return
+	}
+	limit := 300
+	if l, err := strconv.Atoi(req.URL.Query().Get("limit")); err == nil && l > 0 && l <= 1000 {
+		limit = l
+	}
+	all, err := database.ListActivities(limit)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("q")))
+	opFilter := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("op_type")))
+
+	filtered := make([]*database.Activity, 0, len(all))
+	for _, a := range all {
+		if opFilter != "" && opFilter != "all" && strings.ToLower(a.OpType) != opFilter {
+			continue
+		}
+		if q != "" {
+			hay := strings.ToLower(a.Username + " " + a.OpType + " " + a.Content + " " + a.RepoName)
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
+		filtered = append(filtered, a)
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"logs":  filtered,
+		"total": len(filtered),
 	})
 }
 
@@ -7955,8 +8227,10 @@ func (r *Router) handleGetFeatures(w http.ResponseWriter, req *http.Request) {
 		"toolbox_dns_enabled": r.cfg.Features.EnableToolbox && r.cfg.Features.EnableToolboxDNS,
 		"registry_enabled":    r.cfg.Features.EnableRegistry,
 		"artifactory_enabled": r.cfg.Features.EnableArtifactory,
-		"pages_enabled":       r.cfg.Features.EnablePages,
-		"forms_enabled":       r.cfg.Features.EnableForms,
+		"pages_enabled":        r.cfg.Features.EnablePages,
+		"forms_enabled":        r.cfg.Features.EnableForms,
+		"studio_enabled":       r.cfg.Features.EnableStudio,
+		"landing_page_enabled": r.cfg.Features.EnableLandingPage,
 	})
 }
 
@@ -8213,6 +8487,7 @@ func (r *Router) handleSetBranchProtection(w http.ResponseWriter, req *http.Requ
 		RequiredApprovals int    `json:"required_approvals"`
 		PreventForcePush  bool   `json:"prevent_force_push"`
 		SecretScanMode    string `json:"secret_scan_mode"`
+		RequireOTP        bool   `json:"require_otp"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		jsonError(w, http.StatusBadRequest, "Invalid request body")
@@ -8224,7 +8499,7 @@ func (r *Router) handleSetBranchProtection(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
-	bp, err := database.SetBranchProtection(repo.ID, body.BranchName, body.RequirePR, body.RequiredApprovals, body.PreventForcePush, body.SecretScanMode)
+	bp, err := database.SetBranchProtectionFull(repo.ID, body.BranchName, body.RequirePR, body.RequiredApprovals, body.PreventForcePush, body.RequireOTP, body.SecretScanMode)
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
