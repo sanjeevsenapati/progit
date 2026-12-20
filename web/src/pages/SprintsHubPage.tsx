@@ -75,26 +75,26 @@ export const SprintsHubPage: React.FC<SprintsHubPageProps> = ({ currentUser, ini
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-      {/* Organization Switcher Banner */}
-      <div className="rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
-        <div className="flex items-center space-x-3">
-          <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-            <Building2 className="w-5 h-5" />
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-3">
+      {/* Compact Organization Switcher Bar */}
+      <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+        <div className="flex items-center space-x-2.5">
+          <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+            <Building2 className="w-4 h-4" />
           </div>
           <div>
-            <div className="text-xs font-bold uppercase tracking-wider text-gray-400">
-              Sprint &amp; Project Workspace
+            <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400 leading-none">
+              Organization Sprints
             </div>
-            <div className="text-sm font-bold text-gray-900 dark:text-white">
-              Select Organization
+            <div className="text-sm font-bold text-gray-900 dark:text-white mt-0.5">
+              {selectedOrg ? `@${selectedOrg}` : 'Select Organization'}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           {orgs.length > 0 && (
-            <div className="w-full sm:w-auto sm:min-w-[240px] max-w-full shrink-0">
+            <div className="w-full sm:w-auto sm:min-w-[220px] max-w-full shrink-0">
               <ThemedSelect
                 value={selectedOrg}
                 onChange={(val) => {
@@ -111,17 +111,17 @@ export const SprintsHubPage: React.FC<SprintsHubPageProps> = ({ currentUser, ini
           {selectedOrg && (
             <a
               href={`/org/${encodeURIComponent(selectedOrg)}`}
-              className="px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover whitespace-nowrap shrink-0"
+              className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover whitespace-nowrap shrink-0"
             >
               Org Profile
             </a>
           )}
           <a
             href="/org/new"
-            className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+            className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>New Organization</span>
+            <span>New Org</span>
           </a>
         </div>
       </div>

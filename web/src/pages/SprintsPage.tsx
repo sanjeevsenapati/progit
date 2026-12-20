@@ -462,62 +462,21 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
     <div className={embedded ? '' : 'min-h-screen bg-gray-50 dark:bg-dark-bg'}>
       {!embedded && !isOrgMode && repoData && <RepoNav repo={repoData} activeTab="projects" />}
 
-      <div className={embedded ? 'space-y-6' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6'}>
-        {/* Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-bold text-gray-900 dark:text-white flex items-center space-x-2">
-              <Kanban className="w-5 h-5 text-emerald-500" />
-              <span>{isOrgMode ? `${org} — Organization Sprints & Project Board` : 'Sprints, Backlog & Delivery Reports'}</span>
-            </h1>
-            <p className="text-xs text-gray-500 dark:text-dark-muted mt-0.5">
-              {isOrgMode
-                ? 'Manage cross-repository sprints, backlog tickets, and unified delivery reports across your organization.'
-                : 'Plan iterations, track story points, and generate burndown & velocity reports linked directly to Git issues and PRs.'}
-            </p>
+      <div className={embedded ? 'space-y-3' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-3'}>
+        {/* Header Bar (full title only when standalone; compact toolbar when embedded) */}
+        {!embedded && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-lg font-bold text-gray-900 dark:text-white flex items-center space-x-2">
+                <Kanban className="w-5 h-5 text-emerald-500" />
+                <span>{isOrgMode ? `${org} — Sprints & Project Board` : 'Sprints, Backlog & Delivery Reports'}</span>
+              </h1>
+            </div>
           </div>
+        )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            {canWrite && (
-              <>
-                <button
-                  onClick={() => setShowSprintSettings(true)}
-                  className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover"
-                  title="Sprint Settings (duration & cadence)"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-gray-500" />
-                  <span className="hidden sm:inline">Sprint Settings</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setTSprintId(activeSprint && activeSprint.status !== 'completed' ? String(activeSprint.id) : '');
-                    setShowTicketModal(true);
-                  }}
-                  className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover"
-                >
-                  <Plus className="w-3.5 h-3.5 text-emerald-500" />
-                  <span>New Ticket</span>
-                </button>
-                <button
-                  onClick={() => {
-                    const today = new Date().toISOString().slice(0, 10);
-                    setModalCadence(sprintCadence);
-                    setSprintStart(today);
-                    setSprintEnd(computeEndDate(today, sprintCadence, sprintEnd));
-                    setShowSprintModal(true);
-                  }}
-                  className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Create Sprint</span>
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Sub-Navigation & Sprint Picker */}
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+        {/* Row 1: Tabs + Primary Actions */}
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5">
           <div className="flex overflow-x-auto max-w-full rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-1 text-xs font-semibold">
             {[
               { id: 'board', label: 'Sprint Board', icon: Kanban },
@@ -543,21 +502,60 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            {isOrgMode && orgRepos.length > 0 && (
-              <div className="w-full sm:w-44">
-                <ThemedSelect
-                  value={repoFilter}
-                  onChange={setRepoFilter}
-                  options={[
-                    { value: 'ALL', label: 'All Repositories' },
-                    ...orgRepos.map((rp) => ({ value: rp.name, label: rp.name })),
-                  ]}
-                />
-              </div>
-            )}
-            {sprints.length > 0 && (
-              <>
+          {canWrite && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => setShowSprintSettings(true)}
+                className="inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover"
+                title="Sprint Settings (duration & cadence)"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-gray-500" />
+                <span className="hidden sm:inline">Settings</span>
+              </button>
+              <button
+                onClick={() => {
+                  setTSprintId(activeSprint && activeSprint.status !== 'completed' ? String(activeSprint.id) : '');
+                  setShowTicketModal(true);
+                }}
+                className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover"
+              >
+                <Plus className="w-3.5 h-3.5 text-emerald-500" />
+                <span>New Ticket</span>
+              </button>
+              <button
+                onClick={() => {
+                  const today = new Date().toISOString().slice(0, 10);
+                  setModalCadence(sprintCadence);
+                  setSprintStart(today);
+                  setSprintEnd(computeEndDate(today, sprintCadence, sprintEnd));
+                  setShowSprintModal(true);
+                }}
+                className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Create Sprint</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Row 2: Compact Sprint Selector, Repo Filter & Sprint Meta */}
+        {(sprints.length > 0 || (isOrgMode && orgRepos.length > 0)) && (
+          <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              {isOrgMode && orgRepos.length > 0 && (
+                <div className="w-full sm:w-44">
+                  <ThemedSelect
+                    value={repoFilter}
+                    onChange={setRepoFilter}
+                    options={[
+                      { value: 'ALL', label: 'All Repositories' },
+                      ...orgRepos.map((rp) => ({ value: rp.name, label: rp.name })),
+                    ]}
+                  />
+                </div>
+              )}
+              {sprints.length > 0 && (
                 <div className="w-full sm:w-56">
                   <ThemedSelect
                     value={selectedSprintId ? String(selectedSprintId) : ''}
@@ -568,28 +566,45 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                     }))}
                   />
                 </div>
-                {canWrite && activeSprint?.status === 'planning' && (
-                  <button
-                    onClick={() => handleStartSprint(activeSprint)}
-                    className="inline-flex items-center space-x-1 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>Start Sprint</span>
-                  </button>
+              )}
+              {canWrite && activeSprint?.status === 'planning' && (
+                <button
+                  onClick={() => handleStartSprint(activeSprint)}
+                  className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>Start Sprint</span>
+                </button>
+              )}
+              {canWrite && activeSprint?.status === 'active' && (
+                <button
+                  onClick={() => setShowCompleteModal(true)}
+                  className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Complete Sprint</span>
+                </button>
+              )}
+            </div>
+
+            {activeSprint && (
+              <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500 dark:text-dark-muted">
+                {activeSprint.goal && (
+                  <span className="truncate max-w-xs text-gray-600 dark:text-dark-text" title={activeSprint.goal}>
+                    {activeSprint.goal}
+                  </span>
                 )}
-                {canWrite && activeSprint?.status === 'active' && (
-                  <button
-                    onClick={() => setShowCompleteModal(true)}
-                    className="inline-flex items-center space-x-1 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Complete Sprint</span>
-                  </button>
-                )}
-              </>
+                <span className="inline-flex items-center space-x-1">
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>{activeSprint.start_date} → {activeSprint.end_date}</span>
+                </span>
+                <span className="font-semibold text-gray-800 dark:text-white">
+                  {boardIssues.filter((i) => i.is_closed || i.status_column === 'done').length} / {boardIssues.length} tickets
+                </span>
+              </div>
             )}
           </div>
-        </div>
+        )}
 
         {error && (
           <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-medium">
@@ -631,36 +646,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                   )}
                 </div>
               ) : (
-                <div className="space-y-4">
-                  <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <h2 className="text-sm font-bold text-gray-900 dark:text-white">{activeSprint.name}</h2>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                          activeSprint.status === 'active'
-                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                            : activeSprint.status === 'completed'
-                            ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
-                            : 'bg-gray-100 dark:bg-dark-bg text-gray-500'
-                        }`}>
-                          {activeSprint.status}
-                        </span>
-                      </div>
-                      {activeSprint.goal && (
-                        <p className="text-xs text-gray-500 dark:text-dark-muted mt-0.5">{activeSprint.goal}</p>
-                      )}
-                    </div>
-                    <div className="flex items-center space-x-4 text-xs text-gray-500 dark:text-dark-muted">
-                      <span className="inline-flex items-center space-x-1">
-                        <Calendar className="w-3.5 h-3.5" />
-                        <span>{activeSprint.start_date} → {activeSprint.end_date}</span>
-                      </span>
-                      <span className="font-semibold text-gray-800 dark:text-white">
-                        {boardIssues.filter((i) => i.is_closed || i.status_column === 'done').length} / {boardIssues.length} tickets
-                      </span>
-                    </div>
-                  </div>
-
+                <div className="space-y-3">
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {COLUMNS.map((col) => {
                       const colTickets = boardIssues.filter((iss) => {
