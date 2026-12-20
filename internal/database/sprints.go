@@ -254,8 +254,8 @@ func CheckIssueTaskMutable(iss *Issue) error {
 			return fmt.Errorf("tasks in a closed sprint are locked and cannot be moved to another state")
 		}
 	}
-	if (iss.StatusColumn == "done" || iss.IsClosed) && iss.ReviewApproved {
-		return fmt.Errorf("task is Done after review and cannot be moved to another state")
+	if iss.StatusColumn == "done" || iss.IsClosed {
+		return fmt.Errorf("task in Done state cannot be moved back or reopened")
 	}
 	return nil
 }
@@ -306,8 +306,8 @@ func UpdateIssueTicketMeta(issueID int64, issueType, priority *string, storyPoin
 
 	if statusColumn != nil {
 		nextCol = NormalizeStatusColumn(*statusColumn)
-		if iss.StatusColumn == "in_review" && nextCol == "done" && !iss.ReviewApproved {
-			return nil, fmt.Errorf("task in review cannot move to Done until approved by the reviewer")
+		if nextCol == "done" && iss.StatusColumn != "done" && !iss.ReviewApproved {
+			return nil, fmt.Errorf("task cannot move to Done until reviewed and approved")
 		}
 		if iss.StatusColumn == "in_review" && nextCol != "in_review" && nextCol != "done" {
 			resetReview = true

@@ -97,6 +97,26 @@ func TestSprintReviewGateAndClosedRules(t *testing.T) {
 		t.Fatalf("move to in_review: %d %s", rec.Code, rec.Body.String())
 	}
 
+	// Attempt to move in_progress -> done WITHOUT approval (let's also test in_progress -> done blocked)
+	rec = doReq(http.MethodPatch, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/ticket", iss.IndexNumber), aliceTok, map[string]any{
+		"status_column": "in_progress",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("move to in_progress: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(http.MethodPatch, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/ticket", iss.IndexNumber), aliceTok, map[string]any{
+		"status_column": "done",
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 moving in_progress->done without approval, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(http.MethodPatch, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/ticket", iss.IndexNumber), aliceTok, map[string]any{
+		"status_column": "in_review",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("move back to in_review: %d %s", rec.Code, rec.Body.String())
+	}
+
 	// Attempt to move in_review -> done WITHOUT approval (must fail 400)
 	rec = doReq(http.MethodPatch, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/ticket", iss.IndexNumber), aliceTok, map[string]any{
 		"status_column": "done",

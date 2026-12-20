@@ -672,8 +672,8 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                               setDraggedIssue(null);
                               return;
                             }
-                            if (fromCol === 'in_review' && col.id === 'done' && !draggedIssue.review_approved) {
-                              setError('Task in review cannot move to Done until approved by the reviewer');
+                            if (col.id === 'done' && fromCol !== 'done' && !draggedIssue.review_approved) {
+                              setError('Task cannot move to Done until reviewed and approved');
                               setDraggedIssue(null);
                               return;
                             }
@@ -703,7 +703,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                             {colTickets.map((iss) => {
                               const issOwner = iss.repo_owner || (isOrgMode ? org : owner);
                               const issRepo = iss.repo_name || repoName;
-                              const isTaskLocked = activeSprint.status === 'completed' || (col.id === 'done' && Boolean(iss.review_approved));
+                              const isTaskLocked = activeSprint.status === 'completed' || col.id === 'done';
                               return (
                                 <div
                                   key={iss.id}
@@ -806,17 +806,17 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                                     isTaskLocked ? (
                                       <div className="pt-1.5 border-t border-gray-100 dark:border-dark-border/60 flex items-center space-x-1 text-[10px] font-semibold text-gray-400 dark:text-dark-muted">
                                         <Lock className="w-2.5 h-2.5" />
-                                        <span>{activeSprint.status === 'completed' ? 'Sprint closed (locked)' : 'Done after review (locked)'}</span>
+                                        <span>{activeSprint.status === 'completed' ? 'Sprint closed (locked)' : 'Done (locked)'}</span>
                                       </div>
                                     ) : (
                                       <div className="pt-1.5 border-t border-gray-100 dark:border-dark-border/60 flex flex-wrap gap-1">
                                         {COLUMNS.filter((c) => c.id !== col.id).map((targetCol) => {
-                                          const lockedDone = col.id === 'in_review' && targetCol.id === 'done' && !iss.review_approved;
+                                          const lockedDone = targetCol.id === 'done' && !iss.review_approved;
                                           return (
                                             <button
                                               key={targetCol.id}
                                               disabled={lockedDone}
-                                              title={lockedDone ? 'Task in review requires reviewer approval before moving to Done' : undefined}
+                                              title={lockedDone ? 'Task requires review approval before moving to Done' : undefined}
                                               onClick={() => handleMoveStatus(iss, targetCol.id)}
                                               className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
                                                 lockedDone

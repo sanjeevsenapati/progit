@@ -3297,8 +3297,8 @@ func (r *Router) handleUpdateIssue(w http.ResponseWriter, req *http.Request) {
 			jsonError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if *body.Closed && issue.StatusColumn == "in_review" && !issue.ReviewApproved {
-			jsonError(w, http.StatusBadRequest, "Task in review cannot move to Done until approved by the reviewer")
+		if *body.Closed && issue.StatusColumn != "done" && !issue.ReviewApproved {
+			jsonError(w, http.StatusBadRequest, "Task cannot move to Done until reviewed and approved")
 			return
 		}
 		_ = database.UpdateIssueStatus(issue.ID, *body.Closed)

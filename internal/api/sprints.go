@@ -265,8 +265,8 @@ func (r *Router) handleUpdateIssueTicket(w http.ResponseWriter, req *http.Reques
 
 	if body.StatusColumn != nil {
 		nextCol := database.NormalizeStatusColumn(*body.StatusColumn)
-		if issue.StatusColumn == "in_review" && nextCol == "done" && !issue.ReviewApproved {
-			jsonError(w, http.StatusBadRequest, "Task in review cannot move to Done until approved by the reviewer")
+		if nextCol == "done" && issue.StatusColumn != "done" && !issue.ReviewApproved {
+			jsonError(w, http.StatusBadRequest, "Task cannot move to Done until reviewed and approved")
 			return
 		}
 	}
@@ -322,7 +322,7 @@ func (r *Router) handleUpdateIssueTicket(w http.ResponseWriter, req *http.Reques
 		body.Labels,
 	)
 	if err != nil {
-		if strings.Contains(err.Error(), "approved by the reviewer") || strings.Contains(err.Error(), "closed sprint") || strings.Contains(err.Error(), "sprint not found") {
+		if strings.Contains(err.Error(), "reviewed and approved") || strings.Contains(err.Error(), "approved by the reviewer") || strings.Contains(err.Error(), "closed sprint") || strings.Contains(err.Error(), "sprint not found") || strings.Contains(err.Error(), "Done state") {
 			jsonError(w, http.StatusBadRequest, err.Error())
 			return
 		}
