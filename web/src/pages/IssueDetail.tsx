@@ -540,7 +540,7 @@ export const IssueDetail: React.FC<IssueDetailProps> = ({ owner, repo: repoName,
                     user.username !== issue.assignee_name &&
                     (user.username === issue.reviewer_name || user.username === issue.poster_name || user.is_admin) && (
                     <div className="flex flex-wrap gap-1.5 pt-1">
-                      {!issue.review_approved && (
+                      {!issue.review_approved && issue.status_column === 'in_review' && (
                         <button
                           onClick={() => handleReviewDecision('approve')}
                           disabled={reviewing}
@@ -581,7 +581,7 @@ export const IssueDetail: React.FC<IssueDetailProps> = ({ owner, repo: repoName,
                   </p>
                   {user && user.username !== issue.assignee_name && (
                     <div className="flex flex-wrap gap-1.5">
-                      {!issue.review_approved && (
+                      {!issue.review_approved && issue.status_column === 'in_review' && (
                         <button
                           onClick={() => handleReviewDecision('approve')}
                           disabled={reviewing}

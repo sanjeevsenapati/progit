@@ -940,7 +940,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                                     </button>
                                     {canWrite &&
                                       !isTaskLocked &&
-                                      (col.id === 'in_review' || col.id === 'in_progress') &&
+                                      col.id === 'in_review' &&
                                       !iss.review_approved &&
                                       user &&
                                       user.username !== iss.assignee_name &&
@@ -2255,7 +2255,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                       user.username !== selectedTicket.assignee_name &&
                       (!selectedTicket.reviewer_name || user.username === selectedTicket.reviewer_name || user.username === selectedTicket.poster_name || user.is_admin) && (
                       <>
-                        {!selectedTicket.review_approved && (
+                        {!selectedTicket.review_approved && selectedTicket.status_column === 'in_review' && (
                           <button
                             type="button"
                             disabled={reviewActionBusy}
