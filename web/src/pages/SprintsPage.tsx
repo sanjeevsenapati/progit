@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BarChart3,
   Calendar,
+  CalendarRange,
   CheckCircle2,
   Clock,
   Download,
@@ -70,7 +71,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [tab, setTab] = useState<'board' | 'backlog' | 'sprints' | 'reports'>('board');
+  const [tab, setTab] = useState<'board' | 'backlog' | 'sprints' | 'timeline' | 'reports'>('board');
   const [selectedSprintId, setSelectedSprintId] = useState<number | null>(null);
   const [report, setReport] = useState<SprintReport | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
@@ -101,6 +102,21 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
   const [dragOverBacklog, setDragOverBacklog] = useState(false);
   const [backlogSearch, setBacklogSearch] = useState('');
   const [backlogPage, setBacklogPage] = useState(1);
+
+  // Agile Board Filters, Swimlanes & WIP Limits
+  const [boardSearch, setBoardSearch] = useState('');
+  const [boardMyOnly, setBoardMyOnly] = useState(false);
+  const [boardPriority, setBoardPriority] = useState('ALL');
+  const [boardType, setBoardType] = useState('ALL');
+  const [boardSwimlane, setBoardSwimlane] = useState<'none' | 'assignee' | 'repo' | 'priority'>('none');
+  const wipStorageKey = `progit_sprint_wip_${isOrgMode ? `org_${org}` : `repo_${owner}_${repoName}`}`;
+  const [wipLimit, setWipLimit] = useState<number>(() => {
+    const saved = typeof window !== 'undefined' ? Number(window.localStorage.getItem(wipStorageKey)) : 0;
+    return saved > 0 ? saved : 5;
+  });
+
+  // Gantt / Timeline Controls
+  const [ganttScope, setGanttScope] = useState<'all' | 'sprint'>('all');
 
   // Create Sprint Modal
   const [showSprintModal, setShowSprintModal] = useState(false);
@@ -483,6 +499,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
               { id: 'board', label: 'Sprint Board', icon: Kanban },
               { id: 'backlog', label: `Backlog (${backlogIssues.length})`, icon: ListTodo },
               { id: 'sprints', label: `Sprints (${sprints.length})`, icon: Layers },
+              { id: 'timeline', label: 'Gantt / Timeline', icon: CalendarRange },
               { id: 'reports', label: 'Reports & Charts', icon: BarChart3 },
             ].map((t) => {
               const Icon = t.icon;
@@ -646,15 +663,142 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                     </button>
                   )}
                 </div>
-              ) : (
+              ) : (() => {
+                const filteredBoardIssues = boardIssues.filter((iss) => {
+                  if (boardMyOnly && user) {
+                    const isMine = iss.assignee_name === user.username || iss.reviewer_name === user.username;
+                    if (!isMine) return false;
+                  }
+                  if (boardPriority !== 'ALL' && (iss.priority || 'medium') !== boardPriority) return false;
+                  if (boardType !== 'ALL' && (iss.issue_type || 'task') !== boardType) return false;
+                  const q = boardSearch.trim().toLowerCase();
+                  if (q) {
+                    const match =
+                      iss.title.toLowerCase().includes(q) ||
+                      `#${iss.index_number}`.includes(q) ||
+                      (iss.assignee_name || '').toLowerCase().includes(q);
+                    if (!match) return false;
+                  }
+                  return true;
+                });
+
+                const swimlaneGroups: { key: string; label: string; items: Issue[] }[] = (() => {
+                  if (boardSwimlane === 'none') {
+                    return [{ key: 'ALL', label: '', items: filteredBoardIssues }];
+                  }
+                  const map = new Map<string, Issue[]>();
+                  for (const iss of filteredBoardIssues) {
+                    const key =
+                      boardSwimlane === 'assignee'
+                        ? iss.assignee_name
+                          ? `@${iss.assignee_name}`
+                          : 'Unassigned'
+                        : boardSwimlane === 'repo'
+                        ? iss.repo_name || repoName || 'Repository'
+                        : (iss.priority || 'medium').toUpperCase();
+                    if (!map.has(key)) map.set(key, []);
+                    map.get(key)!.push(iss);
+                  }
+                  return Array.from(map.entries()).map(([key, items]) => ({ key, label: key, items }));
+                })();
+
+                return (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {/* Agile Board Quick Filters & Swimlanes */}
+                  <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                      <div className="relative w-full sm:w-48">
+                        <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={boardSearch}
+                          onChange={(e) => setBoardSearch(e.target.value)}
+                          placeholder="Filter board..."
+                          className="w-full pl-8 pr-2.5 py-1 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                      {user && (
+                        <button
+                          type="button"
+                          onClick={() => setBoardMyOnly((v) => !v)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                            boardMyOnly
+                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                              : 'border-gray-200 dark:border-dark-border text-gray-600 dark:text-dark-muted hover:bg-gray-50 dark:hover:bg-dark-hover'
+                          }`}
+                        >
+                          My Tasks
+                        </button>
+                      )}
+                      <div className="w-28">
+                        <ThemedSelect
+                          fullWidth
+                          buttonClassName="py-1 text-[11px] rounded-lg"
+                          value={boardPriority}
+                          onChange={setBoardPriority}
+                          options={[
+                            { value: 'ALL', label: 'All Priority' },
+                            { value: 'critical', label: 'Critical' },
+                            { value: 'high', label: 'High' },
+                            { value: 'medium', label: 'Medium' },
+                            { value: 'low', label: 'Low' },
+                          ]}
+                        />
+                      </div>
+                      <div className="w-28">
+                        <ThemedSelect
+                          fullWidth
+                          buttonClassName="py-1 text-[11px] rounded-lg"
+                          value={boardType}
+                          onChange={setBoardType}
+                          options={[
+                            { value: 'ALL', label: 'All Types' },
+                            { value: 'story', label: 'Story' },
+                            { value: 'task', label: 'Task' },
+                            { value: 'bug', label: 'Bug' },
+                            { value: 'epic', label: 'Epic' },
+                            { value: 'support', label: 'Support' },
+                          ]}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center space-x-2 shrink-0">
+                      <span className="text-[11px] font-semibold text-gray-400">Swimlanes:</span>
+                      <div className="w-36">
+                        <ThemedSelect
+                          fullWidth
+                          buttonClassName="py-1 text-[11px] rounded-lg"
+                          value={boardSwimlane}
+                          onChange={(v) => setBoardSwimlane(v as any)}
+                          options={[
+                            { value: 'none', label: 'None' },
+                            { value: 'assignee', label: 'By Assignee' },
+                            { value: 'repo', label: 'By Repository' },
+                            { value: 'priority', label: 'By Priority' },
+                          ]}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {swimlaneGroups.map((lane) => (
+                    <div key={lane.key} className="space-y-2">
+                      {boardSwimlane !== 'none' && (
+                        <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-gray-100 dark:bg-dark-surface border border-gray-200 dark:border-dark-border text-xs font-bold text-gray-700 dark:text-dark-text">
+                          <span>{lane.label}</span>
+                          <span className="text-[11px] font-mono text-gray-400">{lane.items.length} tickets</span>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     {COLUMNS.map((col) => {
-                      const colTickets = boardIssues.filter((iss) => {
+                      const colTickets = lane.items.filter((iss) => {
                         const effective = iss.is_closed ? 'done' : (iss.status_column || 'todo');
                         return effective === col.id;
                       });
                       const colPoints = colTickets.reduce((sum, x) => sum + (x.story_points || 0), 0);
+                      const isWipCol = col.id === 'in_progress' || col.id === 'in_review';
+                      const wipExceeded = boardSwimlane === 'none' && isWipCol && wipLimit > 0 && colTickets.length > wipLimit;
                       return (
                         <div
                           key={col.id}
@@ -681,23 +825,29 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                             handleMoveStatus(draggedIssue, col.id);
                             setDraggedIssue(null);
                           }}
-                          className={`rounded-xl border p-3 space-y-3 min-h-[340px] transition-colors ${
+                          className={`rounded-xl border p-3 space-y-3 min-h-[240px] transition-colors ${
                             dragOverColumn === col.id
                               ? 'border-emerald-500 bg-emerald-500/5 ring-2 ring-emerald-500/30'
+                              : wipExceeded
+                              ? 'border-rose-400/70 bg-rose-500/5 dark:bg-rose-950/10'
                               : 'border-gray-200 dark:border-dark-border bg-gray-100/60 dark:bg-dark-surface/60'
                           }`}
                         >
-                          <div className="flex items-center justify-between px-1">
-                            <div className="flex items-center space-x-2">
+                          <div className="flex items-center justify-between px-1 gap-1">
+                            <div className="flex items-center space-x-2 min-w-0">
                               <span className={`w-2 h-2 rounded-full ${col.dot}`} />
-                              <span className="text-xs font-bold text-gray-800 dark:text-white uppercase tracking-wider">
+                              <span className="text-xs font-bold text-gray-800 dark:text-white uppercase tracking-wider truncate">
                                 {col.label}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded bg-white dark:bg-dark-bg text-[10px] font-bold text-gray-500">
-                                {colTickets.length}
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                wipExceeded
+                                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                  : 'bg-white dark:bg-dark-bg text-gray-500'
+                              }`}>
+                                {colTickets.length}{isWipCol && boardSwimlane === 'none' && wipLimit > 0 ? `/${wipLimit}` : ''}
                               </span>
                             </div>
-                            <span className="text-[11px] font-mono text-gray-400">{colPoints} pts</span>
+                            <span className="text-[11px] font-mono text-gray-400 shrink-0">{colPoints} pts</span>
                           </div>
 
                           <div className="space-y-2.5">
@@ -849,8 +999,11 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                       );
                     })}
                   </div>
+                    </div>
+                  ))}
                 </div>
-              )
+                );
+              })()
             )}
 
             {/* TAB 2: BACKLOG & PLANNING */}
@@ -1208,6 +1361,219 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
               </div>
             )}
 
+            {/* TAB 2.7: GANTT / TIMELINE */}
+            {tab === 'timeline' && (() => {
+              const targetSprints = ganttScope === 'sprint' && activeSprint ? [activeSprint] : sprints;
+              const targetIssues = ganttScope === 'sprint' && activeSprint ? boardIssues : visibleIssues;
+              const todayStr = new Date().toISOString().slice(0, 10);
+              const parseMs = (iso?: string) => {
+                if (!iso) return null;
+                const d = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
+                return Number.isNaN(d.getTime()) ? null : d.getTime();
+              };
+
+              let minMs = parseMs(todayStr)! - 7 * 86400000;
+              let maxMs = parseMs(todayStr)! + 21 * 86400000;
+              const allPoints: number[] = [];
+              for (const s of targetSprints) {
+                const a = parseMs(s.start_date);
+                const b = parseMs(s.end_date);
+                if (a) allPoints.push(a);
+                if (b) allPoints.push(b);
+              }
+              for (const iss of targetIssues) {
+                const a = parseMs(iss.created_at);
+                const b = parseMs(iss.due_date);
+                if (a) allPoints.push(a);
+                if (b) allPoints.push(b);
+              }
+              if (allPoints.length > 0) {
+                minMs = Math.min(...allPoints) - 2 * 86400000;
+                maxMs = Math.max(...allPoints) + 2 * 86400000;
+              }
+              const totalSpanMs = Math.max(7 * 86400000, maxMs - minMs);
+              const todayMs = parseMs(todayStr)!;
+              const todayPct = Math.max(0, Math.min(100, ((todayMs - minMs) / totalSpanMs) * 100));
+
+              const ticks: { label: string; pct: number }[] = [];
+              const tickCount = 6;
+              for (let i = 0; i <= tickCount; i++) {
+                const ms = minMs + (totalSpanMs * i) / tickCount;
+                const d = new Date(ms);
+                ticks.push({
+                  label: d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+                  pct: (i / tickCount) * 100,
+                });
+              }
+
+              const barPos = (startMs: number, endMs: number) => {
+                const s = Math.max(minMs, Math.min(maxMs, startMs));
+                const e = Math.max(s + 86400000, Math.min(maxMs, endMs));
+                const left = ((s - minMs) / totalSpanMs) * 100;
+                const width = Math.max(2.5, ((e - s) / totalSpanMs) * 100);
+                return { left: `${left}%`, width: `${Math.min(100 - left, width)}%` };
+              };
+
+              const colBarCls: Record<string, string> = {
+                todo: 'bg-slate-400',
+                in_progress: 'bg-sky-500',
+                in_review: 'bg-amber-500',
+                done: 'bg-emerald-500',
+              };
+
+              return (
+                <div className="space-y-4">
+                  <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center space-x-2">
+                      <CalendarRange className="w-4 h-4 text-emerald-500" />
+                      <span className="text-xs font-bold text-gray-800 dark:text-white">Sprint &amp; Delivery Gantt Chart</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <div className="inline-flex rounded-lg border border-gray-200 dark:border-dark-border p-0.5 bg-gray-50 dark:bg-dark-bg">
+                        <button
+                          type="button"
+                          onClick={() => setGanttScope('all')}
+                          className={`px-2.5 py-1 rounded-md font-semibold ${ganttScope === 'all' ? 'bg-emerald-600 text-white' : 'text-gray-600 dark:text-dark-muted'}`}
+                        >
+                          All Sprints
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setGanttScope('sprint')}
+                          className={`px-2.5 py-1 rounded-md font-semibold ${ganttScope === 'sprint' ? 'bg-emerald-600 text-white' : 'text-gray-600 dark:text-dark-muted'}`}
+                        >
+                          Selected Sprint
+                        </button>
+                      </div>
+                      <div className="hidden sm:flex items-center space-x-3 pl-2 text-gray-500 dark:text-dark-muted">
+                        <span className="inline-flex items-center space-x-1"><span className="w-2 h-2 rounded-full bg-slate-400" /><span>To Do</span></span>
+                        <span className="inline-flex items-center space-x-1"><span className="w-2 h-2 rounded-full bg-sky-500" /><span>In Progress</span></span>
+                        <span className="inline-flex items-center space-x-1"><span className="w-2 h-2 rounded-full bg-amber-500" /><span>In Review</span></span>
+                        <span className="inline-flex items-center space-x-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /><span>Done</span></span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {targetSprints.length === 0 && targetIssues.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-gray-300 dark:border-dark-border p-10 text-center text-xs text-gray-400">
+                      Create a sprint or ticket with dates to visualize the Gantt timeline.
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface overflow-x-auto">
+                      <div className="min-w-[760px]">
+                        {/* Timeline Date Axis */}
+                        <div className="grid grid-cols-12 border-b border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg/50 text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+                          <div className="col-span-4 px-4 py-2.5 border-r border-gray-200 dark:border-dark-border">
+                            Sprint / Ticket
+                          </div>
+                          <div className="col-span-8 relative px-3 py-2.5">
+                            <div className="relative h-4">
+                              {ticks.map((tk, idx) => (
+                                <span
+                                  key={idx}
+                                  style={{ left: `${tk.pct}%` }}
+                                  className="absolute -translate-x-1/2 whitespace-nowrap text-[10px]"
+                                >
+                                  {tk.label}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="divide-y divide-gray-100 dark:divide-dark-border">
+                          {targetSprints.map((s) => {
+                            const sStart = parseMs(s.start_date) ?? minMs;
+                            const sEnd = parseMs(s.end_date) ?? sStart + 14 * 86400000;
+                            const sIssues = targetIssues.filter((i) => i.sprint_id === s.id);
+                            const doneCnt = sIssues.filter((i) => i.is_closed || i.status_column === 'done').length;
+                            const pct = sIssues.length > 0 ? Math.round((doneCnt / sIssues.length) * 100) : 0;
+                            const pos = barPos(sStart, sEnd);
+                            return (
+                              <React.Fragment key={s.id}>
+                                <div className="grid grid-cols-12 items-center bg-gray-50/70 dark:bg-dark-bg/30">
+                                  <div className="col-span-4 px-4 py-2.5 border-r border-gray-100 dark:border-dark-border min-w-0">
+                                    <div className="flex items-center space-x-2">
+                                      <span className="text-xs font-bold text-gray-900 dark:text-white truncate">{s.name}</span>
+                                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                        s.status === 'active'
+                                          ? 'bg-emerald-500/15 text-emerald-600'
+                                          : s.status === 'completed'
+                                          ? 'bg-gray-200 dark:bg-dark-bg text-gray-500'
+                                          : 'bg-sky-500/15 text-sky-600'
+                                      }`}>
+                                        {s.status === 'completed' ? 'Closed' : s.status === 'planning' ? 'Future' : 'Active'}
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] text-gray-400 mt-0.5">
+                                      {s.start_date} → {s.end_date} · {doneCnt}/{sIssues.length} done ({pct}%)
+                                    </div>
+                                  </div>
+                                  <div className="col-span-8 relative px-3 py-3">
+                                    {todayPct > 0 && todayPct < 100 && (
+                                      <div style={{ left: `${todayPct}%` }} className="absolute top-0 bottom-0 w-px bg-rose-400/60 z-0" />
+                                    )}
+                                    <div className="relative h-5">
+                                      <div
+                                        style={pos}
+                                        className="absolute top-0.5 h-4 rounded-md bg-emerald-500/20 border border-emerald-500/40 overflow-hidden"
+                                        title={`${s.name}: ${s.start_date} → ${s.end_date} (${pct}%)`}
+                                      >
+                                        <div style={{ width: `${pct}%` }} className="h-full bg-emerald-500/70" />
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {sIssues.slice(0, 25).map((iss) => {
+                                  const effectiveCol = iss.is_closed ? 'done' : (iss.status_column || 'todo');
+                                  const iStart = parseMs(iss.created_at) ? Math.max(sStart, parseMs(iss.created_at)!) : sStart;
+                                  const iEnd = parseMs(iss.due_date) ?? sEnd;
+                                  const isOverdue = Boolean(iss.due_date && iss.due_date < todayStr && effectiveCol !== 'done');
+                                  const iPos = barPos(Math.min(iStart, iEnd), Math.max(iStart, iEnd));
+                                  return (
+                                    <div
+                                      key={iss.id}
+                                      onClick={() => openTicketModal(iss)}
+                                      className="grid grid-cols-12 items-center hover:bg-gray-50 dark:hover:bg-dark-hover/40 cursor-pointer"
+                                    >
+                                      <div className="col-span-4 pl-7 pr-3 py-2 border-r border-gray-100 dark:border-dark-border min-w-0 flex items-center justify-between gap-2">
+                                        <span className="text-xs text-gray-800 dark:text-dark-text truncate">
+                                          <span className="font-mono text-gray-400 mr-1">#{iss.index_number}</span>
+                                          {iss.title}
+                                        </span>
+                                        {isOverdue && (
+                                          <span className="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-600 text-[9px] font-bold shrink-0">
+                                            Overdue
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="col-span-8 relative px-3 py-2">
+                                        {todayPct > 0 && todayPct < 100 && (
+                                          <div style={{ left: `${todayPct}%` }} className="absolute top-0 bottom-0 w-px bg-rose-400/40 z-0" />
+                                        )}
+                                        <div className="relative h-4">
+                                          <div
+                                            style={iPos}
+                                            className={`absolute top-0.5 h-3 rounded-full ${colBarCls[effectiveCol] || 'bg-slate-400'} ${isOverdue ? 'ring-2 ring-rose-500/60' : ''}`}
+                                            title={`#${iss.index_number} ${iss.title} (${effectiveCol})${iss.assignee_name ? ` · @${iss.assignee_name}` : ''}`}
+                                          />
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </React.Fragment>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* TAB 3: REPORTS & ANALYTICS */}
             {tab === 'reports' && (
               reportLoading ? (
@@ -1526,6 +1892,25 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                     { value: '30', label: '30 Days (Monthly)' },
                     { value: 'custom', label: 'Custom Duration' },
                   ]}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1.5">
+                  Board WIP Limit (In Progress / In Review)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={wipLimit}
+                  onChange={(e) => {
+                    const next = Math.max(1, Number(e.target.value) || 5);
+                    setWipLimit(next);
+                    if (typeof window !== 'undefined') {
+                      window.localStorage.setItem(wipStorageKey, String(next));
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs"
                 />
               </div>
               <div className="flex justify-end pt-2">
