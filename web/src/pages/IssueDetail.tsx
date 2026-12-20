@@ -3,7 +3,7 @@ import { api, Repository, Issue, Comment, User } from '../lib/api';
 import { useAuth } from '../lib/theme';
 import { RepoNav } from '../components/RepoNav';
 import { showToast } from '../components/ModalDialog';
-import { CircleDot, CheckCircle2, Send, UserCheck, Settings, X, ChevronDown, Clock, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, CircleDot, CheckCircle2, Send, UserCheck, Settings, X, ChevronDown, Clock, ShieldCheck } from 'lucide-react';
 
 interface IssueDetailProps {
   owner: string;
@@ -133,6 +133,14 @@ export const IssueDetail: React.FC<IssueDetailProps> = ({ owner, repo: repoName,
     }
   };
 
+  const handleGoBack = () => {
+    if (window.history.length > 1) {
+      window.history.back();
+    } else {
+      window.location.assign(`/${owner}/${repoName}/issues`);
+    }
+  };
+
   if (loading && !repoData) {
     return <div className="py-20 text-center text-sm text-gray-400">Loading issue...</div>;
   }
@@ -145,7 +153,18 @@ export const IssueDetail: React.FC<IssueDetailProps> = ({ owner, repo: repoName,
     <div>
       <RepoNav repo={repoData} activeTab="issues" />
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <div>
+          <button
+            type="button"
+            onClick={handleGoBack}
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover transition-colors shadow-sm"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back</span>
+          </button>
+        </div>
+
         {/* Issue Header */}
         <div className="border-b border-gray-200 dark:border-dark-border pb-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
