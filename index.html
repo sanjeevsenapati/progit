@@ -1295,6 +1295,19 @@
                 </div>
               </a>
 
+              <a href="#feature-forms" class="dropdown-item" onclick="navigate('feature-forms')">
+                <div class="dropdown-icon-box icon-tint-emerald">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>
+                </div>
+                <div class="dropdown-content">
+                  <div class="dropdown-title">
+                    <span>ProGit Forms</span>
+                    <span class="dropdown-badge badge-accent">NEW</span>
+                  </div>
+                  <div class="dropdown-desc">Conversational forms backed by private Git repos &amp; sortable Data Views</div>
+                </div>
+              </a>
+
               <a href="#admin-storage" class="dropdown-item" onclick="navigate('admin-storage')">
                 <div class="dropdown-icon-box icon-tint-rose">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
@@ -1684,6 +1697,7 @@
           <li><a href="#feature-registry" data-target="feature-registry" onclick="navigate('feature-registry')">OCI Container Registry</a></li>
           <li><a href="#feature-artifactory" data-target="feature-artifactory" onclick="navigate('feature-artifactory')">Native Artifactory</a></li>
           <li><a href="#feature-releases" data-target="feature-releases" onclick="navigate('feature-releases')">GitHub-Style Releases</a></li>
+          <li><a href="#feature-forms" data-target="feature-forms" onclick="navigate('feature-forms')">ProGit Forms &amp; Data View</a></li>
         </ul>
       </div>
 
@@ -4141,6 +4155,73 @@ curl -s -X POST "http://localhost:3000/api/v1/repos/localtester/orders-app/relea
             <span class="dir">&larr; Previous</span>
             <span class="title">Native Artifactory</span>
           </a>
+          <a href="#feature-forms" class="nav-btn" onclick="navigate('feature-forms')">
+            <span class="dir">Next &rarr;</span>
+            <span class="title">ProGit Forms &amp; Data View</span>
+          </a>
+        </div>
+      </article>
+
+      <!-- 25f. Features: ProGit Forms -->
+      <article class="doc-page" id="page-feature-forms">
+        <div class="breadcrumbs">
+          <span>Features Guide</span>
+          <span>/</span>
+          <span class="current">ProGit Forms</span>
+        </div>
+        <h1 class="page-title">ProGit Forms &amp; Tabular Git Data View</h1>
+        <p class="page-subtitle">Design modern, Youform-inspired conversational and classic forms stored automatically in private Git repositories with a full-width sortable &amp; filterable Data View.</p>
+
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-forms-runner.jpg" alt="ProGit Forms Conversational Form Runner" style="width: 100%; display: block;" />
+        </div>
+
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-forms-builder.jpg" alt="ProGit Forms Designer &amp; Appearance Theme Gallery" style="width: 100%; display: block;" />
+        </div>
+
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-forms-dataview.jpg" alt="ProGit Forms Full-Width Tabular Data View with Sorting and Filtering" style="width: 100%; display: block;" />
+        </div>
+
+        <h2>Key Capabilities</h2>
+        <ul>
+          <li><strong>Youform-Inspired Runner (<code>/f/&lt;owner&gt;/&lt;slug&gt;</code>)</strong>: Distraction-free canvas with animated progress bar, optional Welcome Cover Screen, one-question-at-a-time conversational flow (<code>Enter ↵</code>, <code>A</code>–<code>Z</code>, <code>Y</code>/<code>N</code> shortcuts), Classic Editorial Cards switcher, and 5 curated themes (<code>ProGit Emerald</code>, <code>Ocean Indigo</code>, <code>Midnight Violet</code>, <code>Warm Sunset</code>, <code>Minimal Paper</code>).</li>
+          <li><strong>Auto-Provisioned Private Git Backing Repo</strong>: Creating or updating a form automatically provisions <code>&lt;owner&gt;/progit-forms</code> (private) and atomically commits <code>forms/&lt;slug&gt;/README.md</code>, <code>schema.json</code>, <code>responses.csv</code>, and <code>responses.jsonl</code>.</li>
+          <li><strong>Full-Width Tabular Data View</strong>: Automatically hides the sidebar to maximize visible columns with a <strong>&larr; Back to Designer</strong> button, clickable type-aware column sorting, per-column inline filters, global search, column visibility &amp; density toggles, Prev/Next row inspection, and CSV/JSON export.</li>
+          <li><strong>Platform Control (<code>ENABLE_FORMS</code>)</strong>: Toggleable at install time, via <code>PROGIT_ENABLE_FORMS</code>, in <code>conf/app.ini</code>, and live in Admin &rarr; Configuration.</li>
+        </ul>
+
+        <h2 style="margin-top: 2rem;">v4.4.0 Highlights: Studio, Vault, Bookmarks, CSV Query &amp; OTP PR Merge</h2>
+        <ul>
+          <li><strong>Docs &amp; Decks Studio (<code>/studio</code>)</strong>: Offline-ready Markdown docs, Marp presentation slides, and PDF/SVG viewer with Git history.</li>
+          <li><strong>Certificate Manager &amp; Password Vault (<code>/vault</code>)</strong>: AES-256-GCM encrypted passwords/keys and X.509 PEM certificate expiry tracking with audited reveals.</li>
+          <li><strong>Bookmark Links (<code>/bookmarks</code>)</strong>: Folder &amp; tag organized links with pinning and IndexedDB offline cache.</li>
+          <li><strong>CSV Query Table Viewer</strong>: Expression-based query filtering (<code>status == "Active"</code>), column filters, and CSV export in Toolbox, Repo FileView, and Studio.</li>
+          <li><strong>OTP-Protected PR Merge</strong>: Branch protection <code>Require OTP</code> gate with Email/Mobile 6-digit OTP verification and 5-attempt lockout.</li>
+        </ul>
+
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-docs-studio.png" alt="ProGit Docs &amp; Decks Studio" style="width: 100%; display: block;" />
+        </div>
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-vault-certs.png" alt="ProGit Certificate Manager &amp; Password Vault" style="width: 100%; display: block;" />
+        </div>
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-bookmarks.png" alt="ProGit Bookmark Links" style="width: 100%; display: block;" />
+        </div>
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-csv-query-viewer.png" alt="ProGit CSV Table Viewer with Query &amp; Filter" style="width: 100%; display: block;" />
+        </div>
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-otp-pr-merge.png" alt="ProGit OTP-Protected Pull Request Merge" style="width: 100%; display: block;" />
+        </div>
+
+        <div class="page-nav-buttons">
+          <a href="#feature-releases" class="nav-btn" onclick="navigate('feature-releases')">
+            <span class="dir">&larr; Previous</span>
+            <span class="title">GitHub-Style Releases</span>
+          </a>
           <a href="#admin-setup" class="nav-btn" onclick="navigate('admin-setup')">
             <span class="dir">Next &rarr;</span>
             <span class="title">Super Admin Setup</span>
@@ -6118,6 +6199,7 @@ sudo systemctl start progit</code><button class="copy-btn" onclick="copyCode(thi
       { id: 'feature-registry', title: 'OCI Container Registry (/v2/)', section: 'Features Guide', desc: 'Docker and Podman multi-arch image hosting, Bearer auth, pull commands, and retention GC.' },
       { id: 'feature-artifactory', title: 'Native Artifactory Package Registry', section: 'Features Guide', desc: 'Generic, Maven 2, npm, PyPI, and Go GOPROXY packages with SHA-256 blob deduplication.' },
       { id: 'feature-releases', title: 'GitHub-Style Releases & Assets', section: 'Features Guide', desc: 'Versioned releases, auto Git tags, Markdown notes, asset downloads, and merged branch cleanup.' },
+      { id: 'feature-forms', title: 'ProGit Forms & Tabular Data View', section: 'Features Guide', desc: 'Youform-inspired conversational forms backed by private Git repos with sortable & filterable Data Views.' },
       { id: 'admin-setup', title: 'Super Admin Setup & CLI', section: 'Administration', desc: 'CLI user creation with progit admin create-user.' },
       { id: 'admin-users', title: 'User & Key Administration', section: 'Administration', desc: 'Account suspension, role promotion, and SSH public key management.' },
       { id: 'admin-repos', title: 'Repository Oversight & Danger Zone', section: 'Administration', desc: 'Global repository oversight and permanent disk cleanup.' },

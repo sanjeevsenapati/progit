@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [4.4.0] - 2026-12-20
+
+### Added
+- **Docs & Decks Studio (`/studio`)**: Added an offline-capable document and Marp-compatible presentation studio with PDF/SVG/image viewer, Git version history, `executive` vs `development` repository modes, and `ENABLE_STUDIO` admin toggle.
+- **Certificate Manager & Password Vault (`/vault`)**: Added AES-256-GCM encrypted storage for passwords, API tokens, and TLS X.509 certificates with automatic PEM parsing (Subject CN, Issuer, SANs, expiry badges), strong password generator, 60-second auto-hide, and `vault_create` / `vault_reveal` / `vault_delete` audit logging.
+- **Bookmark Links (`/bookmarks`)**: Added a folder- and tag-organized link manager with pinning, search, URL sanitization, and IndexedDB offline caching.
+- **CSV to Table Viewer with Query & Filter**: Added a shared `CsvTableViewer` across **Toolbox → CSV Viewer**, **Repo FileView**, and **Studio** supporting boolean/comparison query expressions (`==`, `!=`, `~`, `>`, `<`, `&&`, `||`), column filters, sorting, and filtered CSV export.
+- **OTP-Based PR Merger**: Added `require_otp` branch protection, `POST /api/v1/repos/{owner}/{repo}/pulls/{index}/otp/request` (Email SMTP / Webhook / local dev fallback), 6-digit OTP enforcement on merge, and a 5-attempt brute-force lockout.
+- **Themed Folder Drag-and-Drop**: Added recursive `webkitGetAsEntry()` folder reading and a ProGit-themed staging modal on the repository Upload page.
+
+### Security
+- Enforced 5-attempt OTP lockout (`attempts` tracking) in `pr_otps`.
+- Added SMTP header-injection validation (`net/mail.ParseAddress`, `\r`/`\n` rejection) in PR OTP email delivery.
+- Added `ReadHeaderTimeout` on all `http.Server` instances (Slowloris protection), `Permissions-Policy` global header, `path.Base` sanitization on package `Content-Disposition` headers, and client-side `safeBookmarkHref` sanitization.
+
+---
+
+## [4.0.0] - 2026-12-16
+
+### Added
+- **ProGit Forms (Youform-Inspired Conversational Runner, Git Storage & Full-Width Data View)**:
+  - Added `/forms` Form Designer & Live Preview supporting 9 field types (`text`, `textarea`, `email`, `number`, `date`, `select`, `radio`, `checkbox`, `boolean`), `Accepting Responses` / `Require Sign-in` / `Limit 1 Per User` policies, and 5 curated appearance themes (`ProGit Emerald`, `Ocean Indigo`, `Midnight Violet`, `Warm Sunset`, `Minimal Paper`).
+  - Added distraction-free `/f/<owner>/<slug>` public form runner with Welcome Cover Screen, Conversational one-by-one mode (`Enter ↵`, `A`–`Z` and `Y`/`N` keycap shortcuts), and Classic Editorial Card mode.
+  - Auto-provisions a private `<owner>/progit-forms` Git repository and atomically commits `forms/<slug>/README.md`, `schema.json`, `responses.csv`, and `responses.jsonl` via `git.SaveFiles`.
+  - Added a Full-Width Tabular Data View (`/forms/<owner>/<slug>/responses`) with `← Back to Designer` button, type-aware column sorting, per-column inline filters (`ThemedSelect` + text), global instant search, column visibility picker, density toggle (`Comfort` / `Compact`), CSV/JSON export, and Prev/Next Row Detail inspection.
+  - Added platform feature toggle `ENABLE_FORMS` (`PROGIT_ENABLE_FORMS` / `/install` / Admin Configuration / `/api/v1/features`).
+- **Built-in Secret & Leak Scanning & Repository Feature Toggles**:
+  - Added preconfigured secret-scanning Actions workflow support with repository-level and branch-protection severity/blocking controls.
+  - Added grouped left-sidebar Repository Settings UI with toggle switches (`ToggleSwitch`) for ProGit Actions, Wikis, Projects, Packages & Registry, and ProGit Pages, and moved Pages deployment settings directly inside the Pages tab.
+
+### Fixed & Improved
+- Cleaned up Dashboard **Top Repositories** layout (`Import` + `New` header buttons).
+- Standardized dropdowns across pages with `ThemedSelect` to match light/dark UI themes.
+- Fixed `Hash & Checksum Generator` crash in non-HTTPS contexts (`Cannot read properties of undefined (reading 'digest')`) using pure-JS fallback hashing.
+
+---
+
 ## [3.8.0] - 2026-12-14
 
 ### Major Feature & Platform Release

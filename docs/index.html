@@ -4192,6 +4192,31 @@ curl -s -X POST "http://localhost:3000/api/v1/repos/localtester/orders-app/relea
           <li><strong>Platform Control (<code>ENABLE_FORMS</code>)</strong>: Toggleable at install time, via <code>PROGIT_ENABLE_FORMS</code>, in <code>conf/app.ini</code>, and live in Admin &rarr; Configuration.</li>
         </ul>
 
+        <h2 style="margin-top: 2rem;">v4.4.0 Highlights: Studio, Vault, Bookmarks, CSV Query &amp; OTP PR Merge</h2>
+        <ul>
+          <li><strong>Docs &amp; Decks Studio (<code>/studio</code>)</strong>: Offline-ready Markdown docs, Marp presentation slides, and PDF/SVG viewer with Git history.</li>
+          <li><strong>Certificate Manager &amp; Password Vault (<code>/vault</code>)</strong>: AES-256-GCM encrypted passwords/keys and X.509 PEM certificate expiry tracking with audited reveals.</li>
+          <li><strong>Bookmark Links (<code>/bookmarks</code>)</strong>: Folder &amp; tag organized links with pinning and IndexedDB offline cache.</li>
+          <li><strong>CSV Query Table Viewer</strong>: Expression-based query filtering (<code>status == "Active"</code>), column filters, and CSV export in Toolbox, Repo FileView, and Studio.</li>
+          <li><strong>OTP-Protected PR Merge</strong>: Branch protection <code>Require OTP</code> gate with Email/Mobile 6-digit OTP verification and 5-attempt lockout.</li>
+        </ul>
+
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-docs-studio.png" alt="ProGit Docs &amp; Decks Studio" style="width: 100%; display: block;" />
+        </div>
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-vault-certs.png" alt="ProGit Certificate Manager &amp; Password Vault" style="width: 100%; display: block;" />
+        </div>
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-bookmarks.png" alt="ProGit Bookmark Links" style="width: 100%; display: block;" />
+        </div>
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-csv-query-viewer.png" alt="ProGit CSV Table Viewer with Query &amp; Filter" style="width: 100%; display: block;" />
+        </div>
+        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
+          <img src="assets/images/progit-otp-pr-merge.png" alt="ProGit OTP-Protected Pull Request Merge" style="width: 100%; display: block;" />
+        </div>
+
         <div class="page-nav-buttons">
           <a href="#feature-releases" class="nav-btn" onclick="navigate('feature-releases')">
             <span class="dir">&larr; Previous</span>

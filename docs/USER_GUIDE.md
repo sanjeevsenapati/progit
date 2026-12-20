@@ -681,6 +681,34 @@ ProGit includes a built-in online form designer and submission platform accessib
 - **Grouped Repository Feature Settings**: Repository **Settings** organizes feature toggles in a left-sidebar layout allowing owners to independently enable or disable **ProGit Actions**, **Wikis**, **Projects**, **Packages &amp; Registry**, and **ProGit Pages** (Pages source branch &amp; folder configuration lives cleanly inside the **Pages** tab).
 - **Dashboard & Toolbox Polish**: Refined the Dashboard with a clean **Top Repositories** view (`Import` + `New` header actions), unified dark/light `ThemedSelect` dropdowns and `ToggleSwitch` controls, and added pure-JS SHA-256 fallback support so **Hash & Checksum Generator** works seamlessly on plain HTTP (`http://localhost:3000`).
 
+### 10.7 Docs & Decks Studio, Vault, Bookmarks, CSV Query Viewer & OTP PR Merge (v4.4.0)
+
+#### Docs & Decks Studio (`/studio`)
+![ProGit Docs & Decks Studio](/assets/images/progit-docs-studio.png)
+- **Non-Developer Workspace**: Create and manage Markdown documents, **Marp-compatible presentation decks**, PDFs, and SVG/images backed by Git version history and browser IndexedDB offline caching.
+- **Executive vs. Development Repositories**: Choose `executive` repository mode to keep lightweight commit history (retaining only the latest snapshots) alongside `development` repositories.
+- **Admin Toggle**: Controlled via `ENABLE_STUDIO` in Admin Configuration and `/install`.
+
+#### Certificate Manager & Password Vault (`/vault`)
+![ProGit Certificate Manager & Password Vault](/assets/images/progit-vault-certs.png)
+- **AES-256-GCM Encrypted Secrets**: Store service passwords, API tokens, and TLS private keys encrypted at rest.
+- **X.509 Certificate Inspector**: Upload PEM certificates to automatically parse **Subject (CN)**, **Issuer**, **SANs**, **Valid Until**, and live expiry status badges (`Valid`, `Expiring Soon`, `Expired`).
+- **Audited Reveals**: Every secret reveal (`POST /api/v1/vault/{id}/reveal`) is recorded in Audit Logs and auto-hides in the UI after 60 seconds.
+
+#### Bookmark Links (`/bookmarks`)
+![ProGit Bookmark Links](/assets/images/progit-bookmarks.png)
+- **Organized Engineering Links**: Save repository, dashboard, and runbook links with **Folders**, **Tags**, **Pinning**, instant search, and IndexedDB offline caching.
+
+#### CSV to Table Viewer with Query & Filter
+![ProGit CSV Query Table Viewer](/assets/images/progit-csv-query-viewer.png)
+- **Interactive Query Expression Bar**: Filter CSV/TSV files directly in **Toolbox → CSV Viewer**, **Repository File View**, and **Docs & Decks Studio** using expressions such as `status == "Active"`, `role ~ "SRE" && id >= 102`, per-column filters, sorting, pagination, and filtered CSV export.
+
+#### OTP-Based Pull Request Merger
+![ProGit OTP-Protected Pull Request Merge](/assets/images/progit-otp-pr-merge.png)
+- **Branch Protection Gate**: Enable **Require OTP verification to merge PR** per protected branch in **Repository Settings → Branch Protection**.
+- **Email & Mobile OTP**: Request a single-use 6-digit OTP (`POST /api/v1/repos/{owner}/{repo}/pulls/{index}/otp/request`) via SMTP email, webhook (SMS/Slack), or local dev fallback, enforced with a 5-attempt brute-force lockout before merging.
+- **Themed Folder Drag-and-Drop**: Dragging folders onto the repository **Upload Files** page reads directories recursively via `webkitGetAsEntry()` and presents a ProGit-themed staging confirmation modal.
+
 
 
 
