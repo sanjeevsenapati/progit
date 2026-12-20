@@ -298,7 +298,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
 
   return (
     <div className={embedded ? '' : 'min-h-screen bg-gray-50 dark:bg-dark-bg'}>
-      {!embedded && !isOrgMode && repoData && <RepoNav repo={repoData} activeTab="sprints" />}
+      {!embedded && !isOrgMode && repoData && <RepoNav repo={repoData} activeTab="projects" />}
 
       <div className={embedded ? 'space-y-6' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6'}>
         {/* Header Bar */}

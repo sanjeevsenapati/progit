@@ -384,10 +384,6 @@ export const App: React.FC = () => {
         return <ProjectsList owner={owner} repo={repo} />;
       }
 
-      if (subAction === 'sprints') {
-        return <SprintsPage owner={owner} repo={repo} />;
-      }
-
       if (subAction === 'wiki') {
         const slug = segments.slice(3).join('/') || 'Home';
         return <Wiki owner={owner} repo={repo} initialSlug={slug} />;
