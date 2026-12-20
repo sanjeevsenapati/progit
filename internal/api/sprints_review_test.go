@@ -28,8 +28,14 @@ func TestSprintReviewGateAndClosedRules(t *testing.T) {
 	}
 	aliceTok := "pgt_rev_alice"
 	bobTok := "pgt_rev_bob"
+	charlie, err := database.CreateUser("rev_charlie", "charlie@rev.local", passHash, "Charlie", false)
+	if err != nil {
+		t.Fatalf("create charlie: %v", err)
+	}
+	charlieTok := "pgt_rev_charlie"
 	_, _ = database.CreateAccessToken(alice.ID, "tok-alice", aliceTok, "repo,user")
 	_, _ = database.CreateAccessToken(bob.ID, "tok-bob", bobTok, "repo,user")
+	_, _ = database.CreateAccessToken(charlie.ID, "tok-charlie", charlieTok, "repo,user")
 
 	doReq := func(method, target, tok string, payload any) *httptest.ResponseRecorder {
 		var rdr io.Reader
@@ -55,6 +61,10 @@ func TestSprintReviewGateAndClosedRules(t *testing.T) {
 	rec = doReq(http.MethodPut, "/api/v1/repos/rev_alice/sprint-app/collaborators/rev_bob", aliceTok, map[string]any{"permission": "write"})
 	if rec.Code != http.StatusOK && rec.Code != http.StatusCreated && rec.Code != http.StatusNoContent {
 		t.Fatalf("add collaborator: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(http.MethodPut, "/api/v1/repos/rev_alice/sprint-app/collaborators/rev_charlie", aliceTok, map[string]any{"permission": "write"})
+	if rec.Code != http.StatusOK && rec.Code != http.StatusCreated && rec.Code != http.StatusNoContent {
+		t.Fatalf("add collaborator charlie: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// Create sprint
@@ -103,12 +113,12 @@ func TestSprintReviewGateAndClosedRules(t *testing.T) {
 		t.Fatalf("expected 400 closing in_review without approval, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Non-reviewer tries to approve (must fail 403)
-	rec = doReq(http.MethodPost, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/review", iss.IndexNumber), aliceTok, map[string]any{
+	// Non-reviewer collaborator (charlie) tries to approve when bob is assigned (must fail 403)
+	rec = doReq(http.MethodPost, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/review", iss.IndexNumber), charlieTok, map[string]any{
 		"action": "approve",
 	})
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for non-reviewer approve, got %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 403 for non-reviewer collaborator approve, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Task in review can go back to in_progress
@@ -223,9 +233,10 @@ func TestSprintReviewGateAndClosedRules(t *testing.T) {
 		t.Fatalf("expected 400 creating ticket in closed sprint, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Ticket without pre-assigned reviewer: self-review blocked (403), collaborator review succeeds (200)
+	// Ticket assigned to bob with no pre-assigned reviewer: assignee (bob) blocked (403), creator (alice) can review (200)
 	rec = doReq(http.MethodPost, "/api/v1/repos/rev_alice/sprint-app/issues", aliceTok, map[string]any{
-		"title":         "Unassigned reviewer task",
+		"title":         "Creator reviewable task",
+		"assignee":      "rev_bob",
 		"status_column": "in_review",
 	})
 	if rec.Code != http.StatusCreated {
@@ -234,16 +245,16 @@ func TestSprintReviewGateAndClosedRules(t *testing.T) {
 	var noRevIss database.Issue
 	_ = json.Unmarshal(rec.Body.Bytes(), &noRevIss)
 
-	rec = doReq(http.MethodPost, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/review", noRevIss.IndexNumber), aliceTok, map[string]any{
-		"action": "approve",
-	})
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for self-review without assigned reviewer, got %d: %s", rec.Code, rec.Body.String())
-	}
 	rec = doReq(http.MethodPost, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/review", noRevIss.IndexNumber), bobTok, map[string]any{
 		"action": "approve",
 	})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for assignee self-review, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(http.MethodPost, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/review", noRevIss.IndexNumber), aliceTok, map[string]any{
+		"action": "approve",
+	})
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for collaborator review without pre-assigned reviewer, got %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 200 for creator review, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

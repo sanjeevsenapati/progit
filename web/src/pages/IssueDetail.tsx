@@ -518,9 +518,8 @@ export const IssueDetail: React.FC<IssueDetailProps> = ({ owner, repo: repoName,
                   </div>
 
                   {user &&
-                    user.username !== issue.poster_name &&
                     user.username !== issue.assignee_name &&
-                    (user.username === issue.reviewer_name || user.is_admin) && (
+                    (user.username === issue.reviewer_name || user.username === issue.poster_name || user.is_admin) && (
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {!issue.review_approved && (
                         <button
@@ -561,7 +560,7 @@ export const IssueDetail: React.FC<IssueDetailProps> = ({ owner, repo: repoName,
                       </button>
                     )}
                   </p>
-                  {user && user.username !== issue.poster_name && user.username !== issue.assignee_name && (
+                  {user && user.username !== issue.assignee_name && (
                     <div className="flex flex-wrap gap-1.5">
                       {!issue.review_approved && (
                         <button
