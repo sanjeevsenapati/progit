@@ -242,6 +242,10 @@ func (r *Router) handleUpdateIssueTicket(w http.ResponseWriter, req *http.Reques
 		jsonError(w, http.StatusNotFound, "Issue not found")
 		return
 	}
+	if err := database.CheckIssueTaskMutable(issue); err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	var body struct {
 		IssueType    *string `json:"issue_type"`
@@ -403,6 +407,10 @@ func (r *Router) handleReviewIssueTicket(w http.ResponseWriter, req *http.Reques
 	issue, err := database.GetIssueByIndex(repo.ID, index)
 	if err != nil || issue == nil {
 		jsonError(w, http.StatusNotFound, "Issue not found")
+		return
+	}
+	if err := database.CheckIssueTaskMutable(issue); err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	// Block assignee from reviewing their own assigned task, while allowing the ticket creator to review

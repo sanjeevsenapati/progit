@@ -703,17 +703,18 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                             {colTickets.map((iss) => {
                               const issOwner = iss.repo_owner || (isOrgMode ? org : owner);
                               const issRepo = iss.repo_name || repoName;
+                              const isTaskLocked = activeSprint.status === 'completed' || (col.id === 'done' && Boolean(iss.review_approved));
                               return (
                                 <div
                                   key={iss.id}
-                                  draggable={canWrite && activeSprint.status !== 'completed'}
+                                  draggable={canWrite && !isTaskLocked}
                                   onDragStart={() => setDraggedIssue(iss)}
                                   onDragEnd={() => {
                                     setDraggedIssue(null);
                                     setDragOverColumn(null);
                                   }}
                                   className={`rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-3 space-y-2 shadow-2xs ${
-                                    canWrite && activeSprint.status !== 'completed' ? 'cursor-grab active:cursor-grabbing' : ''
+                                    canWrite && !isTaskLocked ? 'cursor-grab active:cursor-grabbing' : ''
                                   }`}
                                 >
                                   <div className="flex items-center justify-between gap-1">
@@ -784,6 +785,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                                       <span>History &amp; Review ({iss.num_comments || 0})</span>
                                     </button>
                                     {canWrite &&
+                                      !isTaskLocked &&
                                       (col.id === 'in_review' || col.id === 'in_progress') &&
                                       !iss.review_approved &&
                                       user &&
@@ -801,35 +803,42 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                                   </div>
 
                                   {canWrite && (
-                                    <div className="pt-1.5 border-t border-gray-100 dark:border-dark-border/60 flex flex-wrap gap-1">
-                                      {COLUMNS.filter((c) => c.id !== col.id).map((targetCol) => {
-                                        const lockedDone = col.id === 'in_review' && targetCol.id === 'done' && !iss.review_approved;
-                                        return (
+                                    isTaskLocked ? (
+                                      <div className="pt-1.5 border-t border-gray-100 dark:border-dark-border/60 flex items-center space-x-1 text-[10px] font-semibold text-gray-400 dark:text-dark-muted">
+                                        <Lock className="w-2.5 h-2.5" />
+                                        <span>{activeSprint.status === 'completed' ? 'Sprint closed (locked)' : 'Done after review (locked)'}</span>
+                                      </div>
+                                    ) : (
+                                      <div className="pt-1.5 border-t border-gray-100 dark:border-dark-border/60 flex flex-wrap gap-1">
+                                        {COLUMNS.filter((c) => c.id !== col.id).map((targetCol) => {
+                                          const lockedDone = col.id === 'in_review' && targetCol.id === 'done' && !iss.review_approved;
+                                          return (
+                                            <button
+                                              key={targetCol.id}
+                                              disabled={lockedDone}
+                                              title={lockedDone ? 'Task in review requires reviewer approval before moving to Done' : undefined}
+                                              onClick={() => handleMoveStatus(iss, targetCol.id)}
+                                              className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                                                lockedDone
+                                                  ? 'bg-gray-100 dark:bg-dark-bg/50 text-gray-400 dark:text-dark-muted/50 cursor-not-allowed'
+                                                  : 'bg-gray-100 dark:bg-dark-bg hover:bg-emerald-500/10 hover:text-emerald-600 text-gray-600 dark:text-dark-muted'
+                                              }`}
+                                            >
+                                              {lockedDone && <Lock className="w-2.5 h-2.5" />}
+                                              <span>→ {targetCol.label}</span>
+                                            </button>
+                                          );
+                                        })}
+                                        {col.id === 'in_review' && (
                                           <button
-                                            key={targetCol.id}
-                                            disabled={lockedDone}
-                                            title={lockedDone ? 'Task in review requires reviewer approval before moving to Done' : undefined}
-                                            onClick={() => handleMoveStatus(iss, targetCol.id)}
-                                            className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                                              lockedDone
-                                                ? 'bg-gray-100 dark:bg-dark-bg/50 text-gray-400 dark:text-dark-muted/50 cursor-not-allowed'
-                                                : 'bg-gray-100 dark:bg-dark-bg hover:bg-emerald-500/10 hover:text-emerald-600 text-gray-600 dark:text-dark-muted'
-                                            }`}
+                                            onClick={() => handleMoveToBacklog(iss)}
+                                            className="px-2 py-0.5 rounded bg-gray-100 dark:bg-dark-bg hover:bg-amber-500/10 hover:text-amber-600 text-[10px] font-semibold text-gray-600 dark:text-dark-muted transition-colors"
                                           >
-                                            {lockedDone && <Lock className="w-2.5 h-2.5" />}
-                                            <span>→ {targetCol.label}</span>
+                                            → Backlog
                                           </button>
-                                        );
-                                      })}
-                                      {col.id === 'in_review' && (
-                                        <button
-                                          onClick={() => handleMoveToBacklog(iss)}
-                                          className="px-2 py-0.5 rounded bg-gray-100 dark:bg-dark-bg hover:bg-amber-500/10 hover:text-amber-600 text-[10px] font-semibold text-gray-600 dark:text-dark-muted transition-colors"
-                                        >
-                                          → Backlog
-                                        </button>
-                                      )}
-                                    </div>
+                                        )}
+                                      </div>
+                                    )
                                   )}
                                 </div>
                               );

@@ -180,6 +180,20 @@ func TestSprintReviewGateAndClosedRules(t *testing.T) {
 		t.Fatalf("expected done & closed, got status=%s closed=%v", iss.StatusColumn, iss.IsClosed)
 	}
 
+	// Task in Done after review cannot move to any other state or reopen
+	rec = doReq(http.MethodPatch, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/ticket", iss.IndexNumber), aliceTok, map[string]any{
+		"status_column": "in_progress",
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 moving Done-after-review task back to in_progress, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(http.MethodPatch, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d", iss.IndexNumber), aliceTok, map[string]any{
+		"closed": false,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 reopening Done-after-review task, got %d: %s", rec.Code, rec.Body.String())
+	}
+
 	// Verify task history is tracked in comments
 	rec = doReq(http.MethodGet, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/comments", iss.IndexNumber), aliceTok, nil)
 	if rec.Code != http.StatusOK {
@@ -191,14 +205,34 @@ func TestSprintReviewGateAndClosedRules(t *testing.T) {
 		t.Fatalf("expected >=7 history/review comments, got %d", len(comments))
 	}
 
-	// Start & complete sprint -> verify closed sprint cannot reopen & backlog cannot be assigned to closed sprint
+	// Start & complete sprint -> verify closed sprint cannot reopen, tasks in it cannot move, & backlog cannot be assigned to closed sprint
+	rec = doReq(http.MethodPost, "/api/v1/repos/rev_alice/sprint-app/issues", aliceTok, map[string]any{
+		"title":         "Task inside sprint before close",
+		"sprint_id":     sp.ID,
+		"status_column": "in_progress",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create in-sprint task: %d %s", rec.Code, rec.Body.String())
+	}
+	var inSprintIss database.Issue
+	_ = json.Unmarshal(rec.Body.Bytes(), &inSprintIss)
+
 	rec = doReq(http.MethodPost, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/sprints/%d/start", sp.ID), aliceTok, map[string]any{})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("start sprint: %d %s", rec.Code, rec.Body.String())
 	}
+	// Complete sprint without rollover (or verify task in closed sprint if rolled back; let's create a second closed sprint check)
 	rec = doReq(http.MethodPost, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/sprints/%d/complete", sp.ID), aliceTok, map[string]any{})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("complete sprint: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Done task inside closed sprint cannot move either
+	rec = doReq(http.MethodPatch, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/ticket", iss.IndexNumber), aliceTok, map[string]any{
+		"status_column": "todo",
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 moving task in closed sprint, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Reopening closed sprint must fail 400

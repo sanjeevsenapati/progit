@@ -3293,6 +3293,10 @@ func (r *Router) handleUpdateIssue(w http.ResponseWriter, req *http.Request) {
 	}
 
 	if body.Closed != nil {
+		if err := database.CheckIssueTaskMutable(issue); err != nil {
+			jsonError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		if *body.Closed && issue.StatusColumn == "in_review" && !issue.ReviewApproved {
 			jsonError(w, http.StatusBadRequest, "Task in review cannot move to Done until approved by the reviewer")
 			return

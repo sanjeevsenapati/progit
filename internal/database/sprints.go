@@ -244,10 +244,29 @@ func CompleteSprint(repoID, sprintID int64, rolloverSprintID *int64) (*Sprint, e
 	return GetSprintByID(repoID, sprintID)
 }
 
+func CheckIssueTaskMutable(iss *Issue) error {
+	if iss == nil {
+		return fmt.Errorf("issue not found")
+	}
+	if iss.SprintID != nil && *iss.SprintID > 0 {
+		var curSprintStatus string
+		if err := DB.QueryRow(`SELECT status FROM sprints WHERE id = ?`, *iss.SprintID).Scan(&curSprintStatus); err == nil && curSprintStatus == "completed" {
+			return fmt.Errorf("tasks in a closed sprint are locked and cannot be moved to another state")
+		}
+	}
+	if (iss.StatusColumn == "done" || iss.IsClosed) && iss.ReviewApproved {
+		return fmt.Errorf("task is Done after review and cannot be moved to another state")
+	}
+	return nil
+}
+
 func UpdateIssueTicketMeta(issueID int64, issueType, priority *string, storyPoints *int, sprintID *int64, clearSprint bool, statusColumn, dueDate, labels *string) (*Issue, error) {
 	iss, err := GetIssueByID(issueID)
 	if err != nil || iss == nil {
 		return nil, fmt.Errorf("issue not found")
+	}
+	if err := CheckIssueTaskMutable(iss); err != nil {
+		return nil, err
 	}
 
 	nextType := iss.IssueType
