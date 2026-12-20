@@ -50,6 +50,7 @@ type Repository struct {
 	ID            int64     `json:"id"`
 	OwnerID       int64     `json:"owner_id"`
 	OwnerName     string    `json:"owner_name"`
+	OwnerIsOrg    bool      `json:"owner_is_org,omitempty"`
 	Name          string    `json:"name"`
 	Description   string    `json:"description"`
 	IsPrivate     bool      `json:"is_private"`

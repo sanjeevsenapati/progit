@@ -809,6 +809,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
             </label>
 
             {/* Projects Feature Toggle */}
+            {!repoData?.owner_is_org && (
             <label className="flex items-start justify-between p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-hover/30 hover:bg-gray-100/60 dark:hover:bg-dark-hover/60 transition-colors cursor-pointer">
               <div className="space-y-1 pr-4">
                 <div className="flex items-center space-x-2">
@@ -840,6 +841,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
                 />
               </div>
             </label>
+            )}
 
             {/* Packages (Container Registry & Artifactory) Feature Toggle */}
             <label className="flex items-start justify-between p-4 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-hover/30 hover:bg-gray-100/60 dark:hover:bg-dark-hover/60 transition-colors cursor-pointer">

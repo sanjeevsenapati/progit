@@ -311,7 +311,7 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             </a>
           )}
 
-          {repo.repo_type !== 'executive' && repo.enable_projects !== false && (
+          {repo.repo_type !== 'executive' && !repo.owner_is_org && repo.enable_projects !== false && (
             <a
               href={`${basePath}/projects`}
               className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${

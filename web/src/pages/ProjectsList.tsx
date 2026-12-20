@@ -120,6 +120,33 @@ export const ProjectsList: React.FC<ProjectsListProps> = ({ owner, repo: repoNam
     return <div className="py-20 text-center text-sm">Repository not found</div>;
   }
 
+  if (repoData.owner_is_org) {
+    return (
+      <div>
+        <RepoNav repo={repoData} activeTab="projects" />
+        <div className="max-w-xl mx-auto px-4 sm:px-6 py-16">
+          <div className="p-8 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-center space-y-3 shadow-sm">
+            <Kanban className="w-10 h-10 text-emerald-500 mx-auto" />
+            <h2 className="text-base font-bold text-gray-900 dark:text-white">
+              Managed by Organization Sprints
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-dark-muted max-w-md mx-auto">
+              Repositories under <strong className="text-gray-800 dark:text-white">@{owner}</strong> use Organization Sprints &amp; Project Management instead of standalone repository projects.
+            </p>
+            <div className="pt-2">
+              <a
+                href={`/sprints/${encodeURIComponent(owner)}`}
+                className="inline-flex items-center px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm transition-colors"
+              >
+                Open @{owner} Sprints →
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (repoData.enable_projects === false) {
     return (
       <div>

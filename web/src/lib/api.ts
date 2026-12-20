@@ -24,6 +24,7 @@ export interface Repository {
   id: number;
   owner_id: number;
   owner_name: string;
+  owner_is_org?: boolean;
   name: string;
   description: string;
   is_private: boolean;

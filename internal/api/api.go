@@ -2126,6 +2126,9 @@ func (r *Router) handleGetRepo(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	user := auth.AuthenticateRequest(req)
 	if !database.CanUserAccessRepo(user, repo, false) {
@@ -2205,6 +2208,9 @@ func (r *Router) handleDeleteRepo(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if !r.canDeleteRepo(user, repo) {
 		jsonError(w, http.StatusForbidden, "Owner or site administrator privileges required to delete repository")
@@ -2232,6 +2238,9 @@ func (r *Router) handleToggleStar(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	starred, err := database.ToggleStar(user.ID, repo.ID)
@@ -2300,6 +2309,9 @@ func (r *Router) handleCreateBranch(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if repo.IsArchived {
@@ -2379,6 +2391,9 @@ func (r *Router) handleDeleteBranch(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if repo.IsArchived {
@@ -2855,6 +2870,9 @@ func (r *Router) handleSaveFile(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if repo.IsArchived {
 		jsonError(w, http.StatusBadRequest, "Repository is archived and read-only")
@@ -2939,6 +2957,9 @@ func (r *Router) handleDeleteFile(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if repo.IsArchived {
 		jsonError(w, http.StatusBadRequest, "Repository is archived and read-only")
@@ -3009,6 +3030,9 @@ func (r *Router) handleUploadFiles(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if repo.IsArchived {
@@ -3135,6 +3159,9 @@ func (r *Router) handleCreateIssue(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if repo.IsArchived {
@@ -3276,6 +3303,9 @@ func (r *Router) handleUpdateIssue(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	issue, err := database.GetIssueByIndex(repo.ID, index)
 	if err != nil || issue == nil {
@@ -3349,6 +3379,9 @@ func (r *Router) handleAssignIssue(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	issue, err := database.GetIssueByIndex(repo.ID, index)
 	if err != nil || issue == nil {
@@ -3394,6 +3427,9 @@ func (r *Router) handleListAssignees(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	user := auth.AuthenticateRequest(req)
@@ -3452,6 +3488,9 @@ func (r *Router) handleAddComment(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	issue, err := database.GetIssueByIndex(repo.ID, index)
@@ -3530,6 +3569,9 @@ func (r *Router) handleCreatePull(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 	if !database.CanUserAccessRepo(user, repo, false) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
@@ -3709,6 +3751,9 @@ func (r *Router) handleMergePull(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 	if !database.CanUserAccessRepo(user, repo, false) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
@@ -3875,6 +3920,9 @@ func (r *Router) handleCreatePullReview(w http.ResponseWriter, req *http.Request
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 	if !database.CanUserAccessRepo(user, repo, false) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
@@ -3963,6 +4011,9 @@ func (r *Router) handleCreatePullReviewComment(w http.ResponseWriter, req *http.
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 	if !database.CanUserAccessRepo(user, repo, false) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
@@ -4135,6 +4186,9 @@ func (r *Router) handleListForks(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	forks, err := database.GetForks(repo.ID)
 	if err != nil {
@@ -4157,6 +4211,9 @@ func (r *Router) handleListWikiPages(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	user := auth.AuthenticateRequest(req)
@@ -4199,6 +4256,9 @@ func (r *Router) handleGetWikiPage(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	user := auth.AuthenticateRequest(req)
@@ -4243,6 +4303,9 @@ func (r *Router) handleSaveWikiPage(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if !repo.EnableWiki {
@@ -4300,6 +4363,9 @@ func (r *Router) handleDeleteWikiPage(w http.ResponseWriter, req *http.Request) 
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if !repo.EnableWiki {
 		jsonError(w, http.StatusForbidden, "Wikis are disabled for this repository")
@@ -4333,6 +4399,9 @@ func (r *Router) handleGetWikiPageHistory(w http.ResponseWriter, req *http.Reque
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	user := auth.AuthenticateRequest(req)
@@ -4369,6 +4438,9 @@ func (r *Router) handleGetPagesConfig(w http.ResponseWriter, req *http.Request) 
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	user := auth.AuthenticateRequest(req)
@@ -4449,6 +4521,9 @@ func (r *Router) handleUpdatePagesConfig(w http.ResponseWriter, req *http.Reques
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if !database.CanUserAccessRepo(user, repo, false) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
@@ -4519,6 +4594,9 @@ func (r *Router) handleUpdateRepoSettings(w http.ResponseWriter, req *http.Reque
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if !r.canAdminRepo(user, repo) {
@@ -6569,6 +6647,9 @@ func (r *Router) handleListCollaborators(w http.ResponseWriter, req *http.Reques
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	user := auth.AuthenticateRequest(req)
 	if !database.CanUserAccessRepo(user, repo, false) {
@@ -6602,6 +6683,9 @@ func (r *Router) handleAddCollaborator(w http.ResponseWriter, req *http.Request)
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if !r.canAdminRepo(user, repo) {
@@ -6656,6 +6740,9 @@ func (r *Router) handleRemoveCollaborator(w http.ResponseWriter, req *http.Reque
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if !r.canAdminRepo(user, repo) {
 		jsonError(w, http.StatusForbidden, "Admin privileges required to manage collaborators")
@@ -6695,6 +6782,9 @@ func (r *Router) handleListWebhooks(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if !r.canAdminRepo(user, repo) {
 		jsonError(w, http.StatusForbidden, "Admin privileges required to manage webhooks")
@@ -6723,6 +6813,9 @@ func (r *Router) handleCreateWebhook(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if !r.canAdminRepo(user, repo) {
@@ -6772,6 +6865,9 @@ func (r *Router) handleGetWebhook(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if !r.canAdminRepo(user, repo) {
 		jsonError(w, http.StatusForbidden, "Admin privileges required to view webhooks")
@@ -6803,6 +6899,9 @@ func (r *Router) handleUpdateWebhook(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if !r.canAdminRepo(user, repo) {
@@ -6868,6 +6967,9 @@ func (r *Router) handleDeleteWebhook(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if !r.canAdminRepo(user, repo) {
 		jsonError(w, http.StatusForbidden, "Admin privileges required to delete webhooks")
@@ -6904,6 +7006,9 @@ func (r *Router) handleTestWebhook(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if !r.canAdminRepo(user, repo) {
@@ -6954,6 +7059,9 @@ func (r *Router) handleListWebhookDeliveries(w http.ResponseWriter, req *http.Re
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if !r.canAdminRepo(user, repo) {
 		jsonError(w, http.StatusForbidden, "Admin privileges required to view webhook deliveries")
@@ -6989,6 +7097,9 @@ func (r *Router) handleChangeRepoVisibility(w http.ResponseWriter, req *http.Req
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if !r.canAdminRepo(user, repo) {
@@ -7032,6 +7143,9 @@ func (r *Router) handleToggleRepoArchive(w http.ResponseWriter, req *http.Reques
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if !r.canAdminRepo(user, repo) {
 		jsonError(w, http.StatusForbidden, "Admin privileges required to archive or unarchive repository")
@@ -7073,6 +7187,9 @@ func (r *Router) handleTransferRepo(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	// Only repo owner or site administrator can transfer ownership
@@ -7569,6 +7686,9 @@ func (r *Router) handleListProjects(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	user := auth.AuthenticateRequest(req)
 	if !database.CanUserAccessRepo(user, repo, false) {
@@ -7605,6 +7725,9 @@ func (r *Router) handleCreateProject(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if !database.CanUserAccessRepo(user, repo, true) {
@@ -7655,6 +7778,9 @@ func (r *Router) handleGetProject(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	user := auth.AuthenticateRequest(req)
 	if !database.CanUserAccessRepo(user, repo, false) {
@@ -7694,6 +7820,9 @@ func (r *Router) handleUpdateProject(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if repo.IsArchived {
@@ -7749,6 +7878,9 @@ func (r *Router) handleDeleteProject(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if repo.IsArchived {
 		jsonError(w, http.StatusBadRequest, "Repository is archived and read-only")
@@ -7787,6 +7919,9 @@ func (r *Router) handleCreateProjectColumn(w http.ResponseWriter, req *http.Requ
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if repo.IsArchived {
@@ -7837,6 +7972,9 @@ func (r *Router) handleDeleteProjectColumn(w http.ResponseWriter, req *http.Requ
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if repo.IsArchived {
 		jsonError(w, http.StatusBadRequest, "Repository is archived and read-only")
@@ -7875,6 +8013,9 @@ func (r *Router) handleCreateProjectCard(w http.ResponseWriter, req *http.Reques
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if repo.IsArchived {
@@ -7927,6 +8068,9 @@ func (r *Router) handleUpdateProjectColumn(w http.ResponseWriter, req *http.Requ
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if repo.IsArchived {
 		jsonError(w, http.StatusBadRequest, "Repository is archived and read-only")
@@ -7974,6 +8118,9 @@ func (r *Router) handleMoveProjectCard(w http.ResponseWriter, req *http.Request)
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if repo.IsArchived {
@@ -8027,6 +8174,9 @@ func (r *Router) handleDeleteProjectCard(w http.ResponseWriter, req *http.Reques
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if repo.IsArchived {
@@ -8609,6 +8759,9 @@ func (r *Router) handleSetBranchProtection(w http.ResponseWriter, req *http.Requ
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if !database.CanUserAccessRepo(user, repo, true) {
 		jsonError(w, http.StatusForbidden, "Admin permission required")
@@ -8655,6 +8808,9 @@ func (r *Router) handleDeleteBranchProtection(w http.ResponseWriter, req *http.R
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if !database.CanUserAccessRepo(user, repo, true) {
@@ -8706,6 +8862,9 @@ func (r *Router) handleCreateRelease(w http.ResponseWriter, req *http.Request) {
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if !database.CanUserAccessRepo(user, repo, true) {
@@ -8778,6 +8937,9 @@ func (r *Router) handleUpdateRelease(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 	if !database.CanUserAccessRepo(user, repo, true) {
 		jsonError(w, http.StatusForbidden, "Write permission required")
 		return
@@ -8823,6 +8985,9 @@ func (r *Router) handleDeleteRelease(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
+	}
 
 	if !database.CanUserAccessRepo(user, repo, true) {
 		jsonError(w, http.StatusForbidden, "Write permission required")
@@ -8850,6 +9015,9 @@ func (r *Router) handleUploadReleaseAsset(w http.ResponseWriter, req *http.Reque
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 
 	if !database.CanUserAccessRepo(user, repo, true) {
@@ -8916,6 +9084,9 @@ func (r *Router) handleDeleteReleaseAsset(w http.ResponseWriter, req *http.Reque
 	if err != nil || repo == nil {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
+	}
+	if org, _ := database.GetOrgByName(owner); org != nil {
+		repo.OwnerIsOrg = true
 	}
 	if !database.CanUserAccessRepo(user, repo, true) {
 		jsonError(w, http.StatusForbidden, "Write permission required")
