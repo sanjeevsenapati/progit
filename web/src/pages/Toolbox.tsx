@@ -56,6 +56,7 @@ interface ToolboxProps {
 
 export const Toolbox: React.FC<ToolboxProps> = ({ toolId }) => {
   const [toolboxEnabled, setToolboxEnabled] = useState(true);
+  const [disabledToolIds, setDisabledToolIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<ToolboxCategoryId | null>(null);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => readStoredIds(FAVORITES_STORAGE_KEY));
@@ -68,6 +69,9 @@ export const Toolbox: React.FC<ToolboxProps> = ({ toolId }) => {
       .then(res => {
         if (res && res.toolbox_enabled !== undefined) {
           setToolboxEnabled(res.toolbox_enabled);
+        }
+        if (res && Array.isArray(res.disabled_toolbox_tools)) {
+          setDisabledToolIds(res.disabled_toolbox_tools);
         }
       })
       .catch(() => {});
@@ -93,7 +97,24 @@ export const Toolbox: React.FC<ToolboxProps> = ({ toolId }) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const activeTool = useMemo(() => getToolById(toolId), [toolId]);
+  const enabledTools = useMemo(() => {
+    const disabledSet = new Set(disabledToolIds.map(id => id.toLowerCase()));
+    return TOOLBOX_TOOLS.filter(t => !disabledSet.has(t.id.toLowerCase()));
+  }, [disabledToolIds]);
+
+  const activeTool = useMemo(() => {
+    const t = getToolById(toolId);
+    if (!t) return undefined;
+    if (disabledToolIds.some(id => id.toLowerCase() === t.id.toLowerCase())) return undefined;
+    return t;
+  }, [toolId, disabledToolIds]);
+
+  const isRequestedToolDisabled = useMemo(() => {
+    if (!toolId) return false;
+    const t = getToolById(toolId);
+    return !!t && disabledToolIds.some(id => id.toLowerCase() === t.id.toLowerCase());
+  }, [toolId, disabledToolIds]);
+
   const ActiveToolComponent = useMemo(
     () => (activeTool ? getLazyToolComponent(activeTool.id) : null),
     [activeTool]
@@ -101,7 +122,7 @@ export const Toolbox: React.FC<ToolboxProps> = ({ toolId }) => {
 
   const filteredTools = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return TOOLBOX_TOOLS.filter(tool => {
+    return enabledTools.filter(tool => {
       if (selectedCategory && tool.category !== selectedCategory) return false;
       if (!q) return true;
       return (
@@ -111,16 +132,22 @@ export const Toolbox: React.FC<ToolboxProps> = ({ toolId }) => {
         tool.keywords.some(k => k.includes(q))
       );
     });
-  }, [searchQuery, selectedCategory]);
+  }, [searchQuery, selectedCategory, enabledTools]);
 
   const favoriteTools = useMemo(
-    () => favoriteIds.map(id => getToolById(id)).filter((t): t is ToolboxToolMeta => !!t),
-    [favoriteIds]
+    () =>
+      favoriteIds
+        .map(id => getToolById(id))
+        .filter((t): t is ToolboxToolMeta => !!t && !disabledToolIds.some(d => d.toLowerCase() === t.id.toLowerCase())),
+    [favoriteIds, disabledToolIds]
   );
 
   const recentTools = useMemo(
-    () => recentIds.map(id => getToolById(id)).filter((t): t is ToolboxToolMeta => !!t),
-    [recentIds]
+    () =>
+      recentIds
+        .map(id => getToolById(id))
+        .filter((t): t is ToolboxToolMeta => !!t && !disabledToolIds.some(d => d.toLowerCase() === t.id.toLowerCase())),
+    [recentIds, disabledToolIds]
   );
 
   const handleToggleFavorite = (id: string, e?: React.MouseEvent) => {
@@ -161,7 +188,7 @@ export const Toolbox: React.FC<ToolboxProps> = ({ toolId }) => {
                 Toolbox Menu
               </span>
               <p className="text-[11px] text-gray-400 dark:text-dark-muted leading-tight">
-                {TOOLBOX_TOOLS.length} Developer Utilities
+                {enabledTools.length} Developer Utilities
               </p>
             </div>
           </a>
@@ -393,6 +420,21 @@ export const Toolbox: React.FC<ToolboxProps> = ({ toolId }) => {
                   </div>
                 </div>
               </div>
+            ) : isRequestedToolDisabled ? (
+              <div className="p-12 text-center rounded-2xl border border-amber-200 dark:border-amber-900/50 bg-white dark:bg-dark-surface space-y-4">
+                <Wrench className="w-10 h-10 text-amber-500 mx-auto" />
+                <h2 className="text-lg font-bold text-gray-900 dark:text-white">Tool Disabled by Administrator</h2>
+                <p className="text-xs text-gray-500 dark:text-dark-muted">
+                  The utility <code>{toolId}</code> has been disabled from the Admin Configuration panel.
+                </p>
+                <a
+                  href="/toolbox"
+                  className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Return to Toolbox Hub</span>
+                </a>
+              </div>
             ) : (
               <div className="p-12 text-center rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface space-y-4">
                 <Wrench className="w-10 h-10 text-gray-400 mx-auto" />
@@ -431,7 +473,8 @@ export const Toolbox: React.FC<ToolboxProps> = ({ toolId }) => {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {TOOLBOX_CATEGORIES.map(cat => {
                   const isSelected = selectedCategory === cat.id;
-                  const catCount = TOOLBOX_TOOLS.filter(t => t.category === cat.id).length;
+                  const catCount = enabledTools.filter(t => t.category === cat.id).length;
+                  if (catCount === 0) return null;
                   return (
                     <button
                       key={cat.id}

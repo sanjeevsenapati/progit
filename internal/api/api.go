@@ -5389,7 +5389,10 @@ func (r *Router) handleInstallStatus(w http.ResponseWriter, req *http.Request) {
 		"database_path":       r.cfg.Database.Path,
 		"repositories_path":   r.cfg.Repository.Root,
 		"ssh_port":            r.cfg.SSH.Port,
-		"enable_registry":     r.cfg.Features.EnableRegistry,
+		"enable_toolbox":         r.cfg.Features.EnableToolbox,
+		"enable_toolbox_dns":     r.cfg.Features.EnableToolboxDNS,
+		"disabled_toolbox_tools": nonNilStringSlice(r.cfg.Features.DisabledToolboxTools),
+		"enable_registry":        r.cfg.Features.EnableRegistry,
 		"enable_artifactory":  r.cfg.Features.EnableArtifactory,
 		"enable_pages":        r.cfg.Features.EnablePages,
 		"enable_forms":        r.cfg.Features.EnableForms,
@@ -5415,8 +5418,11 @@ func (r *Router) handleInstall(w http.ResponseWriter, req *http.Request) {
 		RootURL           string `json:"root_url"`
 		AdminUsername     string `json:"admin_username"`
 		AdminEmail        string `json:"admin_email"`
-		AdminPassword     string `json:"admin_password"`
-		EnableRegistry    *bool  `json:"enable_registry"`
+		AdminPassword        string    `json:"admin_password"`
+		EnableToolbox        *bool     `json:"enable_toolbox"`
+		EnableToolboxDNS     *bool     `json:"enable_toolbox_dns"`
+		DisabledToolboxTools *[]string `json:"disabled_toolbox_tools"`
+		EnableRegistry       *bool     `json:"enable_registry"`
 		EnableArtifactory *bool  `json:"enable_artifactory"`
 		EnablePages       *bool  `json:"enable_pages"`
 		EnableForms       *bool  `json:"enable_forms"`
@@ -5466,6 +5472,26 @@ func (r *Router) handleInstall(w http.ResponseWriter, req *http.Request) {
 	}
 	if body.RootURL != "" {
 		r.cfg.Server.RootURL = body.RootURL
+	}
+	if body.EnableToolbox != nil {
+		r.cfg.Features.EnableToolbox = *body.EnableToolbox
+	}
+	if body.EnableToolboxDNS != nil {
+		r.cfg.Features.EnableToolboxDNS = *body.EnableToolboxDNS
+	}
+	if body.DisabledToolboxTools != nil {
+		r.cfg.Features.DisabledToolboxTools = normalizeUniqueStrings(*body.DisabledToolboxTools)
+		// Keep EnableToolboxDNS synced with whether 'dns' is in disabled tools when not explicitly overridden
+		if body.EnableToolboxDNS == nil {
+			dnsDisabled := false
+			for _, t := range r.cfg.Features.DisabledToolboxTools {
+				if t == "dns" {
+					dnsDisabled = true
+					break
+				}
+			}
+			r.cfg.Features.EnableToolboxDNS = !dnsDisabled
+		}
 	}
 	if body.EnableRegistry != nil {
 		r.cfg.Features.EnableRegistry = *body.EnableRegistry
@@ -5575,6 +5601,9 @@ func (r *Router) handleAdminStats(w http.ResponseWriter, req *http.Request) {
 		"default_branch":                  defaultBranch,
 		"default_repo_max_creation_limit": r.cfg.Repository.MaxCreationLimit,
 		"default_org_max_creation_limit":  r.cfg.Organization.MaxCreationLimit,
+		"enable_toolbox":                  r.cfg.Features.EnableToolbox,
+		"enable_toolbox_dns":              r.cfg.Features.EnableToolboxDNS,
+		"disabled_toolbox_tools":          nonNilStringSlice(r.cfg.Features.DisabledToolboxTools),
 		"enable_registry":                 r.cfg.Features.EnableRegistry,
 		"enable_artifactory":              r.cfg.Features.EnableArtifactory,
 		"enable_pages":                    r.cfg.Features.EnablePages,
@@ -6291,8 +6320,11 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 		HTTPPort                    int     `json:"http_port"`
 		DefaultBranch               *string `json:"default_branch"`
 		DefaultRepoMaxCreationLimit *int    `json:"default_repo_max_creation_limit"`
-		DefaultOrgMaxCreationLimit  *int    `json:"default_org_max_creation_limit"`
-		EnableRegistry              *bool   `json:"enable_registry"`
+		DefaultOrgMaxCreationLimit  *int      `json:"default_org_max_creation_limit"`
+		EnableToolbox               *bool     `json:"enable_toolbox"`
+		EnableToolboxDNS            *bool     `json:"enable_toolbox_dns"`
+		DisabledToolboxTools        *[]string `json:"disabled_toolbox_tools"`
+		EnableRegistry              *bool     `json:"enable_registry"`
 		EnableArtifactory           *bool   `json:"enable_artifactory"`
 		EnablePages                 *bool   `json:"enable_pages"`
 		EnableForms                 *bool   `json:"enable_forms"`
@@ -6341,6 +6373,26 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 	}
 	if body.DefaultOrgMaxCreationLimit != nil {
 		r.cfg.Organization.MaxCreationLimit = *body.DefaultOrgMaxCreationLimit
+	}
+	if body.EnableToolbox != nil {
+		r.cfg.Features.EnableToolbox = *body.EnableToolbox
+	}
+	if body.EnableToolboxDNS != nil {
+		r.cfg.Features.EnableToolboxDNS = *body.EnableToolboxDNS
+	}
+	if body.DisabledToolboxTools != nil {
+		r.cfg.Features.DisabledToolboxTools = normalizeUniqueStrings(*body.DisabledToolboxTools)
+		// Keep EnableToolboxDNS synced with whether 'dns' is in disabled tools when not explicitly overridden
+		if body.EnableToolboxDNS == nil {
+			dnsDisabled := false
+			for _, t := range r.cfg.Features.DisabledToolboxTools {
+				if t == "dns" {
+					dnsDisabled = true
+					break
+				}
+			}
+			r.cfg.Features.EnableToolboxDNS = !dnsDisabled
+		}
 	}
 	if body.EnableRegistry != nil {
 		r.cfg.Features.EnableRegistry = *body.EnableRegistry
@@ -6396,6 +6448,9 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 		"default_branch":                  defaultBranch,
 		"default_repo_max_creation_limit": r.cfg.Repository.MaxCreationLimit,
 		"default_org_max_creation_limit":  r.cfg.Organization.MaxCreationLimit,
+		"enable_toolbox":                  r.cfg.Features.EnableToolbox,
+		"enable_toolbox_dns":              r.cfg.Features.EnableToolboxDNS,
+		"disabled_toolbox_tools":          nonNilStringSlice(r.cfg.Features.DisabledToolboxTools),
 		"enable_registry":                 r.cfg.Features.EnableRegistry,
 		"enable_artifactory":              r.cfg.Features.EnableArtifactory,
 		"enable_pages":                    r.cfg.Features.EnablePages,
@@ -8539,11 +8594,43 @@ func (r *Router) handleListDevelopers(w http.ResponseWriter, req *http.Request) 
 	jsonResponse(w, http.StatusOK, developers)
 }
 
+func nonNilStringSlice(items []string) []string {
+	if items == nil {
+		return []string{}
+	}
+	return items
+}
+
+func normalizeUniqueStrings(items []string) []string {
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		v := strings.ToLower(strings.TrimSpace(item))
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}
+
 func (r *Router) handleGetFeatures(w http.ResponseWriter, req *http.Request) {
+	dnsDisabled := false
+	for _, t := range r.cfg.Features.DisabledToolboxTools {
+		if strings.EqualFold(strings.TrimSpace(t), "dns") {
+			dnsDisabled = true
+			break
+		}
+	}
 	jsonResponse(w, http.StatusOK, map[string]any{
-		"messaging_enabled":   r.cfg.Features.EnableMessaging,
-		"toolbox_enabled":     r.cfg.Features.EnableToolbox,
-		"toolbox_dns_enabled": r.cfg.Features.EnableToolbox && r.cfg.Features.EnableToolboxDNS,
+		"messaging_enabled":      r.cfg.Features.EnableMessaging,
+		"toolbox_enabled":        r.cfg.Features.EnableToolbox,
+		"toolbox_dns_enabled":    r.cfg.Features.EnableToolbox && r.cfg.Features.EnableToolboxDNS && !dnsDisabled,
+		"disabled_toolbox_tools": nonNilStringSlice(r.cfg.Features.DisabledToolboxTools),
 		"registry_enabled":    r.cfg.Features.EnableRegistry,
 		"artifactory_enabled": r.cfg.Features.EnableArtifactory,
 		"pages_enabled":        r.cfg.Features.EnablePages,

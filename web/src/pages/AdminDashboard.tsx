@@ -4,6 +4,7 @@ import { showModalConfirm } from '../components/ModalDialog';
 import { ThemedSelect } from '../components/ThemedSelect';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { AdminStorageBackupPanel } from '../components/AdminStorageBackupPanel';
+import { TOOLBOX_TOOLS } from './toolbox/registry';
 import {
   Shield,
   Users,
@@ -120,6 +121,9 @@ export const AdminDashboard: React.FC = () => {
   const [cfgDefaultBranch, setCfgDefaultBranch] = useState('main');
   const [cfgDefaultRepoLimit, setCfgDefaultRepoLimit] = useState(-1);
   const [cfgDefaultOrgLimit, setCfgDefaultOrgLimit] = useState(-1);
+  const [cfgEnableToolbox, setCfgEnableToolbox] = useState(true);
+  const [cfgDisabledToolboxTools, setCfgDisabledToolboxTools] = useState<string[]>([]);
+  const [cfgToolboxToolFilter, setCfgToolboxToolFilter] = useState('');
   const [cfgEnableRegistry, setCfgEnableRegistry] = useState(true);
   const [cfgEnableArtifactory, setCfgEnableArtifactory] = useState(true);
   const [cfgEnablePages, setCfgEnablePages] = useState(true);
@@ -541,6 +545,9 @@ export const AdminDashboard: React.FC = () => {
       setCfgDefaultBranch(stats.default_branch || 'main');
       setCfgDefaultRepoLimit(stats.default_repo_max_creation_limit ?? -1);
       setCfgDefaultOrgLimit(stats.default_org_max_creation_limit ?? -1);
+      setCfgEnableToolbox(stats.enable_toolbox !== false);
+      setCfgDisabledToolboxTools(Array.isArray(stats.disabled_toolbox_tools) ? stats.disabled_toolbox_tools : []);
+      setCfgToolboxToolFilter('');
       setCfgEnableRegistry(stats.enable_registry !== false);
       setCfgEnableArtifactory(stats.enable_artifactory !== false);
       setCfgEnablePages(stats.enable_pages !== false);
@@ -564,6 +571,9 @@ export const AdminDashboard: React.FC = () => {
         default_branch: cfgDefaultBranch.trim() || 'main',
         default_repo_max_creation_limit: Number(cfgDefaultRepoLimit),
         default_org_max_creation_limit: Number(cfgDefaultOrgLimit),
+        enable_toolbox: cfgEnableToolbox,
+        enable_toolbox_dns: cfgEnableToolbox && !cfgDisabledToolboxTools.includes('dns'),
+        disabled_toolbox_tools: cfgDisabledToolboxTools,
         enable_registry: cfgEnableRegistry,
         enable_artifactory: cfgEnableArtifactory,
         enable_pages: cfgEnablePages,
@@ -2505,6 +2515,17 @@ export const AdminDashboard: React.FC = () => {
                 </label>
                 <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
                   <span className="text-xs">
+                    <span className="block font-bold text-gray-900 dark:text-white">Developer Toolbox</span>
+                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">All-in-one developer utilities hub</span>
+                  </span>
+                  <ToggleSwitch
+                    checked={cfgEnableToolbox}
+                    onChange={setCfgEnableToolbox}
+                    ariaLabel="Enable Developer Toolbox"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
+                  <span className="text-xs">
                     <span className="block font-bold text-gray-900 dark:text-white">Default Landing Page</span>
                     <span className="text-[11px] text-gray-500 dark:text-dark-muted">Disable to show Login at /</span>
                   </span>
@@ -2515,6 +2536,79 @@ export const AdminDashboard: React.FC = () => {
                   />
                 </label>
               </div>
+
+              {cfgEnableToolbox && (
+                <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50/70 dark:bg-dark-bg/60 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="block text-xs font-bold text-gray-900 dark:text-white">
+                        Toolbox Individual Tools ({TOOLBOX_TOOLS.length - cfgDisabledToolboxTools.length}/{TOOLBOX_TOOLS.length} enabled)
+                      </span>
+                      <span className="text-[11px] text-gray-500 dark:text-dark-muted">
+                        Enable or disable individual utilities inside Developer Toolbox
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setCfgDisabledToolboxTools([])}
+                        className="px-2 py-1 rounded-md border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+                      >
+                        Enable All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCfgDisabledToolboxTools(TOOLBOX_TOOLS.map(t => t.id))}
+                        className="px-2 py-1 rounded-md border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                      >
+                        Disable All
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={cfgToolboxToolFilter}
+                    onChange={(e) => setCfgToolboxToolFilter(e.target.value)}
+                    placeholder="Filter tools by name or id..."
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1">
+                    {TOOLBOX_TOOLS.filter((tool) => {
+                      const q = cfgToolboxToolFilter.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        tool.name.toLowerCase().includes(q) ||
+                        tool.shortName.toLowerCase().includes(q) ||
+                        tool.id.toLowerCase().includes(q)
+                      );
+                    }).map((tool) => {
+                      const isEnabled = !cfgDisabledToolboxTools.includes(tool.id);
+                      return (
+                        <label
+                          key={tool.id}
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface cursor-pointer"
+                        >
+                          <span className="min-w-0">
+                            <span className="block text-[11px] font-semibold text-gray-900 dark:text-white truncate">
+                              {tool.shortName}
+                            </span>
+                            <span className="block text-[10px] font-mono text-gray-400 truncate">{tool.id}</span>
+                          </span>
+                          <ToggleSwitch
+                            checked={isEnabled}
+                            onChange={(checked) => {
+                              setCfgDisabledToolboxTools((prev) =>
+                                checked ? prev.filter((id) => id !== tool.id) : Array.from(new Set([...prev, tool.id]))
+                              );
+                            }}
+                            ariaLabel={`Toggle ${tool.name}`}
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="flex justify-end space-x-2 pt-4 border-t border-gray-100 dark:border-dark-border">
                 <button

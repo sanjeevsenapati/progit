@@ -92,7 +92,14 @@ func isValidDNSHostname(name string) bool {
 }
 
 func (r *Router) handleToolboxDNS(w http.ResponseWriter, req *http.Request) {
-	if !r.cfg.Features.EnableToolbox || !r.cfg.Features.EnableToolboxDNS {
+	dnsDisabled := false
+	for _, t := range r.cfg.Features.DisabledToolboxTools {
+		if strings.EqualFold(strings.TrimSpace(t), "dns") {
+			dnsDisabled = true
+			break
+		}
+	}
+	if !r.cfg.Features.EnableToolbox || !r.cfg.Features.EnableToolboxDNS || dnsDisabled {
 		jsonError(w, http.StatusForbidden, "Toolbox DNS lookup is disabled by administrator")
 		return
 	}

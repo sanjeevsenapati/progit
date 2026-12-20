@@ -1269,6 +1269,9 @@ export const api = {
       default_branch: string;
       default_repo_max_creation_limit: number;
       default_org_max_creation_limit: number;
+      enable_toolbox?: boolean;
+      enable_toolbox_dns?: boolean;
+      disabled_toolbox_tools?: string[];
       enable_registry?: boolean;
       enable_artifactory?: boolean;
       enable_pages?: boolean;
@@ -1297,6 +1300,9 @@ export const api = {
     default_branch?: string;
     default_repo_max_creation_limit?: number;
     default_org_max_creation_limit?: number;
+    enable_toolbox?: boolean;
+    enable_toolbox_dns?: boolean;
+    disabled_toolbox_tools?: string[];
     enable_registry?: boolean;
     enable_artifactory?: boolean;
     enable_pages?: boolean;
@@ -1315,6 +1321,9 @@ export const api = {
       default_branch?: string;
       default_repo_max_creation_limit?: number;
       default_org_max_creation_limit?: number;
+      enable_toolbox?: boolean;
+      enable_toolbox_dns?: boolean;
+      disabled_toolbox_tools?: string[];
       enable_registry?: boolean;
       enable_artifactory?: boolean;
       enable_pages?: boolean;
@@ -1778,6 +1787,7 @@ export const api = {
       messaging_enabled: boolean;
       toolbox_enabled?: boolean;
       toolbox_dns_enabled?: boolean;
+      disabled_toolbox_tools?: string[];
       registry_enabled?: boolean;
       artifactory_enabled?: boolean;
       pages_enabled?: boolean;
