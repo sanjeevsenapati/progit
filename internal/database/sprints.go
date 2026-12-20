@@ -185,8 +185,15 @@ func CreateSprint(repoID int64, name, goal, startDate, endDate string, createdBy
 }
 
 func StartSprint(repoID, sprintID int64) (*Sprint, error) {
+	existing, err := GetSprintByID(repoID, sprintID)
+	if err != nil || existing == nil {
+		return nil, fmt.Errorf("sprint not found")
+	}
+	if existing.Status == "completed" {
+		return nil, fmt.Errorf("closed sprint cannot be reopened")
+	}
 	now := time.Now().UTC()
-	_, err := DB.Exec(`UPDATE sprints SET status = 'active', updated_at = ? WHERE repo_id = ? AND id = ?`, now, repoID, sprintID)
+	_, err = DB.Exec(`UPDATE sprints SET status = 'active', updated_at = ? WHERE repo_id = ? AND id = ? AND status != 'completed'`, now, repoID, sprintID)
 	if err != nil {
 		return nil, err
 	}
@@ -210,6 +217,13 @@ func CompleteSprint(repoID, sprintID int64, rolloverSprintID *int64) (*Sprint, e
 
 	// Move unfinished open issues to rollover sprint or back to backlog (NULL)
 	if rolloverSprintID != nil && *rolloverSprintID > 0 {
+		var targetStatus string
+		if err := tx.QueryRow(`SELECT status FROM sprints WHERE id = ?`, *rolloverSprintID).Scan(&targetStatus); err != nil {
+			return nil, fmt.Errorf("rollover sprint not found")
+		}
+		if targetStatus == "completed" {
+			return nil, fmt.Errorf("cannot roll over backlog/issues into a closed sprint")
+		}
 		_, err = tx.Exec(`
 			UPDATE issues SET sprint_id = ?, updated_at = ?
 			WHERE repo_id = ? AND sprint_id = ? AND is_pull = 0 AND is_closed = 0 AND status_column != 'done'
@@ -255,16 +269,30 @@ func UpdateIssueTicketMeta(issueID int64, issueType, priority *string, storyPoin
 		if *sprintID <= 0 {
 			nextSprintID = nil
 		} else {
+			var sprintStatus string
+			if err := DB.QueryRow(`SELECT status FROM sprints WHERE id = ?`, *sprintID).Scan(&sprintStatus); err != nil {
+				return nil, fmt.Errorf("sprint not found")
+			}
+			if sprintStatus == "completed" {
+				return nil, fmt.Errorf("backlog cannot be assigned to a closed sprint")
+			}
 			nextSprintID = sprintID
 		}
 	}
 	nextCol := iss.StatusColumn
 	nextClosed := iss.IsClosed
 	nextClosedAt := iss.ClosedAt
+	resetReview := false
 	now := time.Now().UTC()
 
 	if statusColumn != nil {
 		nextCol = NormalizeStatusColumn(*statusColumn)
+		if iss.StatusColumn == "in_review" && nextCol == "done" && !iss.ReviewApproved {
+			return nil, fmt.Errorf("task in review cannot move to Done until approved by the reviewer")
+		}
+		if iss.StatusColumn == "in_review" && nextCol != "in_review" && nextCol != "done" {
+			resetReview = true
+		}
 		if nextCol == "done" && !nextClosed {
 			nextClosed = true
 			nextClosedAt = &now
@@ -272,6 +300,9 @@ func UpdateIssueTicketMeta(issueID int64, issueType, priority *string, storyPoin
 			nextClosed = false
 			nextClosedAt = nil
 		}
+	}
+	if clearSprint && iss.StatusColumn == "in_review" {
+		resetReview = true
 	}
 	nextDue := iss.DueDate
 	if dueDate != nil {
@@ -282,12 +313,48 @@ func UpdateIssueTicketMeta(issueID int64, issueType, priority *string, storyPoin
 		nextLabels = strings.TrimSpace(*labels)
 	}
 
-	_, err = DB.Exec(`
+	if resetReview {
+		_, err = DB.Exec(`
+			UPDATE issues
+			SET issue_type = ?, priority = ?, story_points = ?, sprint_id = ?, status_column = ?,
+			    is_closed = ?, closed_at = ?, due_date = ?, labels = ?,
+			    review_approved = 0, review_approved_by = NULL, review_approved_at = NULL,
+			    updated_at = ?
+			WHERE id = ?
+		`, nextType, nextPrio, nextPoints, nextSprintID, nextCol, nextClosed, nextClosedAt, nextDue, nextLabels, now, issueID)
+	} else {
+		_, err = DB.Exec(`
+			UPDATE issues
+			SET issue_type = ?, priority = ?, story_points = ?, sprint_id = ?, status_column = ?,
+			    is_closed = ?, closed_at = ?, due_date = ?, labels = ?, updated_at = ?
+			WHERE id = ?
+		`, nextType, nextPrio, nextPoints, nextSprintID, nextCol, nextClosed, nextClosedAt, nextDue, nextLabels, now, issueID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return GetIssueByID(issueID)
+}
+
+func UpdateIssueReviewer(issueID int64, reviewerID *int64) (*Issue, error) {
+	_, err := DB.Exec(`
 		UPDATE issues
-		SET issue_type = ?, priority = ?, story_points = ?, sprint_id = ?, status_column = ?,
-		    is_closed = ?, closed_at = ?, due_date = ?, labels = ?, updated_at = ?
+		SET reviewer_id = ?, review_approved = 0, review_approved_by = NULL, review_approved_at = NULL, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?
-	`, nextType, nextPrio, nextPoints, nextSprintID, nextCol, nextClosed, nextClosedAt, nextDue, nextLabels, now, issueID)
+	`, reviewerID, issueID)
+	if err != nil {
+		return nil, err
+	}
+	return GetIssueByID(issueID)
+}
+
+func ApproveIssueReview(issueID, reviewerID int64) (*Issue, error) {
+	now := time.Now().UTC()
+	_, err := DB.Exec(`
+		UPDATE issues
+		SET review_approved = 1, review_approved_by = ?, review_approved_at = ?, updated_at = ?
+		WHERE id = ?
+	`, reviewerID, now, now, issueID)
 	if err != nil {
 		return nil, err
 	}
@@ -403,8 +470,15 @@ func CreateOrgSprint(orgID int64, name, goal, startDate, endDate string, created
 }
 
 func StartOrgSprint(orgID, sprintID int64) (*Sprint, error) {
+	existing, err := GetOrgSprintByID(orgID, sprintID)
+	if err != nil || existing == nil {
+		return nil, fmt.Errorf("sprint not found")
+	}
+	if existing.Status == "completed" {
+		return nil, fmt.Errorf("closed sprint cannot be reopened")
+	}
 	now := time.Now().UTC()
-	_, err := DB.Exec(`UPDATE sprints SET status = 'active', updated_at = ? WHERE org_id = ? AND id = ?`, now, orgID, sprintID)
+	_, err = DB.Exec(`UPDATE sprints SET status = 'active', updated_at = ? WHERE org_id = ? AND id = ? AND status != 'completed'`, now, orgID, sprintID)
 	if err != nil {
 		return nil, err
 	}
@@ -427,6 +501,13 @@ func CompleteOrgSprint(orgID int64, orgName string, sprintID int64, rolloverSpri
 	}
 
 	if rolloverSprintID != nil && *rolloverSprintID > 0 {
+		var targetStatus string
+		if err := tx.QueryRow(`SELECT status FROM sprints WHERE id = ?`, *rolloverSprintID).Scan(&targetStatus); err != nil {
+			return nil, fmt.Errorf("rollover sprint not found")
+		}
+		if targetStatus == "completed" {
+			return nil, fmt.Errorf("cannot roll over backlog/issues into a closed sprint")
+		}
 		_, err = tx.Exec(`
 			UPDATE issues SET sprint_id = ?, updated_at = ?
 			WHERE sprint_id = ? AND is_pull = 0 AND is_closed = 0 AND status_column != 'done'
@@ -457,12 +538,16 @@ func ListOrgIssues(orgName string) ([]*Issue, error) {
 		       i.created_at, i.updated_at,
 		       i.assignee_id, COALESCE(au.username, ''), COALESCE(au.avatar_url, ''),
 		       COALESCE(i.issue_type, 'task'), COALESCE(i.priority, 'medium'), COALESCE(i.story_points, 0),
-		       i.sprint_id, COALESCE(i.status_column, 'todo'), COALESCE(i.due_date, ''), COALESCE(i.labels, '')
+		       i.sprint_id, COALESCE(i.status_column, 'todo'), COALESCE(i.due_date, ''), COALESCE(i.labels, ''),
+		       i.reviewer_id, COALESCE(ru.username, ''), COALESCE(ru.avatar_url, ''),
+		       COALESCE(i.review_approved, 0), COALESCE(rbu.username, ''), i.review_approved_at
 		FROM issues i
 		JOIN repositories r ON r.id = i.repo_id
 		JOIN users u ON u.id = r.owner_id
 		JOIN users pu ON pu.id = i.poster_id
 		LEFT JOIN users au ON au.id = i.assignee_id
+		LEFT JOIN users ru ON ru.id = i.reviewer_id
+		LEFT JOIN users rbu ON rbu.id = i.review_approved_by
 		WHERE LOWER(u.username) = LOWER(?) AND i.is_pull = 0
 		ORDER BY i.updated_at DESC, i.id DESC
 	`, orgName)
@@ -476,15 +561,28 @@ func ListOrgIssues(orgName string) ([]*Issue, error) {
 		iss := &Issue{}
 		var assigneeID *int64
 		var assigneeName, assigneeAvatar string
+		var reviewerID *int64
+		var reviewerName, reviewerAvatar string
+		var reviewApproved int
+		var reviewApprovedBy string
+		var reviewApprovedAt *time.Time
 		if err := rows.Scan(&iss.ID, &iss.RepoID, &iss.RepoOwner, &iss.RepoName, &iss.IndexNumber, &iss.PosterID, &iss.PosterName, &iss.PosterAvatar,
 			&iss.Title, &iss.Content, &iss.IsPull, &iss.IsClosed, &iss.ClosedAt, &iss.NumComments, &iss.CreatedAt, &iss.UpdatedAt,
 			&assigneeID, &assigneeName, &assigneeAvatar,
-			&iss.IssueType, &iss.Priority, &iss.StoryPoints, &iss.SprintID, &iss.StatusColumn, &iss.DueDate, &iss.Labels); err != nil {
+			&iss.IssueType, &iss.Priority, &iss.StoryPoints, &iss.SprintID, &iss.StatusColumn, &iss.DueDate, &iss.Labels,
+			&reviewerID, &reviewerName, &reviewerAvatar,
+			&reviewApproved, &reviewApprovedBy, &reviewApprovedAt); err != nil {
 			return nil, err
 		}
 		iss.AssigneeID = assigneeID
 		iss.AssigneeName = assigneeName
 		iss.AssigneeAvatar = assigneeAvatar
+		iss.ReviewerID = reviewerID
+		iss.ReviewerName = reviewerName
+		iss.ReviewerAvatar = reviewerAvatar
+		iss.ReviewApproved = reviewApproved != 0
+		iss.ReviewApprovedBy = reviewApprovedBy
+		iss.ReviewApprovedAt = reviewApprovedAt
 		list = append(list, iss)
 	}
 	if list == nil {

@@ -11,6 +11,7 @@ export interface PlatformFeatures {
   pagesEnabled: boolean;
   formsEnabled: boolean;
   studioEnabled: boolean;
+  sprintsEnabled: boolean;
   landingPageEnabled: boolean;
 }
 
@@ -24,6 +25,7 @@ const DEFAULT_FEATURES: PlatformFeatures = {
   pagesEnabled: true,
   formsEnabled: true,
   studioEnabled: true,
+  sprintsEnabled: true,
   landingPageEnabled: true,
 };
 
@@ -44,6 +46,7 @@ export function usePlatformFeatures(): PlatformFeatures {
           pagesEnabled: res.pages_enabled !== false,
           formsEnabled: res.forms_enabled !== false,
           studioEnabled: res.studio_enabled !== false,
+          sprintsEnabled: res.sprints_enabled !== false,
           landingPageEnabled: res.landing_page_enabled !== false,
         });
       })

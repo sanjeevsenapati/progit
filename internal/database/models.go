@@ -127,11 +127,17 @@ type Issue struct {
 	IssueType      string     `json:"issue_type"`
 	Priority       string     `json:"priority"`
 	StoryPoints    int        `json:"story_points"`
-	SprintID       *int64     `json:"sprint_id,omitempty"`
-	StatusColumn   string     `json:"status_column"`
-	DueDate        string     `json:"due_date,omitempty"`
-	Labels         string     `json:"labels,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
+	SprintID         *int64     `json:"sprint_id,omitempty"`
+	StatusColumn     string     `json:"status_column"`
+	DueDate          string     `json:"due_date,omitempty"`
+	Labels           string     `json:"labels,omitempty"`
+	ReviewerID       *int64     `json:"reviewer_id,omitempty"`
+	ReviewerName     string     `json:"reviewer_name,omitempty"`
+	ReviewerAvatar   string     `json:"reviewer_avatar,omitempty"`
+	ReviewApproved   bool       `json:"review_approved"`
+	ReviewApprovedBy string     `json:"review_approved_by,omitempty"`
+	ReviewApprovedAt *time.Time `json:"review_approved_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 

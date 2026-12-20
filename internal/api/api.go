@@ -561,6 +561,7 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/issues/{index}", r.handleGetIssue)
 	r.mux.HandleFunc("PATCH /api/v1/repos/{owner}/{repo}/issues/{index}", r.handleUpdateIssue)
 	r.mux.HandleFunc("PATCH /api/v1/repos/{owner}/{repo}/issues/{index}/ticket", r.handleUpdateIssueTicket)
+	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/issues/{index}/review", r.handleReviewIssueTicket)
 	r.mux.HandleFunc("PUT /api/v1/repos/{owner}/{repo}/issues/{index}/assignee", r.handleAssignIssue)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/issues/{index}/comments", r.handleListComments)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/issues/{index}/comments", r.handleAddComment)
@@ -3145,6 +3146,7 @@ func (r *Router) handleCreateIssue(w http.ResponseWriter, req *http.Request) {
 		Title        string  `json:"title"`
 		Content      string  `json:"content"`
 		Assignee     *string `json:"assignee"`
+		Reviewer     *string `json:"reviewer"`
 		IssueType    *string `json:"issue_type"`
 		Priority     *string `json:"priority"`
 		StoryPoints  *int    `json:"story_points"`
@@ -3178,6 +3180,32 @@ func (r *Router) handleCreateIssue(w http.ResponseWriter, req *http.Request) {
 		assigneeID = &targetUser.ID
 	}
 
+	var reviewerID *int64
+	if body.Reviewer != nil && strings.TrimSpace(*body.Reviewer) != "" {
+		targetReviewer, err := database.GetUserByUsername(strings.TrimSpace(*body.Reviewer))
+		if err != nil || targetReviewer == nil {
+			jsonError(w, http.StatusBadRequest, "Reviewer user not found")
+			return
+		}
+		if !database.IsEligibleAssignee(repo, targetReviewer) {
+			jsonError(w, http.StatusBadRequest, "Reviewer must be a collaborator or owner of this repository")
+			return
+		}
+		reviewerID = &targetReviewer.ID
+	}
+
+	if body.SprintID != nil && *body.SprintID > 0 {
+		var sprintStatus string
+		if err := database.DB.QueryRow(`SELECT status FROM sprints WHERE id = ?`, *body.SprintID).Scan(&sprintStatus); err != nil {
+			jsonError(w, http.StatusBadRequest, "Sprint not found")
+			return
+		}
+		if sprintStatus == "completed" {
+			jsonError(w, http.StatusBadRequest, "Backlog/ticket cannot be assigned to a closed sprint")
+			return
+		}
+	}
+
 	issue, err := database.CreateIssue(repo.ID, user.ID, body.Title, body.Content, false, assigneeID)
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, err.Error())
@@ -3187,6 +3215,14 @@ func (r *Router) handleCreateIssue(w http.ResponseWriter, req *http.Request) {
 	if body.IssueType != nil || body.Priority != nil || body.StoryPoints != nil || body.SprintID != nil || body.StatusColumn != nil || body.DueDate != nil || body.Labels != nil {
 		if updated, uErr := database.UpdateIssueTicketMeta(issue.ID, body.IssueType, body.Priority, body.StoryPoints, body.SprintID, false, body.StatusColumn, body.DueDate, body.Labels); uErr == nil && updated != nil {
 			issue = updated
+		}
+	}
+	if reviewerID != nil {
+		if updated, rErr := database.UpdateIssueReviewer(issue.ID, reviewerID); rErr == nil && updated != nil {
+			issue = updated
+			if issue.ReviewerName != "" {
+				_, _ = database.AddComment(issue.ID, user.ID, "history", fmt.Sprintf("assigned reviewer @%s", issue.ReviewerName))
+			}
 		}
 	}
 
@@ -3257,6 +3293,10 @@ func (r *Router) handleUpdateIssue(w http.ResponseWriter, req *http.Request) {
 	}
 
 	if body.Closed != nil {
+		if *body.Closed && issue.StatusColumn == "in_review" && !issue.ReviewApproved {
+			jsonError(w, http.StatusBadRequest, "Task in review cannot move to Done until approved by the reviewer")
+			return
+		}
 		_ = database.UpdateIssueStatus(issue.ID, *body.Closed)
 		actionType := "close"
 		if !*body.Closed {
@@ -5271,6 +5311,7 @@ func (r *Router) handleInstallStatus(w http.ResponseWriter, req *http.Request) {
 		"enable_pages":        r.cfg.Features.EnablePages,
 		"enable_forms":        r.cfg.Features.EnableForms,
 		"enable_studio":       r.cfg.Features.EnableStudio,
+		"enable_sprints":      r.cfg.Features.EnableSprints,
 		"enable_landing_page": r.cfg.Features.EnableLandingPage,
 	})
 }
@@ -5297,6 +5338,7 @@ func (r *Router) handleInstall(w http.ResponseWriter, req *http.Request) {
 		EnablePages       *bool  `json:"enable_pages"`
 		EnableForms       *bool  `json:"enable_forms"`
 		EnableStudio      *bool  `json:"enable_studio"`
+		EnableSprints     *bool  `json:"enable_sprints"`
 		EnableLandingPage *bool  `json:"enable_landing_page"`
 	}
 
@@ -5356,6 +5398,9 @@ func (r *Router) handleInstall(w http.ResponseWriter, req *http.Request) {
 	}
 	if body.EnableStudio != nil {
 		r.cfg.Features.EnableStudio = *body.EnableStudio
+	}
+	if body.EnableSprints != nil {
+		r.cfg.Features.EnableSprints = *body.EnableSprints
 	}
 	if body.EnableLandingPage != nil {
 		r.cfg.Features.EnableLandingPage = *body.EnableLandingPage
@@ -5452,6 +5497,7 @@ func (r *Router) handleAdminStats(w http.ResponseWriter, req *http.Request) {
 		"enable_pages":                    r.cfg.Features.EnablePages,
 		"enable_forms":                    r.cfg.Features.EnableForms,
 		"enable_studio":                   r.cfg.Features.EnableStudio,
+		"enable_sprints":                  r.cfg.Features.EnableSprints,
 		"enable_landing_page":             r.cfg.Features.EnableLandingPage,
 	})
 }
@@ -6168,6 +6214,7 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 		EnablePages                 *bool   `json:"enable_pages"`
 		EnableForms                 *bool   `json:"enable_forms"`
 		EnableStudio                *bool   `json:"enable_studio"`
+		EnableSprints               *bool   `json:"enable_sprints"`
 		EnableLandingPage           *bool   `json:"enable_landing_page"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
@@ -6227,6 +6274,9 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 	if body.EnableStudio != nil {
 		r.cfg.Features.EnableStudio = *body.EnableStudio
 	}
+	if body.EnableSprints != nil {
+		r.cfg.Features.EnableSprints = *body.EnableSprints
+	}
 	if body.EnableLandingPage != nil {
 		r.cfg.Features.EnableLandingPage = *body.EnableLandingPage
 	}
@@ -6268,6 +6318,7 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 		"enable_pages":                    r.cfg.Features.EnablePages,
 		"enable_forms":                    r.cfg.Features.EnableForms,
 		"enable_studio":                   r.cfg.Features.EnableStudio,
+		"enable_sprints":                  r.cfg.Features.EnableSprints,
 		"enable_landing_page":             r.cfg.Features.EnableLandingPage,
 	})
 }
@@ -8308,6 +8359,7 @@ func (r *Router) handleGetFeatures(w http.ResponseWriter, req *http.Request) {
 		"pages_enabled":        r.cfg.Features.EnablePages,
 		"forms_enabled":        r.cfg.Features.EnableForms,
 		"studio_enabled":       r.cfg.Features.EnableStudio,
+		"sprints_enabled":      r.cfg.Features.EnableSprints,
 		"landing_page_enabled": r.cfg.Features.EnableLandingPage,
 	})
 }

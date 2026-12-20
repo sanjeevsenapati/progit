@@ -144,6 +144,12 @@ export interface Issue {
   status_column?: 'todo' | 'in_progress' | 'in_review' | 'done';
   due_date?: string;
   labels?: string;
+  reviewer_id?: number;
+  reviewer_name?: string;
+  reviewer_avatar?: string;
+  review_approved?: boolean;
+  review_approved_by?: string;
+  review_approved_at?: string;
   created_at: string;
 }
 
@@ -838,10 +844,27 @@ export const api = {
       status_column: string;
       due_date: string;
       labels: string;
+      reviewer: string;
     }>
   ) {
     return fetchJSON<Issue>(`/api/v1/repos/${owner}/${repo}/issues/${index}/ticket`, {
       method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async reviewIssueTicket(
+    owner: string,
+    repo: string,
+    index: number,
+    data: {
+      action: 'approve' | 'request_changes';
+      target_column?: 'in_progress' | 'todo' | 'backlog';
+      comment?: string;
+    }
+  ) {
+    return fetchJSON<Issue>(`/api/v1/repos/${owner}/${repo}/issues/${index}/review`, {
+      method: 'POST',
       body: JSON.stringify(data),
     });
   },
@@ -1167,6 +1190,7 @@ export const api = {
       enable_pages?: boolean;
       enable_forms?: boolean;
       enable_studio?: boolean;
+      enable_sprints?: boolean;
       enable_landing_page?: boolean;
     }>('/api/v1/install/status');
   },
@@ -1186,6 +1210,7 @@ export const api = {
     enable_pages?: boolean;
     enable_forms?: boolean;
     enable_studio?: boolean;
+    enable_sprints?: boolean;
     enable_landing_page?: boolean;
   }) {
     return fetchJSON<{ message: string; token: string; user: User }>('/api/v1/install', {
@@ -1222,6 +1247,7 @@ export const api = {
       enable_pages?: boolean;
       enable_forms?: boolean;
       enable_studio?: boolean;
+      enable_sprints?: boolean;
       enable_landing_page?: boolean;
     }>('/api/v1/admin/stats');
   },
@@ -1249,6 +1275,7 @@ export const api = {
     enable_pages?: boolean;
     enable_forms?: boolean;
     enable_studio?: boolean;
+    enable_sprints?: boolean;
     enable_landing_page?: boolean;
   }) {
     return fetchJSON<{
@@ -1266,6 +1293,7 @@ export const api = {
       enable_pages?: boolean;
       enable_forms?: boolean;
       enable_studio?: boolean;
+      enable_sprints?: boolean;
       enable_landing_page?: boolean;
     }>('/api/v1/admin/config', {
       method: 'PUT',
@@ -1722,6 +1750,7 @@ export const api = {
       pages_enabled?: boolean;
       forms_enabled?: boolean;
       studio_enabled?: boolean;
+      sprints_enabled?: boolean;
       landing_page_enabled?: boolean;
     }>('/api/v1/features');
   },

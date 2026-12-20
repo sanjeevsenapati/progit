@@ -13,7 +13,18 @@ import (
 	"progit.io/progit/internal/database"
 )
 
+func (r *Router) requireSprintsEnabled(w http.ResponseWriter) bool {
+	if !r.cfg.Features.EnableSprints {
+		jsonError(w, http.StatusForbidden, "Sprints & Project Management is disabled by administrator")
+		return false
+	}
+	return true
+}
+
 func (r *Router) handleListSprints(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	owner := req.PathValue("owner")
 	repoName := req.PathValue("repo")
@@ -46,6 +57,9 @@ func (r *Router) handleListSprints(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Router) handleCreateSprint(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	if user == nil {
 		jsonError(w, http.StatusUnauthorized, "Unauthorized")
@@ -94,6 +108,9 @@ func (r *Router) handleCreateSprint(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Router) handleStartSprint(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	if user == nil {
 		jsonError(w, http.StatusUnauthorized, "Unauthorized")
@@ -116,6 +133,10 @@ func (r *Router) handleStartSprint(w http.ResponseWriter, req *http.Request) {
 	existing, err := database.GetSprintByID(repo.ID, sprintID)
 	if err != nil || existing == nil {
 		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+	if existing.Status == "completed" {
+		jsonError(w, http.StatusBadRequest, "Closed sprint cannot be reopened")
 		return
 	}
 
@@ -130,6 +151,9 @@ func (r *Router) handleStartSprint(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Router) handleCompleteSprint(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	if user == nil {
 		jsonError(w, http.StatusUnauthorized, "Unauthorized")
@@ -152,6 +176,10 @@ func (r *Router) handleCompleteSprint(w http.ResponseWriter, req *http.Request) 
 	existing, err := database.GetSprintByID(repo.ID, sprintID)
 	if err != nil || existing == nil {
 		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+	if existing.Status == "completed" {
+		jsonError(w, http.StatusBadRequest, "Closed sprint cannot be reopened")
 		return
 	}
 
@@ -168,6 +196,21 @@ func (r *Router) handleCompleteSprint(w http.ResponseWriter, req *http.Request) 
 
 	database.CreateActivity(user.ID, user.Username, &repo.ID, owner+"/"+repoName, "sprint_complete", updated.Name)
 	jsonResponse(w, http.StatusOK, updated)
+}
+
+func formatStatusColumnLabel(col string) string {
+	switch database.NormalizeStatusColumn(col) {
+	case "todo":
+		return "To Do"
+	case "in_progress":
+		return "In Progress"
+	case "in_review":
+		return "In Review"
+	case "done":
+		return "Done"
+	default:
+		return col
+	}
 }
 
 func (r *Router) handleUpdateIssueTicket(w http.ResponseWriter, req *http.Request) {
@@ -209,10 +252,58 @@ func (r *Router) handleUpdateIssueTicket(w http.ResponseWriter, req *http.Reques
 		StatusColumn *string `json:"status_column"`
 		DueDate      *string `json:"due_date"`
 		Labels       *string `json:"labels"`
+		Reviewer     *string `json:"reviewer"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		jsonError(w, http.StatusBadRequest, "Invalid JSON payload")
 		return
+	}
+
+	if body.StatusColumn != nil {
+		nextCol := database.NormalizeStatusColumn(*body.StatusColumn)
+		if issue.StatusColumn == "in_review" && nextCol == "done" && !issue.ReviewApproved {
+			jsonError(w, http.StatusBadRequest, "Task in review cannot move to Done until approved by the reviewer")
+			return
+		}
+	}
+
+	var reviewerUpdated *database.Issue
+	var reviewerHistoryMsg string
+	if body.Reviewer != nil {
+		trimmed := strings.TrimSpace(*body.Reviewer)
+		if trimmed == "" {
+			if issue.ReviewerID != nil {
+				prevName := issue.ReviewerName
+				reviewerUpdated, err = database.UpdateIssueReviewer(issue.ID, nil)
+				if err != nil {
+					jsonError(w, http.StatusInternalServerError, "Failed to update reviewer")
+					return
+				}
+				if prevName != "" {
+					reviewerHistoryMsg = fmt.Sprintf("removed reviewer @%s", prevName)
+				} else {
+					reviewerHistoryMsg = "cleared reviewer"
+				}
+			}
+		} else {
+			targetReviewer, uErr := database.GetUserByUsername(trimmed)
+			if uErr != nil || targetReviewer == nil {
+				jsonError(w, http.StatusBadRequest, "Reviewer user not found")
+				return
+			}
+			if !database.IsEligibleAssignee(repo, targetReviewer) {
+				jsonError(w, http.StatusBadRequest, "Reviewer must be a collaborator or owner of this repository")
+				return
+			}
+			if issue.ReviewerID == nil || *issue.ReviewerID != targetReviewer.ID {
+				reviewerUpdated, err = database.UpdateIssueReviewer(issue.ID, &targetReviewer.ID)
+				if err != nil {
+					jsonError(w, http.StatusInternalServerError, "Failed to update reviewer")
+					return
+				}
+				reviewerHistoryMsg = fmt.Sprintf("assigned reviewer @%s", targetReviewer.Username)
+			}
+		}
 	}
 
 	updated, err := database.UpdateIssueTicketMeta(
@@ -227,15 +318,166 @@ func (r *Router) handleUpdateIssueTicket(w http.ResponseWriter, req *http.Reques
 		body.Labels,
 	)
 	if err != nil {
+		if strings.Contains(err.Error(), "approved by the reviewer") || strings.Contains(err.Error(), "closed sprint") || strings.Contains(err.Error(), "sprint not found") {
+			jsonError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		jsonError(w, http.StatusInternalServerError, "Failed to update ticket")
 		return
+	}
+	if updated == nil && reviewerUpdated != nil {
+		updated = reviewerUpdated
+	}
+
+	// Track task history in the comment section
+	var historyParts []string
+	if issue.StatusColumn != updated.StatusColumn {
+		historyParts = append(historyParts, fmt.Sprintf("moved task from %s to %s", formatStatusColumnLabel(issue.StatusColumn), formatStatusColumnLabel(updated.StatusColumn)))
+	}
+	oldSprintID := int64(0)
+	if issue.SprintID != nil {
+		oldSprintID = *issue.SprintID
+	}
+	newSprintID := int64(0)
+	if updated.SprintID != nil {
+		newSprintID = *updated.SprintID
+	}
+	if oldSprintID != newSprintID {
+		if newSprintID == 0 {
+			historyParts = append(historyParts, "moved task back to Backlog")
+		} else {
+			historyParts = append(historyParts, fmt.Sprintf("assigned task to Sprint #%d", newSprintID))
+		}
+	}
+	if reviewerHistoryMsg != "" {
+		historyParts = append(historyParts, reviewerHistoryMsg)
+	}
+	if issue.Priority != updated.Priority {
+		historyParts = append(historyParts, fmt.Sprintf("changed priority from %s to %s", issue.Priority, updated.Priority))
+	}
+	if issue.StoryPoints != updated.StoryPoints {
+		historyParts = append(historyParts, fmt.Sprintf("changed story points from %d to %d", issue.StoryPoints, updated.StoryPoints))
+	}
+	if issue.IssueType != updated.IssueType {
+		historyParts = append(historyParts, fmt.Sprintf("changed type from %s to %s", issue.IssueType, updated.IssueType))
+	}
+	if issue.DueDate != updated.DueDate {
+		if updated.DueDate == "" {
+			historyParts = append(historyParts, "cleared due date")
+		} else {
+			historyParts = append(historyParts, fmt.Sprintf("set due date to %s", updated.DueDate))
+		}
+	}
+	if len(historyParts) > 0 {
+		_, _ = database.AddComment(issue.ID, user.ID, "history", strings.Join(historyParts, "; "))
 	}
 
 	database.CreateActivity(user.ID, user.Username, &repo.ID, owner+"/"+repoName, "ticket_update", fmt.Sprintf("#%d (%s/%s/%dpts)", index, updated.StatusColumn, updated.Priority, updated.StoryPoints))
 	jsonResponse(w, http.StatusOK, updated)
 }
 
+func (r *Router) handleReviewIssueTicket(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	index, _ := strconv.ParseInt(req.PathValue("index"), 10, 64)
+
+	repo, err := database.GetRepositoryByName(owner, repoName)
+	if err != nil || repo == nil {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+	if !database.CanUserAccessRepo(user, repo, false) {
+		jsonError(w, http.StatusForbidden, "Repository access required")
+		return
+	}
+	if repo.IsArchived {
+		jsonError(w, http.StatusBadRequest, "Repository is archived and read-only")
+		return
+	}
+
+	issue, err := database.GetIssueByIndex(repo.ID, index)
+	if err != nil || issue == nil {
+		jsonError(w, http.StatusNotFound, "Issue not found")
+		return
+	}
+	if issue.ReviewerID == nil {
+		jsonError(w, http.StatusBadRequest, "No reviewer is assigned to this task")
+		return
+	}
+	if user.ID != *issue.ReviewerID {
+		jsonError(w, http.StatusForbidden, fmt.Sprintf("Only the assigned reviewer (@%s) can review this task", issue.ReviewerName))
+		return
+	}
+
+	var body struct {
+		Action       string `json:"action"`        // "approve" or "request_changes"
+		TargetColumn string `json:"target_column"` // "in_progress", "todo", or "backlog"
+		Comment      string `json:"comment"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+
+	action := strings.ToLower(strings.TrimSpace(body.Action))
+	note := strings.TrimSpace(body.Comment)
+
+	switch action {
+	case "approve":
+		updated, err := database.ApproveIssueReview(issue.ID, user.ID)
+		if err != nil {
+			jsonError(w, http.StatusInternalServerError, "Failed to approve review")
+			return
+		}
+		msg := "approved the review"
+		if note != "" {
+			msg = fmt.Sprintf("approved the review: %s", note)
+		}
+		_, _ = database.AddComment(issue.ID, user.ID, "review", msg)
+		database.CreateActivity(user.ID, user.Username, &repo.ID, owner+"/"+repoName, "ticket_review_approve", fmt.Sprintf("#%d", index))
+		jsonResponse(w, http.StatusOK, updated)
+	case "request_changes":
+		target := strings.ToLower(strings.TrimSpace(body.TargetColumn))
+		if target == "" {
+			target = "in_progress"
+		}
+		clearSprint := false
+		col := "in_progress"
+		targetLabel := "In Progress"
+		if target == "backlog" {
+			clearSprint = true
+			col = "todo"
+			targetLabel = "Backlog"
+		} else if target == "todo" {
+			col = "todo"
+			targetLabel = "To Do"
+		}
+		updated, err := database.UpdateIssueTicketMeta(issue.ID, nil, nil, nil, nil, clearSprint, &col, nil, nil)
+		if err != nil {
+			jsonError(w, http.StatusInternalServerError, "Failed to send task back")
+			return
+		}
+		msg := fmt.Sprintf("requested changes and moved task to %s", targetLabel)
+		if note != "" {
+			msg = fmt.Sprintf("requested changes and moved task to %s: %s", targetLabel, note)
+		}
+		_, _ = database.AddComment(issue.ID, user.ID, "review", msg)
+		database.CreateActivity(user.ID, user.Username, &repo.ID, owner+"/"+repoName, "ticket_review_changes", fmt.Sprintf("#%d -> %s", index, targetLabel))
+		jsonResponse(w, http.StatusOK, updated)
+	default:
+		jsonError(w, http.StatusBadRequest, "Invalid review action (use 'approve' or 'request_changes')")
+	}
+}
+
 func (r *Router) handleGetSprintReport(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	owner := req.PathValue("owner")
 	repoName := req.PathValue("repo")
@@ -260,6 +502,9 @@ func (r *Router) handleGetSprintReport(w http.ResponseWriter, req *http.Request)
 }
 
 func (r *Router) handleExportSprintReport(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	owner := req.PathValue("owner")
 	repoName := req.PathValue("repo")
@@ -367,6 +612,9 @@ func canAccessOrgSprints(user *database.User, org *database.Organization, write 
 }
 
 func (r *Router) handleListOrgSprints(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	orgName := req.PathValue("org")
 	org, err := database.GetOrgByName(orgName)
@@ -421,6 +669,9 @@ func (r *Router) handleListOrgSprints(w http.ResponseWriter, req *http.Request) 
 }
 
 func (r *Router) handleCreateOrgSprint(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	if user == nil {
 		jsonError(w, http.StatusUnauthorized, "Unauthorized")
@@ -464,6 +715,9 @@ func (r *Router) handleCreateOrgSprint(w http.ResponseWriter, req *http.Request)
 }
 
 func (r *Router) handleStartOrgSprint(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	if user == nil {
 		jsonError(w, http.StatusUnauthorized, "Unauthorized")
@@ -483,6 +737,10 @@ func (r *Router) handleStartOrgSprint(w http.ResponseWriter, req *http.Request) 
 	existing, err := database.GetOrgSprintByID(org.ID, sprintID)
 	if err != nil || existing == nil {
 		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+	if existing.Status == "completed" {
+		jsonError(w, http.StatusBadRequest, "Closed sprint cannot be reopened")
 		return
 	}
 
@@ -496,6 +754,9 @@ func (r *Router) handleStartOrgSprint(w http.ResponseWriter, req *http.Request) 
 }
 
 func (r *Router) handleCompleteOrgSprint(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	if user == nil {
 		jsonError(w, http.StatusUnauthorized, "Unauthorized")
@@ -515,6 +776,10 @@ func (r *Router) handleCompleteOrgSprint(w http.ResponseWriter, req *http.Reques
 	existing, err := database.GetOrgSprintByID(org.ID, sprintID)
 	if err != nil || existing == nil {
 		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+	if existing.Status == "completed" {
+		jsonError(w, http.StatusBadRequest, "Closed sprint cannot be reopened")
 		return
 	}
 
@@ -533,6 +798,9 @@ func (r *Router) handleCompleteOrgSprint(w http.ResponseWriter, req *http.Reques
 }
 
 func (r *Router) handleGetOrgSprintReport(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	orgName := req.PathValue("org")
 	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
 	org, err := database.GetOrgByName(orgName)
@@ -550,6 +818,9 @@ func (r *Router) handleGetOrgSprintReport(w http.ResponseWriter, req *http.Reque
 }
 
 func (r *Router) handleExportOrgSprintReport(w http.ResponseWriter, req *http.Request) {
+	if !r.requireSprintsEnabled(w) {
+		return
+	}
 	orgName := req.PathValue("org")
 	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
 	format := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("format")))

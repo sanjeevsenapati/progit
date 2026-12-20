@@ -125,6 +125,7 @@ export const AdminDashboard: React.FC = () => {
   const [cfgEnablePages, setCfgEnablePages] = useState(true);
   const [cfgEnableForms, setCfgEnableForms] = useState(true);
   const [cfgEnableStudio, setCfgEnableStudio] = useState(true);
+  const [cfgEnableSprints, setCfgEnableSprints] = useState(true);
   const [cfgEnableLandingPage, setCfgEnableLandingPage] = useState(true);
   const [cfgLoading, setCfgLoading] = useState(false);
 
@@ -545,6 +546,7 @@ export const AdminDashboard: React.FC = () => {
       setCfgEnablePages(stats.enable_pages !== false);
       setCfgEnableForms(stats.enable_forms !== false);
       setCfgEnableStudio(stats.enable_studio !== false);
+      setCfgEnableSprints(stats.enable_sprints !== false);
       setCfgEnableLandingPage(stats.enable_landing_page !== false);
     }
     setShowEditConfigModal(true);
@@ -567,6 +569,7 @@ export const AdminDashboard: React.FC = () => {
         enable_pages: cfgEnablePages,
         enable_forms: cfgEnableForms,
         enable_studio: cfgEnableStudio,
+        enable_sprints: cfgEnableSprints,
         enable_landing_page: cfgEnableLandingPage,
       });
       setShowEditConfigModal(false);
@@ -2150,6 +2153,12 @@ export const AdminDashboard: React.FC = () => {
               </span>
             </div>
             <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-hover flex justify-between">
+              <span className="text-gray-500">Sprints &amp; Project Management:</span>
+              <span className={`font-bold ${stats.enable_sprints !== false ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                {stats.enable_sprints !== false ? 'Enabled' : 'Disabled'}
+              </span>
+            </div>
+            <div className="p-3 rounded-lg bg-gray-50 dark:bg-dark-hover flex justify-between">
               <span className="text-gray-500">Default Landing Page (at /):</span>
               <span className={`font-bold ${stats.enable_landing_page !== false ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
                 {stats.enable_landing_page !== false ? 'Enabled' : 'Disabled (Shows Login)'}
@@ -2481,6 +2490,17 @@ export const AdminDashboard: React.FC = () => {
                     checked={cfgEnableStudio}
                     onChange={setCfgEnableStudio}
                     ariaLabel="Enable Docs & Decks Studio"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
+                  <span className="text-xs">
+                    <span className="block font-bold text-gray-900 dark:text-white">Sprints &amp; Project Management</span>
+                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Org sprint boards, backlog &amp; reports</span>
+                  </span>
+                  <ToggleSwitch
+                    checked={cfgEnableSprints}
+                    onChange={setCfgEnableSprints}
+                    ariaLabel="Enable Sprints & Project Management"
                   />
                 </label>
                 <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">

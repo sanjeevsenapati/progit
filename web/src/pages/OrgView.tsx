@@ -31,7 +31,7 @@ interface OrgViewProps {
 }
 
 export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
-  const { registryEnabled, artifactoryEnabled } = usePlatformFeatures();
+  const { registryEnabled, artifactoryEnabled, sprintsEnabled } = usePlatformFeatures();
   const showPackagesTab = registryEnabled || artifactoryEnabled;
   const packagesTabLabel = !registryEnabled && artifactoryEnabled ? 'Artifactory' : 'Packages';
   const [org, setOrg] = useState<Organization | null>(null);
@@ -286,17 +286,19 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
               </span>
             </button>
 
-            <button
-              onClick={() => setActiveTab('sprints')}
-              className={`flex items-center space-x-1.5 py-2 px-3 rounded-lg transition-colors cursor-pointer ${
-                activeTab === 'sprints'
-                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 font-bold'
-                  : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover'
-              }`}
-            >
-              <Kanban className="w-4 h-4" />
-              <span>Sprints &amp; Projects</span>
-            </button>
+            {sprintsEnabled && (
+              <button
+                onClick={() => setActiveTab('sprints')}
+                className={`flex items-center space-x-1.5 py-2 px-3 rounded-lg transition-colors cursor-pointer ${
+                  activeTab === 'sprints'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 font-bold'
+                    : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover'
+                }`}
+              >
+                <Kanban className="w-4 h-4" />
+                <span>Sprints &amp; Projects</span>
+              </button>
+            )}
 
             {showPackagesTab && (
               <button
@@ -586,7 +588,7 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
         )}
 
         {/* Sprints & Projects Tab */}
-        {activeTab === 'sprints' && (
+        {activeTab === 'sprints' && sprintsEnabled && (
           <SprintsPage org={orgName} embedded />
         )}
 

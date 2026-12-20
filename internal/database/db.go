@@ -897,6 +897,10 @@ func runMigrations(db *sql.DB) error {
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN status_column TEXT NOT NULL DEFAULT 'todo'`)
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN due_date TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN labels TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN reviewer_id INTEGER REFERENCES users(id) ON DELETE SET NULL`)
+	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN review_approved INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN review_approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL`)
+	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN review_approved_at DATETIME`)
 
 	_, _ = db.Exec(`
 		CREATE TABLE IF NOT EXISTS pull_reviews (
@@ -2342,6 +2346,11 @@ func GetIssueByID(id int64) (*Issue, error) {
 	iss := &Issue{}
 	var assigneeID *int64
 	var assigneeName, assigneeAvatar string
+	var reviewerID *int64
+	var reviewerName, reviewerAvatar string
+	var reviewApproved int
+	var reviewApprovedBy string
+	var reviewApprovedAt *time.Time
 	err := DB.QueryRow(`
 		SELECT i.id, i.repo_id, u.username, r.name, i.index_number, i.poster_id, pu.username, pu.avatar_url,
 		       i.title, i.content, i.is_pull, i.is_closed, i.closed_at,
@@ -2349,23 +2358,35 @@ func GetIssueByID(id int64) (*Issue, error) {
 		       i.created_at, i.updated_at,
 		       i.assignee_id, COALESCE(au.username, ''), COALESCE(au.avatar_url, ''),
 		       COALESCE(i.issue_type, 'task'), COALESCE(i.priority, 'medium'), COALESCE(i.story_points, 0),
-		       i.sprint_id, COALESCE(i.status_column, 'todo'), COALESCE(i.due_date, ''), COALESCE(i.labels, '')
+		       i.sprint_id, COALESCE(i.status_column, 'todo'), COALESCE(i.due_date, ''), COALESCE(i.labels, ''),
+		       i.reviewer_id, COALESCE(ru.username, ''), COALESCE(ru.avatar_url, ''),
+		       COALESCE(i.review_approved, 0), COALESCE(rbu.username, ''), i.review_approved_at
 		FROM issues i
 		JOIN repositories r ON r.id = i.repo_id
 		JOIN users u ON u.id = r.owner_id
 		JOIN users pu ON pu.id = i.poster_id
 		LEFT JOIN users au ON au.id = i.assignee_id
+		LEFT JOIN users ru ON ru.id = i.reviewer_id
+		LEFT JOIN users rbu ON rbu.id = i.review_approved_by
 		WHERE i.id = ?
 	`, id).Scan(&iss.ID, &iss.RepoID, &iss.RepoOwner, &iss.RepoName, &iss.IndexNumber, &iss.PosterID, &iss.PosterName, &iss.PosterAvatar,
 		&iss.Title, &iss.Content, &iss.IsPull, &iss.IsClosed, &iss.ClosedAt, &iss.NumComments, &iss.CreatedAt, &iss.UpdatedAt,
 		&assigneeID, &assigneeName, &assigneeAvatar,
-		&iss.IssueType, &iss.Priority, &iss.StoryPoints, &iss.SprintID, &iss.StatusColumn, &iss.DueDate, &iss.Labels)
+		&iss.IssueType, &iss.Priority, &iss.StoryPoints, &iss.SprintID, &iss.StatusColumn, &iss.DueDate, &iss.Labels,
+		&reviewerID, &reviewerName, &reviewerAvatar,
+		&reviewApproved, &reviewApprovedBy, &reviewApprovedAt)
 	if err != nil {
 		return nil, err
 	}
 	iss.AssigneeID = assigneeID
 	iss.AssigneeName = assigneeName
 	iss.AssigneeAvatar = assigneeAvatar
+	iss.ReviewerID = reviewerID
+	iss.ReviewerName = reviewerName
+	iss.ReviewerAvatar = reviewerAvatar
+	iss.ReviewApproved = reviewApproved != 0
+	iss.ReviewApprovedBy = reviewApprovedBy
+	iss.ReviewApprovedAt = reviewApprovedAt
 	return iss, nil
 }
 
@@ -2390,12 +2411,16 @@ func ListIssuesFiltered(repoID int64, isPull bool, state string, assigneeUsernam
 		       i.created_at, i.updated_at,
 		       i.assignee_id, COALESCE(au.username, ''), COALESCE(au.avatar_url, ''),
 		       COALESCE(i.issue_type, 'task'), COALESCE(i.priority, 'medium'), COALESCE(i.story_points, 0),
-		       i.sprint_id, COALESCE(i.status_column, 'todo'), COALESCE(i.due_date, ''), COALESCE(i.labels, '')
+		       i.sprint_id, COALESCE(i.status_column, 'todo'), COALESCE(i.due_date, ''), COALESCE(i.labels, ''),
+		       i.reviewer_id, COALESCE(ru.username, ''), COALESCE(ru.avatar_url, ''),
+		       COALESCE(i.review_approved, 0), COALESCE(rbu.username, ''), i.review_approved_at
 		FROM issues i
 		JOIN repositories r ON r.id = i.repo_id
 		JOIN users u ON u.id = r.owner_id
 		JOIN users pu ON pu.id = i.poster_id
 		LEFT JOIN users au ON au.id = i.assignee_id
+		LEFT JOIN users ru ON ru.id = i.reviewer_id
+		LEFT JOIN users rbu ON rbu.id = i.review_approved_by
 		WHERE i.repo_id = ? AND i.is_pull = ?
 	`
 	args := []any{repoID, isPull}
@@ -2421,15 +2446,28 @@ func ListIssuesFiltered(repoID int64, isPull bool, state string, assigneeUsernam
 		iss := &Issue{}
 		var assigneeID *int64
 		var assigneeName, assigneeAvatar string
+		var reviewerID *int64
+		var reviewerName, reviewerAvatar string
+		var reviewApproved int
+		var reviewApprovedBy string
+		var reviewApprovedAt *time.Time
 		if err := rows.Scan(&iss.ID, &iss.RepoID, &iss.RepoOwner, &iss.RepoName, &iss.IndexNumber, &iss.PosterID, &iss.PosterName, &iss.PosterAvatar,
 			&iss.Title, &iss.Content, &iss.IsPull, &iss.IsClosed, &iss.ClosedAt, &iss.NumComments, &iss.CreatedAt, &iss.UpdatedAt,
 			&assigneeID, &assigneeName, &assigneeAvatar,
-			&iss.IssueType, &iss.Priority, &iss.StoryPoints, &iss.SprintID, &iss.StatusColumn, &iss.DueDate, &iss.Labels); err != nil {
+			&iss.IssueType, &iss.Priority, &iss.StoryPoints, &iss.SprintID, &iss.StatusColumn, &iss.DueDate, &iss.Labels,
+			&reviewerID, &reviewerName, &reviewerAvatar,
+			&reviewApproved, &reviewApprovedBy, &reviewApprovedAt); err != nil {
 			return nil, err
 		}
 		iss.AssigneeID = assigneeID
 		iss.AssigneeName = assigneeName
 		iss.AssigneeAvatar = assigneeAvatar
+		iss.ReviewerID = reviewerID
+		iss.ReviewerName = reviewerName
+		iss.ReviewerAvatar = reviewerAvatar
+		iss.ReviewApproved = reviewApproved != 0
+		iss.ReviewApprovedBy = reviewApprovedBy
+		iss.ReviewApprovedAt = reviewApprovedAt
 		list = append(list, iss)
 	}
 	return list, rows.Err()

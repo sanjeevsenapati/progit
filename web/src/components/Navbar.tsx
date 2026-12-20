@@ -384,7 +384,7 @@ export const Navbar: React.FC = () => {
                         )}
                       </div>
                     )}
-                    {user && (
+                    {user && features.sprintsEnabled && (
                       <a href="/sprints" aria-current={isSprints ? 'page' : undefined} className={linkCls(isSprints)}>
                         <Kanban className={iconCls(isSprints)} />
                         <span>Sprints</span>

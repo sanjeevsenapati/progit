@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Building2, Kanban, Plus } from 'lucide-react';
 import { api, Organization, User } from '../lib/api';
+import { usePlatformFeatures } from '../lib/useFeatures';
 import { ThemedSelect } from '../components/ThemedSelect';
 import { SprintsPage } from './SprintsPage';
 
@@ -11,6 +12,7 @@ interface SprintsHubPageProps {
 }
 
 export const SprintsHubPage: React.FC<SprintsHubPageProps> = ({ currentUser, initialOrg = '', onNavigate }) => {
+  const { loaded: featuresLoaded, sprintsEnabled } = usePlatformFeatures();
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [selectedOrg, setSelectedOrg] = useState<string>(initialOrg);
   const [loading, setLoading] = useState(true);
@@ -41,6 +43,18 @@ export const SprintsHubPage: React.FC<SprintsHubPageProps> = ({ currentUser, ini
       cancelled = true;
     };
   }, [currentUser, initialOrg]);
+
+  if (featuresLoaded && !sprintsEnabled) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-16 text-center space-y-3">
+        <Kanban className="w-12 h-12 mx-auto text-gray-300 dark:text-gray-600" />
+        <h1 className="text-xl font-bold text-gray-900 dark:text-white">Sprints &amp; Project Management is Disabled</h1>
+        <p className="text-xs text-gray-500 dark:text-dark-muted">
+          An administrator has disabled Sprints &amp; Project Management in Admin Configuration.
+        </p>
+      </div>
+    );
+  }
 
   if (!currentUser) {
     return (
@@ -78,9 +92,9 @@ export const SprintsHubPage: React.FC<SprintsHubPageProps> = ({ currentUser, ini
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
           {orgs.length > 0 && (
-            <div className="min-w-[240px] max-w-full shrink-0">
+            <div className="w-full sm:w-auto sm:min-w-[240px] max-w-full shrink-0">
               <ThemedSelect
                 value={selectedOrg}
                 onChange={(val) => {

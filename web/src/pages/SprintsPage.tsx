@@ -7,15 +7,23 @@ import {
   Clock,
   Download,
   Flag,
+  GripVertical,
   Kanban,
   Layers,
   ListTodo,
+  Lock,
+  MessageSquare,
   Play,
   Plus,
+  Search,
+  Send,
+  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
-import { api, Issue, Repository, Sprint, SprintReport } from '../lib/api';
+import { api, Comment, Issue, Repository, Sprint, SprintReport, User } from '../lib/api';
+import { useAuth } from '../lib/theme';
 import { RepoNav } from '../components/RepoNav';
 import { ThemedSelect } from '../components/ThemedSelect';
 
@@ -49,6 +57,7 @@ const PRIO_BADGE: Record<string, string> = {
 };
 
 export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repoName = '', org = '', embedded = false }) => {
+  const { user } = useAuth();
   const isOrgMode = Boolean(org);
   const [repoData, setRepoData] = useState<Repository | null>(() =>
     !isOrgMode && owner && repoName ? api.getCachedRepo(owner, repoName)?.repository || null : null
@@ -61,18 +70,44 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [tab, setTab] = useState<'board' | 'backlog' | 'reports'>('board');
+  const [tab, setTab] = useState<'board' | 'backlog' | 'sprints' | 'reports'>('board');
   const [selectedSprintId, setSelectedSprintId] = useState<number | null>(null);
   const [report, setReport] = useState<SprintReport | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [studioNotice, setStudioNotice] = useState('');
+
+  // Sprint Settings (cadence / duration)
+  const cadenceStorageKey = `progit_sprint_cadence_${isOrgMode ? `org_${org}` : `repo_${owner}_${repoName}`}`;
+  const [showSprintSettings, setShowSprintSettings] = useState(false);
+  const [sprintCadence, setSprintCadence] = useState<'7' | '14' | '15' | '30' | 'custom'>(() => {
+    const saved = typeof window !== 'undefined' ? window.localStorage.getItem(cadenceStorageKey) : null;
+    return saved === '7' || saved === '14' || saved === '15' || saved === '30' || saved === 'custom' ? saved : '14';
+  });
+
+  const computeEndDate = (startIso: string, cadence: string, fallback: string) => {
+    if (cadence === 'custom') return fallback;
+    const days = Number(cadence);
+    if (!days || !startIso) return fallback;
+    const base = new Date(`${startIso}T00:00:00Z`);
+    if (Number.isNaN(base.getTime())) return fallback;
+    base.setUTCDate(base.getUTCDate() + Math.max(1, days - 1));
+    return base.toISOString().slice(0, 10);
+  };
+
+  // Drag & Drop + Search state
+  const [draggedIssue, setDraggedIssue] = useState<Issue | null>(null);
+  const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
+  const [dragOverSprintId, setDragOverSprintId] = useState<number | null>(null);
+  const [dragOverBacklog, setDragOverBacklog] = useState(false);
+  const [backlogSearch, setBacklogSearch] = useState('');
 
   // Create Sprint Modal
   const [showSprintModal, setShowSprintModal] = useState(false);
   const [sprintName, setSprintName] = useState('');
   const [sprintGoal, setSprintGoal] = useState('');
   const [sprintStart, setSprintStart] = useState(() => new Date().toISOString().slice(0, 10));
-  const [sprintEnd, setSprintEnd] = useState(() => new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
+  const [sprintEnd, setSprintEnd] = useState(() => computeEndDate(new Date().toISOString().slice(0, 10), sprintCadence, new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)));
+  const [modalCadence, setModalCadence] = useState<'7' | '14' | '15' | '30' | 'custom'>(sprintCadence);
 
   // Quick New Ticket Modal
   const [showTicketModal, setShowTicketModal] = useState(false);
@@ -88,6 +123,14 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
   // Complete Sprint Modal
   const [showCompleteModal, setShowCompleteModal] = useState(false);
   const [rolloverId, setRolloverId] = useState<string>('0');
+
+  // Task Review & History Modal
+  const [selectedTicket, setSelectedTicket] = useState<Issue | null>(null);
+  const [ticketComments, setTicketComments] = useState<Comment[]>([]);
+  const [ticketCommentsLoading, setTicketCommentsLoading] = useState(false);
+  const [ticketNewComment, setTicketNewComment] = useState('');
+  const [eligibleReviewers, setEligibleReviewers] = useState<User[]>([]);
+  const [reviewActionBusy, setReviewActionBusy] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -219,8 +262,116 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
     try {
       const updated = await api.updateIssueTicket(targetOwner, targetRepo, iss.index_number, { status_column: col });
       setIssues((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      if (selectedTicket && selectedTicket.id === updated.id) {
+        setSelectedTicket(updated);
+        const cList = await api.listComments(targetOwner, targetRepo, updated.index_number);
+        setTicketComments(cList || []);
+      }
     } catch (err: any) {
       setError(err?.message || 'Failed to update ticket status');
+    }
+  };
+
+  const handleMoveToBacklog = async (iss: Issue) => {
+    const targetOwner = iss.repo_owner || (isOrgMode ? org : owner);
+    const targetRepo = iss.repo_name || repoName;
+    try {
+      const updated = await api.updateIssueTicket(targetOwner, targetRepo, iss.index_number, {
+        clear_sprint: true,
+        status_column: 'todo',
+      });
+      setIssues((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      if (selectedTicket && selectedTicket.id === updated.id) {
+        setSelectedTicket(updated);
+        const cList = await api.listComments(targetOwner, targetRepo, updated.index_number);
+        setTicketComments(cList || []);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to move task to backlog');
+    }
+  };
+
+  const openTicketModal = async (iss: Issue) => {
+    const targetOwner = iss.repo_owner || (isOrgMode ? org : owner);
+    const targetRepo = iss.repo_name || repoName;
+    setSelectedTicket(iss);
+    setTicketCommentsLoading(true);
+    setTicketNewComment('');
+    try {
+      const [cList, rList] = await Promise.all([
+        api.listComments(targetOwner, targetRepo, iss.index_number),
+        api.listRepoAssignees(targetOwner, targetRepo),
+      ]);
+      setTicketComments(cList || []);
+      setEligibleReviewers(rList || []);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load task history');
+    } finally {
+      setTicketCommentsLoading(false);
+    }
+  };
+
+  const handleAssignReviewer = async (iss: Issue, reviewerUsername: string) => {
+    const targetOwner = iss.repo_owner || (isOrgMode ? org : owner);
+    const targetRepo = iss.repo_name || repoName;
+    setReviewActionBusy(true);
+    try {
+      const updated = await api.updateIssueTicket(targetOwner, targetRepo, iss.index_number, { reviewer: reviewerUsername });
+      setIssues((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      if (selectedTicket && selectedTicket.id === updated.id) {
+        setSelectedTicket(updated);
+        const cList = await api.listComments(targetOwner, targetRepo, updated.index_number);
+        setTicketComments(cList || []);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update reviewer');
+    } finally {
+      setReviewActionBusy(false);
+    }
+  };
+
+  const handleReviewDecision = async (
+    iss: Issue,
+    action: 'approve' | 'request_changes',
+    targetColumn?: 'in_progress' | 'backlog',
+    commentText?: string
+  ) => {
+    const targetOwner = iss.repo_owner || (isOrgMode ? org : owner);
+    const targetRepo = iss.repo_name || repoName;
+    setReviewActionBusy(true);
+    try {
+      const updated = await api.reviewIssueTicket(targetOwner, targetRepo, iss.index_number, {
+        action,
+        target_column: targetColumn,
+        comment: commentText,
+      });
+      setIssues((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      if (selectedTicket && selectedTicket.id === updated.id) {
+        setSelectedTicket(updated);
+        const cList = await api.listComments(targetOwner, targetRepo, updated.index_number);
+        setTicketComments(cList || []);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to submit review');
+    } finally {
+      setReviewActionBusy(false);
+    }
+  };
+
+  const handlePostTicketComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTicket || !ticketNewComment.trim()) return;
+    const targetOwner = selectedTicket.repo_owner || (isOrgMode ? org : owner);
+    const targetRepo = selectedTicket.repo_name || repoName;
+    setReviewActionBusy(true);
+    try {
+      const created = await api.addComment(targetOwner, targetRepo, selectedTicket.index_number, ticketNewComment.trim());
+      setTicketComments((prev) => [...prev, created]);
+      setTicketNewComment('');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to post comment');
+    } finally {
+      setReviewActionBusy(false);
     }
   };
 
@@ -257,7 +408,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
         issue_type: tType,
         priority: tPriority,
         story_points: Number(tPoints) || 0,
-        sprint_id: Number(tSprintId) > 0 ? Number(tSprintId) : activeSprint?.id,
+        sprint_id: Number(tSprintId) > 0 ? Number(tSprintId) : (activeSprint && activeSprint.status !== 'completed' ? activeSprint.id : undefined),
         due_date: tDueDate,
       });
       setIssues((prev) => [created, ...prev]);
@@ -319,17 +470,31 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
             {canWrite && (
               <>
                 <button
+                  onClick={() => setShowSprintSettings(true)}
+                  className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover"
+                  title="Sprint Settings (duration & cadence)"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-gray-500" />
+                  <span className="hidden sm:inline">Sprint Settings</span>
+                </button>
+                <button
                   onClick={() => {
-                    setTSprintId(activeSprint ? String(activeSprint.id) : '');
+                    setTSprintId(activeSprint && activeSprint.status !== 'completed' ? String(activeSprint.id) : '');
                     setShowTicketModal(true);
                   }}
-                  className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50"
+                  className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover"
                 >
                   <Plus className="w-3.5 h-3.5 text-emerald-500" />
                   <span>New Ticket</span>
                 </button>
                 <button
-                  onClick={() => setShowSprintModal(true)}
+                  onClick={() => {
+                    const today = new Date().toISOString().slice(0, 10);
+                    setModalCadence(sprintCadence);
+                    setSprintStart(today);
+                    setSprintEnd(computeEndDate(today, sprintCadence, sprintEnd));
+                    setShowSprintModal(true);
+                  }}
                   className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -341,11 +506,12 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
         </div>
 
         {/* Sub-Navigation & Sprint Picker */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-1 text-xs font-semibold">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+          <div className="flex overflow-x-auto max-w-full rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-1 text-xs font-semibold">
             {[
               { id: 'board', label: 'Sprint Board', icon: Kanban },
               { id: 'backlog', label: `Backlog (${backlogIssues.length})`, icon: ListTodo },
+              { id: 'sprints', label: `Sprints (${sprints.length})`, icon: Layers },
               { id: 'reports', label: 'Reports & Charts', icon: BarChart3 },
             ].map((t) => {
               const Icon = t.icon;
@@ -353,7 +519,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                 <button
                   key={t.id}
                   onClick={() => setTab(t.id as any)}
-                  className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg transition-colors ${
+                  className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-colors ${
                     tab === t.id
                       ? 'bg-emerald-600 text-white'
                       : 'text-gray-600 dark:text-dark-muted hover:text-gray-900 dark:hover:text-white'
@@ -366,9 +532,9 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             {isOrgMode && orgRepos.length > 0 && (
-              <div className="w-44">
+              <div className="w-full sm:w-44">
                 <ThemedSelect
                   value={repoFilter}
                   onChange={setRepoFilter}
@@ -381,7 +547,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
             )}
             {sprints.length > 0 && (
               <>
-                <div className="w-56">
+                <div className="w-full sm:w-56">
                   <ThemedSelect
                     value={selectedSprintId ? String(selectedSprintId) : ''}
                     onChange={(v) => setSelectedSprintId(Number(v))}
@@ -494,7 +660,34 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                       return (
                         <div
                           key={col.id}
-                          className="rounded-xl border border-gray-200 dark:border-dark-border bg-gray-100/60 dark:bg-dark-surface/60 p-3 space-y-3 min-h-[340px]"
+                          onDragOver={(e) => {
+                            if (!canWrite || activeSprint.status === 'completed') return;
+                            e.preventDefault();
+                            setDragOverColumn(col.id);
+                          }}
+                          onDragLeave={() => setDragOverColumn((prev) => (prev === col.id ? null : prev))}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            setDragOverColumn(null);
+                            if (!canWrite || activeSprint.status === 'completed' || !draggedIssue) return;
+                            const fromCol = draggedIssue.is_closed ? 'done' : (draggedIssue.status_column || 'todo');
+                            if (fromCol === col.id) {
+                              setDraggedIssue(null);
+                              return;
+                            }
+                            if (fromCol === 'in_review' && col.id === 'done' && !draggedIssue.review_approved) {
+                              setError('Task in review cannot move to Done until approved by the reviewer');
+                              setDraggedIssue(null);
+                              return;
+                            }
+                            handleMoveStatus(draggedIssue, col.id);
+                            setDraggedIssue(null);
+                          }}
+                          className={`rounded-xl border p-3 space-y-3 min-h-[340px] transition-colors ${
+                            dragOverColumn === col.id
+                              ? 'border-emerald-500 bg-emerald-500/5 ring-2 ring-emerald-500/30'
+                              : 'border-gray-200 dark:border-dark-border bg-gray-100/60 dark:bg-dark-surface/60'
+                          }`}
                         >
                           <div className="flex items-center justify-between px-1">
                             <div className="flex items-center space-x-2">
@@ -516,7 +709,15 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                               return (
                                 <div
                                   key={iss.id}
-                                  className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-3 space-y-2 shadow-2xs"
+                                  draggable={canWrite && activeSprint.status !== 'completed'}
+                                  onDragStart={() => setDraggedIssue(iss)}
+                                  onDragEnd={() => {
+                                    setDraggedIssue(null);
+                                    setDragOverColumn(null);
+                                  }}
+                                  className={`rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-3 space-y-2 shadow-2xs ${
+                                    canWrite && activeSprint.status !== 'completed' ? 'cursor-grab active:cursor-grabbing' : ''
+                                  }`}
                                 >
                                   <div className="flex items-center justify-between gap-1">
                                     <div className="flex items-center space-x-1 min-w-0">
@@ -550,17 +751,74 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                                     {iss.due_date && <span className="font-mono">{iss.due_date}</span>}
                                   </div>
 
+                                  {(col.id === 'in_review' || iss.reviewer_name) && (
+                                    <div className="flex items-center justify-between gap-1 text-[10px]">
+                                      <span className="inline-flex items-center space-x-1 text-gray-500 dark:text-dark-muted truncate">
+                                        <ShieldCheck className="w-3 h-3 text-amber-500 shrink-0" />
+                                        <span>{iss.reviewer_name ? `Rev: @${iss.reviewer_name}` : 'No reviewer'}</span>
+                                      </span>
+                                      {iss.review_approved ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold shrink-0">
+                                          Approved
+                                        </span>
+                                      ) : col.id === 'in_review' ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold shrink-0">
+                                          Needs Approval
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  )}
+
+                                  <div className="flex items-center justify-between pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => openTicketModal(iss)}
+                                      className="inline-flex items-center space-x-1 text-[10px] font-semibold text-gray-500 hover:text-emerald-600 dark:text-dark-muted dark:hover:text-emerald-400"
+                                    >
+                                      <MessageSquare className="w-3 h-3" />
+                                      <span>History &amp; Review ({iss.num_comments || 0})</span>
+                                    </button>
+                                    {canWrite && col.id === 'in_review' && user?.username === iss.reviewer_name && !iss.review_approved && (
+                                      <button
+                                        type="button"
+                                        disabled={reviewActionBusy}
+                                        onClick={() => handleReviewDecision(iss, 'approve')}
+                                        className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold"
+                                      >
+                                        ✓ Approve
+                                      </button>
+                                    )}
+                                  </div>
+
                                   {canWrite && (
                                     <div className="pt-1.5 border-t border-gray-100 dark:border-dark-border/60 flex flex-wrap gap-1">
-                                      {COLUMNS.filter((c) => c.id !== col.id).map((targetCol) => (
+                                      {COLUMNS.filter((c) => c.id !== col.id).map((targetCol) => {
+                                        const lockedDone = col.id === 'in_review' && targetCol.id === 'done' && !iss.review_approved;
+                                        return (
+                                          <button
+                                            key={targetCol.id}
+                                            disabled={lockedDone}
+                                            title={lockedDone ? 'Task in review requires reviewer approval before moving to Done' : undefined}
+                                            onClick={() => handleMoveStatus(iss, targetCol.id)}
+                                            className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                                              lockedDone
+                                                ? 'bg-gray-100 dark:bg-dark-bg/50 text-gray-400 dark:text-dark-muted/50 cursor-not-allowed'
+                                                : 'bg-gray-100 dark:bg-dark-bg hover:bg-emerald-500/10 hover:text-emerald-600 text-gray-600 dark:text-dark-muted'
+                                            }`}
+                                          >
+                                            {lockedDone && <Lock className="w-2.5 h-2.5" />}
+                                            <span>→ {targetCol.label}</span>
+                                          </button>
+                                        );
+                                      })}
+                                      {col.id === 'in_review' && (
                                         <button
-                                          key={targetCol.id}
-                                          onClick={() => handleMoveStatus(iss, targetCol.id)}
-                                          className="px-2 py-0.5 rounded bg-gray-100 dark:bg-dark-bg hover:bg-emerald-500/10 hover:text-emerald-600 text-[10px] font-semibold text-gray-600 dark:text-dark-muted transition-colors"
+                                          onClick={() => handleMoveToBacklog(iss)}
+                                          className="px-2 py-0.5 rounded bg-gray-100 dark:bg-dark-bg hover:bg-amber-500/10 hover:text-amber-600 text-[10px] font-semibold text-gray-600 dark:text-dark-muted transition-colors"
                                         >
-                                          → {targetCol.label}
+                                          → Backlog
                                         </button>
-                                      ))}
+                                      )}
                                     </div>
                                   )}
                                 </div>
@@ -577,12 +835,41 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
 
             {/* TAB 2: BACKLOG & PLANNING */}
             {tab === 'backlog' && (
-              <div className="space-y-6">
-                <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface overflow-hidden">
-                  <div className="px-4 py-3 bg-gray-50 dark:bg-dark-bg/50 border-b border-gray-200 dark:border-dark-border flex items-center justify-between">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                {/* Left: Draggable Unscheduled Backlog */}
+                <div
+                  onDragOver={(e) => {
+                    if (!canWrite) return;
+                    e.preventDefault();
+                    setDragOverBacklog(true);
+                  }}
+                  onDragLeave={() => setDragOverBacklog(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDragOverBacklog(false);
+                    if (canWrite && draggedIssue && draggedIssue.sprint_id) {
+                      handleMoveToBacklog(draggedIssue);
+                    }
+                    setDraggedIssue(null);
+                  }}
+                  className={`lg:col-span-7 rounded-xl border bg-white dark:bg-dark-surface overflow-hidden transition-colors ${
+                    dragOverBacklog ? 'border-amber-500 ring-2 ring-amber-500/30' : 'border-gray-200 dark:border-dark-border'
+                  }`}
+                >
+                  <div className="px-4 py-3 bg-gray-50 dark:bg-dark-bg/50 border-b border-gray-200 dark:border-dark-border flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-gray-600 dark:text-dark-muted">
                       Unscheduled Backlog ({backlogIssues.length} tickets)
                     </span>
+                    <div className="relative w-full sm:w-56">
+                      <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={backlogSearch}
+                        onChange={(e) => setBacklogSearch(e.target.value)}
+                        placeholder="Filter backlog..."
+                        className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
                   </div>
                   {backlogIssues.length === 0 ? (
                     <div className="p-8 text-center text-xs text-gray-400">
@@ -590,17 +877,37 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                     </div>
                   ) : (
                     <div className="divide-y divide-gray-100 dark:divide-dark-border">
-                      {backlogIssues.map((iss) => {
+                      {backlogIssues
+                        .filter((iss) => {
+                          const q = backlogSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return iss.title.toLowerCase().includes(q) || `#${iss.index_number}`.includes(q);
+                        })
+                        .map((iss) => {
                         const issOwner = iss.repo_owner || (isOrgMode ? org : owner);
                         const issRepo = iss.repo_name || repoName;
+                        const openSprints = sprints.filter((s) => s.status !== 'completed');
                         return (
-                          <div key={iss.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
-                            <div className="flex items-center space-x-2.5 min-w-0">
-                              <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase ${TYPE_BADGE[iss.issue_type || 'task'] || TYPE_BADGE.task}`}>
+                          <div
+                            key={iss.id}
+                            draggable={canWrite}
+                            onDragStart={() => setDraggedIssue(iss)}
+                            onDragEnd={() => {
+                              setDraggedIssue(null);
+                              setDragOverSprintId(null);
+                              setDragOverBacklog(false);
+                            }}
+                            className={`p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:bg-gray-50/70 dark:hover:bg-dark-hover/40 transition-colors ${
+                              canWrite ? 'cursor-grab active:cursor-grabbing' : ''
+                            }`}
+                          >
+                            <div className="flex items-center space-x-2 min-w-0">
+                              {canWrite && <GripVertical className="w-3.5 h-3.5 text-gray-300 dark:text-gray-600 shrink-0 hidden sm:block" />}
+                              <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase shrink-0 ${TYPE_BADGE[iss.issue_type || 'task'] || TYPE_BADGE.task}`}>
                                 {iss.issue_type || 'task'}
                               </span>
                               {isOrgMode && issRepo && (
-                                <span className="px-2 py-0.5 rounded bg-gray-100 dark:bg-dark-bg text-[10px] font-mono text-gray-600 dark:text-dark-muted">
+                                <span className="px-2 py-0.5 rounded bg-gray-100 dark:bg-dark-bg text-[10px] font-mono text-gray-600 dark:text-dark-muted shrink-0">
                                   {issRepo}
                                 </span>
                               )}
@@ -611,19 +918,19 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                                 <span className="font-mono text-gray-400 mr-1.5">#{iss.index_number}</span>
                                 {iss.title}
                               </a>
-                              <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-dark-bg text-[10px] font-mono font-bold text-gray-600 dark:text-dark-muted">
+                              <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-dark-bg text-[10px] font-mono font-bold text-gray-600 dark:text-dark-muted shrink-0">
                                 {iss.story_points || 0} pts
                               </span>
                             </div>
 
-                            {canWrite && sprints.length > 0 && (
-                              <div className="w-48">
+                            {canWrite && openSprints.length > 0 && (
+                              <div className="w-full sm:w-44 shrink-0">
                                 <ThemedSelect
                                   value=""
                                   onChange={(v) => handleAssignSprint(iss, v)}
                                   options={[
                                     { value: '', label: 'Move to Sprint...' },
-                                    ...sprints.map((s) => ({ value: String(s.id), label: s.name })),
+                                    ...openSprints.map((s) => ({ value: String(s.id), label: `${s.name} (${s.status})` })),
                                   ]}
                                 />
                               </div>
@@ -634,6 +941,203 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                     </div>
                   )}
                 </div>
+
+                {/* Right: Sprint Drop Zones (Active & Future Sprints only) */}
+                <div className="lg:col-span-5 space-y-3">
+                  <div className="px-1 flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-gray-600 dark:text-dark-muted">
+                      Drag Tickets into Open Sprints
+                    </span>
+                    <span className="text-[11px] text-gray-400">
+                      {sprints.filter((s) => s.status !== 'completed').length} open
+                    </span>
+                  </div>
+
+                  {sprints.filter((s) => s.status !== 'completed').length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-gray-300 dark:border-dark-border p-6 text-center text-xs text-gray-400 space-y-2">
+                      <p>No active or future sprints available.</p>
+                      {canWrite && (
+                        <button
+                          onClick={() => setShowSprintModal(true)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold text-xs"
+                        >
+                          + Create Sprint
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    sprints
+                      .filter((s) => s.status !== 'completed')
+                      .map((s) => {
+                        const sIssues = visibleIssues.filter((i) => i.sprint_id === s.id);
+                        const sPoints = sIssues.reduce((sum, x) => sum + (x.story_points || 0), 0);
+                        const isOver = dragOverSprintId === s.id;
+                        return (
+                          <div
+                            key={s.id}
+                            onDragOver={(e) => {
+                              if (!canWrite) return;
+                              e.preventDefault();
+                              setDragOverSprintId(s.id);
+                            }}
+                            onDragLeave={() => setDragOverSprintId((prev) => (prev === s.id ? null : prev))}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setDragOverSprintId(null);
+                              if (canWrite && draggedIssue && draggedIssue.sprint_id !== s.id) {
+                                handleAssignSprint(draggedIssue, String(s.id));
+                              }
+                              setDraggedIssue(null);
+                            }}
+                            className={`rounded-xl border p-4 space-y-2 transition-all ${
+                              isOver
+                                ? 'border-emerald-500 bg-emerald-500/10 ring-2 ring-emerald-500/30'
+                                : 'border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center space-x-2 min-w-0">
+                                <span className="text-xs font-bold text-gray-900 dark:text-white truncate">{s.name}</span>
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                  s.status === 'active'
+                                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                    : 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                                }`}>
+                                  {s.status === 'planning' ? 'future' : s.status}
+                                </span>
+                              </div>
+                              <button
+                                onClick={() => {
+                                  setSelectedSprintId(s.id);
+                                  setTab('board');
+                                }}
+                                className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline shrink-0"
+                              >
+                                Open Board →
+                              </button>
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-gray-500 dark:text-dark-muted">
+                              <span>{s.start_date} → {s.end_date}</span>
+                              <span className="font-mono font-semibold">{sIssues.length} tickets · {sPoints} pts</span>
+                            </div>
+                          </div>
+                        );
+                      })
+                  )}
+
+                  {sprints.some((s) => s.status === 'completed') && (
+                    <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg/40 p-3 text-[11px] text-gray-500 dark:text-dark-muted flex items-center justify-between">
+                      <span>{sprints.filter((s) => s.status === 'completed').length} closed sprint(s) — locked from backlog assignment</span>
+                      <button onClick={() => setTab('sprints')} className="text-emerald-600 dark:text-emerald-400 font-semibold hover:underline">
+                        View All
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2.5: SPRINTS OVERVIEW (ACTIVE, FUTURE & CLOSED) */}
+            {tab === 'sprints' && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+                  {[
+                    { label: 'Total Sprints', value: sprints.length, tone: 'text-gray-900 dark:text-white' },
+                    { label: 'Active Sprints', value: sprints.filter((s) => s.status === 'active').length, tone: 'text-emerald-600 dark:text-emerald-400' },
+                    { label: 'Future Sprints', value: sprints.filter((s) => s.status === 'planning').length, tone: 'text-sky-600 dark:text-sky-400' },
+                    { label: 'Closed Sprints', value: sprints.filter((s) => s.status === 'completed').length, tone: 'text-gray-500 dark:text-dark-muted' },
+                  ].map((stat) => (
+                    <div key={stat.label} className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">{stat.label}</div>
+                      <div className={`text-2xl font-extrabold mt-1 ${stat.tone}`}>{stat.value}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {[
+                  { title: 'Active Sprints', status: 'active', empty: 'No active sprint running right now.' },
+                  { title: 'Future / Planning Sprints', status: 'planning', empty: 'No future sprints scheduled yet.' },
+                  { title: 'Closed / Completed Sprints', status: 'completed', empty: 'No closed sprints yet.' },
+                ].map((group) => {
+                  const list = sprints.filter((s) => s.status === group.status);
+                  return (
+                    <div key={group.status} className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface overflow-hidden">
+                      <div className="px-4 py-3 bg-gray-50 dark:bg-dark-bg/50 border-b border-gray-200 dark:border-dark-border flex items-center justify-between">
+                        <span className="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-dark-text">
+                          {group.title} ({list.length})
+                        </span>
+                      </div>
+                      {list.length === 0 ? (
+                        <div className="p-6 text-center text-xs text-gray-400">{group.empty}</div>
+                      ) : (
+                        <div className="divide-y divide-gray-100 dark:divide-dark-border">
+                          {list.map((s) => {
+                            const sIssues = visibleIssues.filter((i) => i.sprint_id === s.id);
+                            const doneCount = sIssues.filter((i) => i.is_closed || i.status_column === 'done').length;
+                            return (
+                              <div key={s.id} className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                                <div className="space-y-1 min-w-0">
+                                  <div className="flex items-center space-x-2">
+                                    <span className="text-sm font-bold text-gray-900 dark:text-white truncate">{s.name}</span>
+                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                      s.status === 'active'
+                                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                        : s.status === 'completed'
+                                        ? 'bg-gray-200/70 dark:bg-dark-bg text-gray-600 dark:text-dark-muted'
+                                        : 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                                    }`}>
+                                      {s.status === 'completed' ? 'Closed' : s.status === 'planning' ? 'Future' : 'Active'}
+                                    </span>
+                                  </div>
+                                  {s.goal && <p className="text-xs text-gray-500 dark:text-dark-muted">{s.goal}</p>}
+                                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-400">
+                                    <span className="inline-flex items-center space-x-1">
+                                      <Calendar className="w-3 h-3" />
+                                      <span>{s.start_date} → {s.end_date}</span>
+                                    </span>
+                                    <span>{doneCount}/{sIssues.length} tickets done</span>
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                  {canWrite && s.status === 'planning' && (
+                                    <button
+                                      onClick={() => handleStartSprint(s)}
+                                      className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+                                    >
+                                      <Play className="w-3 h-3" />
+                                      <span>Start Sprint</span>
+                                    </button>
+                                  )}
+                                  {s.status !== 'completed' ? (
+                                    <button
+                                      onClick={() => {
+                                        setSelectedSprintId(s.id);
+                                        setTab('board');
+                                      }}
+                                      className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border hover:bg-gray-50 dark:hover:bg-dark-hover text-xs font-semibold text-gray-700 dark:text-dark-text"
+                                    >
+                                      Open Board
+                                    </button>
+                                  ) : (
+                                    <button
+                                      onClick={() => {
+                                        setSelectedSprintId(s.id);
+                                        setTab('reports');
+                                      }}
+                                      className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border hover:bg-gray-50 dark:hover:bg-dark-hover text-xs font-semibold text-gray-700 dark:text-dark-text"
+                                    >
+                                      View Report
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -834,65 +1338,151 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
 
       {/* Create Sprint Modal */}
       {showSprintModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-2xl">
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-dark-border">
               <h2 className="text-sm font-bold text-gray-900 dark:text-white">Create Sprint</h2>
               <button onClick={() => setShowSprintModal(false)} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
             </div>
-            <form onSubmit={handleCreateSprint} className="p-5 space-y-3">
+            <form onSubmit={handleCreateSprint} className="p-4 sm:p-5 space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold mb-1">Sprint Name *</label>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">Sprint Name *</label>
                 <input
                   type="text"
                   required
                   value={sprintName}
                   onChange={(e) => setSprintName(e.target.value)}
                   placeholder="e.g., Sprint 12 — Core Platform"
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-sm"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Sprint Goal</label>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">Sprint Goal</label>
                 <textarea
                   rows={2}
                   value={sprintGoal}
                   onChange={(e) => setSprintGoal(e.target.value)}
                   placeholder="Deliver cross-repo auth & reporting"
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-sm"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">Sprint Duration</label>
+                <ThemedSelect
+                  value={modalCadence}
+                  onChange={(val) => {
+                    const next = val as '7' | '14' | '15' | '30' | 'custom';
+                    setModalCadence(next);
+                    setSprintEnd(computeEndDate(sprintStart, next, sprintEnd));
+                  }}
+                  options={[
+                    { value: '7', label: '7 Days (1 Week)' },
+                    { value: '14', label: '14 Days (2 Weeks)' },
+                    { value: '15', label: '15 Days (Half-Month)' },
+                    { value: '30', label: '30 Days (Monthly)' },
+                    { value: 'custom', label: 'Custom Dates' },
+                  ]}
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold mb-1">Start Date</label>
-                  <input type="date" value={sprintStart} onChange={(e) => setSprintStart(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs" />
+                  <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">Start Date</label>
+                  <input
+                    type="date"
+                    value={sprintStart}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setSprintStart(nextStart);
+                      setSprintEnd(computeEndDate(nextStart, modalCadence, sprintEnd));
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs"
+                  />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">End Date</label>
-                  <input type="date" value={sprintEnd} onChange={(e) => setSprintEnd(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs" />
+                  <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">End Date</label>
+                  <input
+                    type="date"
+                    value={sprintEnd}
+                    onChange={(e) => {
+                      setModalCadence('custom');
+                      setSprintEnd(e.target.value);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs"
+                  />
                 </div>
               </div>
               <div className="flex justify-end space-x-2 pt-2">
-                <button type="button" onClick={() => setShowSprintModal(false)} className="px-4 py-2 rounded-xl border border-gray-200 dark:border-dark-border text-xs font-semibold">Cancel</button>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold">Create Sprint</button>
+                <button type="button" onClick={() => setShowSprintModal(false)} className="px-4 py-2 rounded-xl border border-gray-200 dark:border-dark-border text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover">Cancel</button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Create Sprint</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
+      {/* Sprint Settings Modal */}
+      {showSprintSettings && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4">
+          <div className="w-full max-w-md rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-dark-border">
+              <div className="flex items-center space-x-2">
+                <SlidersHorizontal className="w-4 h-4 text-emerald-500" />
+                <h2 className="text-sm font-bold text-gray-900 dark:text-white">Sprint Settings</h2>
+              </div>
+              <button onClick={() => setShowSprintSettings(false)} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1.5">
+                  Default Sprint Duration / Cadence
+                </label>
+                <p className="text-[11px] text-gray-500 dark:text-dark-muted mb-2">
+                  Automatically calculates the end date whenever you create a new sprint.
+                </p>
+                <ThemedSelect
+                  value={sprintCadence}
+                  onChange={(val) => {
+                    const next = val as '7' | '14' | '15' | '30' | 'custom';
+                    setSprintCadence(next);
+                    if (typeof window !== 'undefined') {
+                      window.localStorage.setItem(cadenceStorageKey, next);
+                    }
+                  }}
+                  options={[
+                    { value: '7', label: '7 Days (Weekly)' },
+                    { value: '14', label: '14 Days (Bi-Weekly)' },
+                    { value: '15', label: '15 Days (Half-Month)' },
+                    { value: '30', label: '30 Days (Monthly)' },
+                    { value: 'custom', label: 'Custom Duration' },
+                  ]}
+                />
+              </div>
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSprintSettings(false)}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                >
+                  Save Settings
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Quick Ticket Modal */}
       {showTicketModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-2xl">
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-dark-border">
               <h2 className="text-sm font-bold text-gray-900 dark:text-white">Create Ticket</h2>
               <button onClick={() => setShowTicketModal(false)} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
             </div>
-            <form onSubmit={handleCreateTicket} className="p-5 space-y-3">
+            <form onSubmit={handleCreateTicket} className="p-4 sm:p-5 space-y-3.5">
               {isOrgMode && orgRepos.length > 0 && (
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">Target Repository *</label>
+                  <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Target Repository *</label>
                   <ThemedSelect
                     value={tRepoName || orgRepos[0]?.name || ''}
                     onChange={setTRepoName}
@@ -901,17 +1491,17 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                 </div>
               )}
               <div>
-                <label className="block text-xs font-semibold mb-1">Summary / Title *</label>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">Summary / Title *</label>
                 <input
                   type="text"
                   required
                   value={tTitle}
                   onChange={(e) => setTTitle(e.target.value)}
                   placeholder="As a user, I want..."
-                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-sm"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                 />
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
                   <label className="block text-[11px] font-semibold mb-1">Type</label>
                   <ThemedSelect
@@ -955,26 +1545,28 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">Sprint</label>
+                  <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Sprint</label>
                   <ThemedSelect
                     value={tSprintId}
                     onChange={setTSprintId}
                     options={[
                       { value: '', label: 'Backlog' },
-                      ...sprints.map((s) => ({ value: String(s.id), label: s.name })),
+                      ...sprints
+                        .filter((s) => s.status !== 'completed')
+                        .map((s) => ({ value: String(s.id), label: s.name })),
                     ]}
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">Due Date</label>
-                  <input type="date" value={tDueDate} onChange={(e) => setTDueDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs" />
+                  <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Due Date</label>
+                  <input type="date" value={tDueDate} onChange={(e) => setTDueDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs" />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">Description</label>
-                <textarea rows={3} value={tContent} onChange={(e) => setTContent(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-sm" />
+                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">Description</label>
+                <textarea rows={3} value={tContent} onChange={(e) => setTContent(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm" />
               </div>
               <div className="flex justify-end space-x-2 pt-2">
                 <button type="button" onClick={() => setShowTicketModal(false)} className="px-4 py-2 rounded-xl border border-gray-200 dark:border-dark-border text-xs font-semibold">Cancel</button>
@@ -1007,6 +1599,164 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
             <div className="flex justify-end space-x-2 pt-2">
               <button onClick={() => setShowCompleteModal(false)} className="px-4 py-2 rounded-xl border border-gray-200 dark:border-dark-border text-xs font-semibold">Cancel</button>
               <button onClick={handleCompleteSprint} className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold">Complete Sprint</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Task Review & History Modal */}
+      {selectedTicket && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-dark-border">
+              <div className="min-w-0 pr-3">
+                <div className="flex items-center space-x-2">
+                  <span className="text-xs font-mono text-gray-400">#{selectedTicket.index_number}</span>
+                  <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase ${TYPE_BADGE[selectedTicket.issue_type || 'task'] || TYPE_BADGE.task}`}>
+                    {selectedTicket.issue_type || 'task'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-gray-100 dark:bg-dark-bg text-[10px] font-semibold text-gray-600 dark:text-dark-muted">
+                    {COLUMNS.find((c) => c.id === (selectedTicket.is_closed ? 'done' : (selectedTicket.status_column || 'todo')))?.label || 'To Do'}
+                  </span>
+                </div>
+                <h2 className="text-sm font-bold text-gray-900 dark:text-white truncate mt-1">
+                  {selectedTicket.title}
+                </h2>
+              </div>
+              <button onClick={() => setSelectedTicket(null)} className="text-gray-400 hover:text-gray-600 shrink-0">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {/* Reviewer & Approval Controls */}
+              <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg/50 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center space-x-2">
+                    <ShieldCheck className="w-4 h-4 text-amber-500" />
+                    <span className="text-xs font-bold text-gray-800 dark:text-white">Reviewer Assignment</span>
+                  </div>
+                  {selectedTicket.review_approved ? (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
+                      Approved by @{selectedTicket.review_approved_by || selectedTicket.reviewer_name}
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-bold">
+                      {selectedTicket.reviewer_name ? `Awaiting @${selectedTicket.reviewer_name}` : 'No reviewer assigned'}
+                    </span>
+                  )}
+                </div>
+
+                {canWrite && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="w-56">
+                      <ThemedSelect
+                        value={selectedTicket.reviewer_name || ''}
+                        onChange={(val) => handleAssignReviewer(selectedTicket, val)}
+                        options={[
+                          { value: '', label: 'Unassigned Reviewer' },
+                          ...eligibleReviewers.map((u) => ({ value: u.username, label: `@${u.username}` })),
+                        ]}
+                      />
+                    </div>
+                    {user && user.username === selectedTicket.reviewer_name && (
+                      <>
+                        {!selectedTicket.review_approved && (
+                          <button
+                            type="button"
+                            disabled={reviewActionBusy}
+                            onClick={() => handleReviewDecision(selectedTicket, 'approve')}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
+                          >
+                            Approve Review
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={reviewActionBusy}
+                          onClick={() => handleReviewDecision(selectedTicket, 'request_changes', 'in_progress')}
+                          className="px-3 py-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-semibold"
+                        >
+                          Back to In Progress
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reviewActionBusy}
+                          onClick={() => handleReviewDecision(selectedTicket, 'request_changes', 'backlog')}
+                          className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border hover:bg-gray-100 dark:hover:bg-dark-hover text-gray-600 dark:text-dark-muted text-xs font-semibold"
+                        >
+                          Back to Backlog
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Task History & Comments */}
+              <div className="space-y-2.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-dark-muted">
+                  Task History &amp; Comments ({ticketComments.length})
+                </h3>
+                {ticketCommentsLoading ? (
+                  <div className="py-6 text-center text-xs text-gray-400">Loading history...</div>
+                ) : ticketComments.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-gray-400 border border-dashed border-gray-200 dark:border-dark-border rounded-xl">
+                    No comments or history recorded yet.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {ticketComments.map((c) => {
+                      const isEvent = c.type !== 'comment';
+                      if (isEvent) {
+                        return (
+                          <div key={c.id} className="flex items-start space-x-2 text-xs text-gray-600 dark:text-dark-muted px-3 py-2 rounded-lg bg-gray-50 dark:bg-dark-bg/40 border border-gray-100 dark:border-dark-border/60">
+                            {c.type === 'review' ? (
+                              <ShieldCheck className="w-3.5 h-3.5 text-amber-500 mt-0.5 shrink-0" />
+                            ) : (
+                              <Clock className="w-3.5 h-3.5 text-sky-500 mt-0.5 shrink-0" />
+                            )}
+                            <div className="flex-1">
+                              <strong className="text-gray-900 dark:text-white">{c.poster_name}</strong>{' '}
+                              <span>{c.type === 'close' ? 'closed this issue' : c.type === 'reopen' ? 'reopened this issue' : c.content}</span>
+                              <span className="ml-2 text-[10px] text-gray-400">{new Date(c.created_at).toLocaleString()}</span>
+                            </div>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div key={c.id} className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg/20 p-3 space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-gray-500">
+                            <strong className="text-gray-900 dark:text-white">{c.poster_name}</strong>
+                            <span>{new Date(c.created_at).toLocaleString()}</span>
+                          </div>
+                          <div className="text-xs text-gray-800 dark:text-dark-text whitespace-pre-wrap">{c.content}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {user && (
+                <form onSubmit={handlePostTicketComment} className="flex items-start space-x-2 pt-2 border-t border-gray-100 dark:border-dark-border">
+                  <input
+                    type="text"
+                    value={ticketNewComment}
+                    onChange={(e) => setTicketNewComment(e.target.value)}
+                    placeholder="Add a comment..."
+                    className="flex-1 px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={reviewActionBusy || !ticketNewComment.trim()}
+                    className="inline-flex items-center space-x-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Post</span>
+                  </button>
+                </form>
+              )}
             </div>
           </div>
         </div>
