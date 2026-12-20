@@ -285,11 +285,15 @@ func (r *Router) handleExportSprintReport(w http.ResponseWriter, req *http.Reque
 		return
 	}
 
+	writeSprintReportExport(w, owner+"/"+repoName, sprintID, format, report)
+}
+
+func writeSprintReportExport(w http.ResponseWriter, scopeName string, sprintID int64, format string, report *database.SprintReport) {
 	if format == "md" || format == "markdown" {
 		var sb strings.Builder
 		sb.WriteString("---\nmarp: true\ntheme: default\n---\n\n")
 		sb.WriteString(fmt.Sprintf("# %s — Sprint Review\n", report.Sprint.Name))
-		sb.WriteString(fmt.Sprintf("**Repository:** `%s/%s`  \n", owner, repoName))
+		sb.WriteString(fmt.Sprintf("**Scope:** `%s`  \n", scopeName))
 		sb.WriteString(fmt.Sprintf("**Period:** %s to %s (%s)\n\n", report.Sprint.StartDate, report.Sprint.EndDate, report.Sprint.Status))
 		if report.Sprint.Goal != "" {
 			sb.WriteString(fmt.Sprintf("> **Sprint Goal:** %s\n\n", report.Sprint.Goal))
@@ -306,9 +310,9 @@ func (r *Router) handleExportSprintReport(w http.ResponseWriter, req *http.Reque
 			sb.WriteString(fmt.Sprintf("| @%s | %d / %d | %d / %d |\n", a.Username, a.CompletedIssues, a.TotalIssues, a.CompletedPoints, a.TotalPoints))
 		}
 
-		sb.WriteString("\n---\n\n## Sprint Tickets\n\n| # | Type | Priority | Points | Status | Title |\n| --- | --- | --- | --- | --- | --- |\n")
+		sb.WriteString("\n---\n\n## Sprint Tickets\n\n| Repo | # | Type | Priority | Points | Status | Title |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 		for _, iss := range report.Issues {
-			sb.WriteString(fmt.Sprintf("| #%d | %s | %s | %d | %s | %s |\n", iss.IndexNumber, iss.IssueType, iss.Priority, iss.StoryPoints, iss.StatusColumn, strings.ReplaceAll(iss.Title, "|", "\\|")))
+			sb.WriteString(fmt.Sprintf("| %s | #%d | %s | %s | %d | %s | %s |\n", iss.RepoName, iss.IndexNumber, iss.IssueType, iss.Priority, iss.StoryPoints, iss.StatusColumn, strings.ReplaceAll(iss.Title, "|", "\\|")))
 		}
 
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
@@ -319,9 +323,10 @@ func (r *Router) handleExportSprintReport(w http.ResponseWriter, req *http.Reque
 
 	var buf bytes.Buffer
 	cw := csv.NewWriter(&buf)
-	_ = cw.Write([]string{"Index", "Title", "Type", "Priority", "StoryPoints", "Status", "Assignee", "DueDate", "Labels", "Closed"})
+	_ = cw.Write([]string{"Repository", "Index", "Title", "Type", "Priority", "StoryPoints", "Status", "Assignee", "DueDate", "Labels", "Closed"})
 	for _, iss := range report.Issues {
 		_ = cw.Write([]string{
+			iss.RepoName,
 			fmt.Sprintf("#%d", iss.IndexNumber),
 			iss.Title,
 			iss.IssueType,
@@ -339,4 +344,228 @@ func (r *Router) handleExportSprintReport(w http.ResponseWriter, req *http.Reque
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fmt.Sprintf("sprint-%d-report.csv", sprintID)))
 	_, _ = w.Write(buf.Bytes())
+}
+
+// ============================================================================
+// Organization-Level Sprints & Reports Handlers
+// ============================================================================
+
+func canAccessOrgSprints(user *database.User, org *database.Organization, write bool) bool {
+	if org == nil {
+		return false
+	}
+	if write {
+		if user == nil {
+			return false
+		}
+		return user.IsAdmin || database.IsOrgAdmin(org.ID, user.ID) || database.IsOrgMember(org.ID, user.ID)
+	}
+	if user != nil && (user.IsAdmin || database.IsOrgMember(org.ID, user.ID)) {
+		return true
+	}
+	return true
+}
+
+func (r *Router) handleListOrgSprints(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	orgName := req.PathValue("org")
+	org, err := database.GetOrgByName(orgName)
+	if err != nil || org == nil {
+		jsonError(w, http.StatusNotFound, "Organization not found")
+		return
+	}
+
+	sprints, err := database.ListSprintsByOrg(org.ID)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to load organization sprints")
+		return
+	}
+	allIssues, err := database.ListOrgIssues(org.Name)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to load organization tickets")
+		return
+	}
+	allRepos, _ := database.ListRepositories(500, 0, false)
+
+	isMember := user != nil && (user.IsAdmin || database.IsOrgAdmin(org.ID, user.ID) || database.IsOrgMember(org.ID, user.ID))
+	var visibleIssues []*database.Issue
+	var visibleRepos []*database.Repository
+	repoPriv := map[int64]bool{}
+	for _, rp := range allRepos {
+		if !strings.EqualFold(rp.OwnerName, org.Name) {
+			continue
+		}
+		repoPriv[rp.ID] = rp.IsPrivate
+		if !rp.IsPrivate || isMember {
+			visibleRepos = append(visibleRepos, rp)
+		}
+	}
+	if visibleRepos == nil {
+		visibleRepos = []*database.Repository{}
+	}
+	for _, iss := range allIssues {
+		if !repoPriv[iss.RepoID] || isMember {
+			visibleIssues = append(visibleIssues, iss)
+		}
+	}
+	if visibleIssues == nil {
+		visibleIssues = []*database.Issue{}
+	}
+
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"sprints":   sprints,
+		"issues":    visibleIssues,
+		"repos":     visibleRepos,
+		"can_write": isMember,
+	})
+}
+
+func (r *Router) handleCreateOrgSprint(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	orgName := req.PathValue("org")
+	org, err := database.GetOrgByName(orgName)
+	if err != nil || org == nil {
+		jsonError(w, http.StatusNotFound, "Organization not found")
+		return
+	}
+	if !canAccessOrgSprints(user, org, true) {
+		jsonError(w, http.StatusForbidden, "Organization membership required")
+		return
+	}
+
+	var body struct {
+		Name      string `json:"name"`
+		Goal      string `json:"goal"`
+		StartDate string `json:"start_date"`
+		EndDate   string `json:"end_date"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		jsonError(w, http.StatusBadRequest, "Sprint name is required")
+		return
+	}
+
+	sprint, err := database.CreateOrgSprint(org.ID, name, body.Goal, body.StartDate, body.EndDate, user.ID)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to create organization sprint")
+		return
+	}
+
+	database.CreateActivity(user.ID, user.Username, nil, orgName, "org_sprint_create", sprint.Name)
+	jsonResponse(w, http.StatusCreated, sprint)
+}
+
+func (r *Router) handleStartOrgSprint(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	orgName := req.PathValue("org")
+	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	org, err := database.GetOrgByName(orgName)
+	if err != nil || org == nil {
+		jsonError(w, http.StatusNotFound, "Organization not found")
+		return
+	}
+	if !canAccessOrgSprints(user, org, true) {
+		jsonError(w, http.StatusForbidden, "Organization membership required")
+		return
+	}
+	existing, err := database.GetOrgSprintByID(org.ID, sprintID)
+	if err != nil || existing == nil {
+		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+
+	updated, err := database.StartOrgSprint(org.ID, sprintID)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to start organization sprint")
+		return
+	}
+	database.CreateActivity(user.ID, user.Username, nil, orgName, "org_sprint_start", updated.Name)
+	jsonResponse(w, http.StatusOK, updated)
+}
+
+func (r *Router) handleCompleteOrgSprint(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	orgName := req.PathValue("org")
+	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	org, err := database.GetOrgByName(orgName)
+	if err != nil || org == nil {
+		jsonError(w, http.StatusNotFound, "Organization not found")
+		return
+	}
+	if !canAccessOrgSprints(user, org, true) {
+		jsonError(w, http.StatusForbidden, "Organization membership required")
+		return
+	}
+	existing, err := database.GetOrgSprintByID(org.ID, sprintID)
+	if err != nil || existing == nil {
+		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+
+	var body struct {
+		RolloverSprintID *int64 `json:"rollover_sprint_id"`
+	}
+	_ = json.NewDecoder(req.Body).Decode(&body)
+
+	updated, err := database.CompleteOrgSprint(org.ID, org.Name, sprintID, body.RolloverSprintID)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to complete organization sprint")
+		return
+	}
+	database.CreateActivity(user.ID, user.Username, nil, orgName, "org_sprint_complete", updated.Name)
+	jsonResponse(w, http.StatusOK, updated)
+}
+
+func (r *Router) handleGetOrgSprintReport(w http.ResponseWriter, req *http.Request) {
+	orgName := req.PathValue("org")
+	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	org, err := database.GetOrgByName(orgName)
+	if err != nil || org == nil {
+		jsonError(w, http.StatusNotFound, "Organization not found")
+		return
+	}
+
+	report, err := database.GetOrgSprintReport(org.ID, org.Name, sprintID)
+	if err != nil || report == nil {
+		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+	jsonResponse(w, http.StatusOK, report)
+}
+
+func (r *Router) handleExportOrgSprintReport(w http.ResponseWriter, req *http.Request) {
+	orgName := req.PathValue("org")
+	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	format := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("format")))
+	if format == "" {
+		format = "csv"
+	}
+	org, err := database.GetOrgByName(orgName)
+	if err != nil || org == nil {
+		jsonError(w, http.StatusNotFound, "Organization not found")
+		return
+	}
+
+	report, err := database.GetOrgSprintReport(org.ID, org.Name, sprintID)
+	if err != nil || report == nil {
+		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+	writeSprintReportExport(w, orgName+" (Org)", sprintID, format, report)
 }

@@ -850,6 +850,36 @@ export const api = {
     return fetchJSON<SprintReport>(`/api/v1/repos/${owner}/${repo}/sprints/${sprintId}/report`);
   },
 
+  async listOrgSprints(org: string) {
+    return fetchJSON<{ sprints: Sprint[]; issues: Issue[]; repos: Repository[]; can_write: boolean }>(
+      `/api/v1/orgs/${encodeURIComponent(org)}/sprints`
+    );
+  },
+
+  async createOrgSprint(org: string, data: { name: string; goal?: string; start_date?: string; end_date?: string }) {
+    return fetchJSON<Sprint>(`/api/v1/orgs/${encodeURIComponent(org)}/sprints`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async startOrgSprint(org: string, sprintId: number) {
+    return fetchJSON<Sprint>(`/api/v1/orgs/${encodeURIComponent(org)}/sprints/${sprintId}/start`, {
+      method: 'POST',
+    });
+  },
+
+  async completeOrgSprint(org: string, sprintId: number, rolloverSprintId?: number | null) {
+    return fetchJSON<Sprint>(`/api/v1/orgs/${encodeURIComponent(org)}/sprints/${sprintId}/complete`, {
+      method: 'POST',
+      body: JSON.stringify({ rollover_sprint_id: rolloverSprintId || undefined }),
+    });
+  },
+
+  async getOrgSprintReport(org: string, sprintId: number) {
+    return fetchJSON<SprintReport>(`/api/v1/orgs/${encodeURIComponent(org)}/sprints/${sprintId}/report`);
+  },
+
   async getIssue(owner: string, repo: string, index: number) {
     return fetchJSON<Issue>(`/api/v1/repos/${owner}/${repo}/issues/${index}`);
   },

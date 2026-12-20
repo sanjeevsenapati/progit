@@ -8,10 +8,11 @@ import (
 	"time"
 )
 
-// Sprint represents an Agile iteration in a repository.
+// Sprint represents an Agile iteration in a repository or organization.
 type Sprint struct {
 	ID          int64      `json:"id"`
 	RepoID      int64      `json:"repo_id"`
+	OrgID       int64      `json:"org_id,omitempty"`
 	Name        string     `json:"name"`
 	Goal        string     `json:"goal"`
 	Status      string     `json:"status"` // "planning", "active", "completed"
@@ -100,13 +101,13 @@ func NormalizeStatusColumn(v string) string {
 
 func ListSprintsByRepo(repoID int64) ([]*Sprint, error) {
 	rows, err := DB.Query(`
-		SELECT s.id, s.repo_id, s.name, s.goal, s.status, s.start_date, s.end_date, s.created_by, s.completed_at, s.created_at, s.updated_at,
+		SELECT s.id, s.repo_id, COALESCE(s.org_id, 0), s.name, s.goal, s.status, s.start_date, s.end_date, s.created_by, s.completed_at, s.created_at, s.updated_at,
 		       COALESCE((SELECT COUNT(*) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0), 0),
 		       COALESCE((SELECT COUNT(*) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0 AND (i.is_closed = 1 OR i.status_column = 'done')), 0),
 		       COALESCE((SELECT SUM(i.story_points) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0), 0),
 		       COALESCE((SELECT SUM(i.story_points) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0 AND (i.is_closed = 1 OR i.status_column = 'done')), 0)
 		FROM sprints s
-		WHERE s.repo_id = ?
+		WHERE s.repo_id = ? AND COALESCE(s.org_id, 0) = 0
 		ORDER BY CASE s.status WHEN 'active' THEN 0 WHEN 'planning' THEN 1 ELSE 2 END, s.id DESC
 	`, repoID)
 	if err != nil {
@@ -119,7 +120,7 @@ func ListSprintsByRepo(repoID int64) ([]*Sprint, error) {
 		s := &Sprint{}
 		var compAt sql.NullTime
 		if err := rows.Scan(
-			&s.ID, &s.RepoID, &s.Name, &s.Goal, &s.Status, &s.StartDate, &s.EndDate, &s.CreatedBy, &compAt, &s.CreatedAt, &s.UpdatedAt,
+			&s.ID, &s.RepoID, &s.OrgID, &s.Name, &s.Goal, &s.Status, &s.StartDate, &s.EndDate, &s.CreatedBy, &compAt, &s.CreatedAt, &s.UpdatedAt,
 			&s.TotalIssues, &s.DoneIssues, &s.TotalPoints, &s.DonePoints,
 		); err != nil {
 			return nil, err
@@ -140,7 +141,7 @@ func GetSprintByID(repoID, sprintID int64) (*Sprint, error) {
 	s := &Sprint{}
 	var compAt sql.NullTime
 	err := DB.QueryRow(`
-		SELECT s.id, s.repo_id, s.name, s.goal, s.status, s.start_date, s.end_date, s.created_by, s.completed_at, s.created_at, s.updated_at,
+		SELECT s.id, s.repo_id, COALESCE(s.org_id, 0), s.name, s.goal, s.status, s.start_date, s.end_date, s.created_by, s.completed_at, s.created_at, s.updated_at,
 		       COALESCE((SELECT COUNT(*) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0), 0),
 		       COALESCE((SELECT COUNT(*) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0 AND (i.is_closed = 1 OR i.status_column = 'done')), 0),
 		       COALESCE((SELECT SUM(i.story_points) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0), 0),
@@ -148,7 +149,7 @@ func GetSprintByID(repoID, sprintID int64) (*Sprint, error) {
 		FROM sprints s
 		WHERE s.repo_id = ? AND s.id = ?
 	`, repoID, sprintID).Scan(
-		&s.ID, &s.RepoID, &s.Name, &s.Goal, &s.Status, &s.StartDate, &s.EndDate, &s.CreatedBy, &compAt, &s.CreatedAt, &s.UpdatedAt,
+		&s.ID, &s.RepoID, &s.OrgID, &s.Name, &s.Goal, &s.Status, &s.StartDate, &s.EndDate, &s.CreatedBy, &compAt, &s.CreatedAt, &s.UpdatedAt,
 		&s.TotalIssues, &s.DoneIssues, &s.TotalPoints, &s.DonePoints,
 	)
 	if err == sql.ErrNoRows {
@@ -298,18 +299,220 @@ func GetRepoSprintReport(repoID, sprintID int64) (*SprintReport, error) {
 	if err != nil || sprint == nil {
 		return nil, err
 	}
-
 	allIssues, err := ListIssuesFiltered(repoID, false, "all", "")
 	if err != nil {
 		return nil, err
 	}
-
 	var sprintIssues []*Issue
 	for _, iss := range allIssues {
 		if iss.SprintID != nil && *iss.SprintID == sprintID {
 			sprintIssues = append(sprintIssues, iss)
 		}
 	}
+	allSprints, _ := ListSprintsByRepo(repoID)
+	return buildSprintReport(sprint, sprintIssues, allSprints), nil
+}
+
+// ============================================================================
+// Organization-Level Sprints & Cross-Repo Ticketing
+// ============================================================================
+
+func ListSprintsByOrg(orgID int64) ([]*Sprint, error) {
+	rows, err := DB.Query(`
+		SELECT s.id, s.repo_id, COALESCE(s.org_id, 0), s.name, s.goal, s.status, s.start_date, s.end_date, s.created_by, s.completed_at, s.created_at, s.updated_at,
+		       COALESCE((SELECT COUNT(*) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0), 0),
+		       COALESCE((SELECT COUNT(*) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0 AND (i.is_closed = 1 OR i.status_column = 'done')), 0),
+		       COALESCE((SELECT SUM(i.story_points) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0), 0),
+		       COALESCE((SELECT SUM(i.story_points) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0 AND (i.is_closed = 1 OR i.status_column = 'done')), 0)
+		FROM sprints s
+		WHERE s.org_id = ?
+		ORDER BY CASE s.status WHEN 'active' THEN 0 WHEN 'planning' THEN 1 ELSE 2 END, s.id DESC
+	`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var list []*Sprint
+	for rows.Next() {
+		s := &Sprint{}
+		var compAt sql.NullTime
+		if err := rows.Scan(
+			&s.ID, &s.RepoID, &s.OrgID, &s.Name, &s.Goal, &s.Status, &s.StartDate, &s.EndDate, &s.CreatedBy, &compAt, &s.CreatedAt, &s.UpdatedAt,
+			&s.TotalIssues, &s.DoneIssues, &s.TotalPoints, &s.DonePoints,
+		); err != nil {
+			return nil, err
+		}
+		if compAt.Valid {
+			t := compAt.Time.UTC()
+			s.CompletedAt = &t
+		}
+		list = append(list, s)
+	}
+	if list == nil {
+		list = []*Sprint{}
+	}
+	return list, rows.Err()
+}
+
+func GetOrgSprintByID(orgID, sprintID int64) (*Sprint, error) {
+	s := &Sprint{}
+	var compAt sql.NullTime
+	err := DB.QueryRow(`
+		SELECT s.id, s.repo_id, COALESCE(s.org_id, 0), s.name, s.goal, s.status, s.start_date, s.end_date, s.created_by, s.completed_at, s.created_at, s.updated_at,
+		       COALESCE((SELECT COUNT(*) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0), 0),
+		       COALESCE((SELECT COUNT(*) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0 AND (i.is_closed = 1 OR i.status_column = 'done')), 0),
+		       COALESCE((SELECT SUM(i.story_points) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0), 0),
+		       COALESCE((SELECT SUM(i.story_points) FROM issues i WHERE i.sprint_id = s.id AND i.is_pull = 0 AND (i.is_closed = 1 OR i.status_column = 'done')), 0)
+		FROM sprints s
+		WHERE s.org_id = ? AND s.id = ?
+	`, orgID, sprintID).Scan(
+		&s.ID, &s.RepoID, &s.OrgID, &s.Name, &s.Goal, &s.Status, &s.StartDate, &s.EndDate, &s.CreatedBy, &compAt, &s.CreatedAt, &s.UpdatedAt,
+		&s.TotalIssues, &s.DoneIssues, &s.TotalPoints, &s.DonePoints,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if compAt.Valid {
+		t := compAt.Time.UTC()
+		s.CompletedAt = &t
+	}
+	return s, nil
+}
+
+func CreateOrgSprint(orgID int64, name, goal, startDate, endDate string, createdBy int64) (*Sprint, error) {
+	now := time.Now().UTC()
+	if strings.TrimSpace(startDate) == "" {
+		startDate = now.Format("2006-01-02")
+	}
+	if strings.TrimSpace(endDate) == "" {
+		endDate = now.AddDate(0, 0, 14).Format("2006-01-02")
+	}
+	res, err := DB.Exec(`
+		INSERT INTO sprints (repo_id, org_id, name, goal, status, start_date, end_date, created_by, created_at, updated_at)
+		VALUES (0, ?, ?, ?, 'planning', ?, ?, ?, ?, ?)
+	`, orgID, strings.TrimSpace(name), strings.TrimSpace(goal), startDate, endDate, createdBy, now, now)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	return GetOrgSprintByID(orgID, id)
+}
+
+func StartOrgSprint(orgID, sprintID int64) (*Sprint, error) {
+	now := time.Now().UTC()
+	_, err := DB.Exec(`UPDATE sprints SET status = 'active', updated_at = ? WHERE org_id = ? AND id = ?`, now, orgID, sprintID)
+	if err != nil {
+		return nil, err
+	}
+	return GetOrgSprintByID(orgID, sprintID)
+}
+
+func CompleteOrgSprint(orgID int64, orgName string, sprintID int64, rolloverSprintID *int64) (*Sprint, error) {
+	tx, err := DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	now := time.Now().UTC()
+	if _, err := tx.Exec(`
+		UPDATE sprints SET status = 'completed', completed_at = ?, updated_at = ?
+		WHERE org_id = ? AND id = ?
+	`, now, now, orgID, sprintID); err != nil {
+		return nil, err
+	}
+
+	if rolloverSprintID != nil && *rolloverSprintID > 0 {
+		_, err = tx.Exec(`
+			UPDATE issues SET sprint_id = ?, updated_at = ?
+			WHERE sprint_id = ? AND is_pull = 0 AND is_closed = 0 AND status_column != 'done'
+			  AND repo_id IN (SELECT r.id FROM repositories r JOIN users u ON u.id = r.owner_id WHERE LOWER(u.username) = LOWER(?))
+		`, *rolloverSprintID, now, sprintID, orgName)
+	} else {
+		_, err = tx.Exec(`
+			UPDATE issues SET sprint_id = NULL, updated_at = ?
+			WHERE sprint_id = ? AND is_pull = 0 AND is_closed = 0 AND status_column != 'done'
+			  AND repo_id IN (SELECT r.id FROM repositories r JOIN users u ON u.id = r.owner_id WHERE LOWER(u.username) = LOWER(?))
+		`, now, sprintID, orgName)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return GetOrgSprintByID(orgID, sprintID)
+}
+
+func ListOrgIssues(orgName string) ([]*Issue, error) {
+	rows, err := DB.Query(`
+		SELECT i.id, i.repo_id, u.username, r.name, i.index_number, i.poster_id, pu.username, pu.avatar_url,
+		       i.title, i.content, i.is_pull, i.is_closed, i.closed_at,
+		       (SELECT COUNT(*) FROM comments c WHERE c.issue_id = i.id),
+		       i.created_at, i.updated_at,
+		       i.assignee_id, COALESCE(au.username, ''), COALESCE(au.avatar_url, ''),
+		       COALESCE(i.issue_type, 'task'), COALESCE(i.priority, 'medium'), COALESCE(i.story_points, 0),
+		       i.sprint_id, COALESCE(i.status_column, 'todo'), COALESCE(i.due_date, ''), COALESCE(i.labels, '')
+		FROM issues i
+		JOIN repositories r ON r.id = i.repo_id
+		JOIN users u ON u.id = r.owner_id
+		JOIN users pu ON pu.id = i.poster_id
+		LEFT JOIN users au ON au.id = i.assignee_id
+		WHERE LOWER(u.username) = LOWER(?) AND i.is_pull = 0
+		ORDER BY i.updated_at DESC, i.id DESC
+	`, orgName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var list []*Issue
+	for rows.Next() {
+		iss := &Issue{}
+		var assigneeID *int64
+		var assigneeName, assigneeAvatar string
+		if err := rows.Scan(&iss.ID, &iss.RepoID, &iss.RepoOwner, &iss.RepoName, &iss.IndexNumber, &iss.PosterID, &iss.PosterName, &iss.PosterAvatar,
+			&iss.Title, &iss.Content, &iss.IsPull, &iss.IsClosed, &iss.ClosedAt, &iss.NumComments, &iss.CreatedAt, &iss.UpdatedAt,
+			&assigneeID, &assigneeName, &assigneeAvatar,
+			&iss.IssueType, &iss.Priority, &iss.StoryPoints, &iss.SprintID, &iss.StatusColumn, &iss.DueDate, &iss.Labels); err != nil {
+			return nil, err
+		}
+		iss.AssigneeID = assigneeID
+		iss.AssigneeName = assigneeName
+		iss.AssigneeAvatar = assigneeAvatar
+		list = append(list, iss)
+	}
+	if list == nil {
+		list = []*Issue{}
+	}
+	return list, rows.Err()
+}
+
+func GetOrgSprintReport(orgID int64, orgName string, sprintID int64) (*SprintReport, error) {
+	sprint, err := GetOrgSprintByID(orgID, sprintID)
+	if err != nil || sprint == nil {
+		return nil, err
+	}
+	allIssues, err := ListOrgIssues(orgName)
+	if err != nil {
+		return nil, err
+	}
+	var sprintIssues []*Issue
+	for _, iss := range allIssues {
+		if iss.SprintID != nil && *iss.SprintID == sprintID {
+			sprintIssues = append(sprintIssues, iss)
+		}
+	}
+	allSprints, _ := ListSprintsByOrg(orgID)
+	return buildSprintReport(sprint, sprintIssues, allSprints), nil
+}
+
+func buildSprintReport(sprint *Sprint, sprintIssues []*Issue, allSprints []*Sprint) *SprintReport {
 	if sprintIssues == nil {
 		sprintIssues = []*Issue{}
 	}
@@ -441,7 +644,6 @@ func GetRepoSprintReport(repoID, sprintID int64) (*SprintReport, error) {
 	}
 
 	// Velocity across up to last 8 sprints
-	allSprints, _ := ListSprintsByRepo(repoID)
 	var velocity []VelocityPoint
 	for i := len(allSprints) - 1; i >= 0; i-- {
 		s := allSprints[i]
@@ -479,5 +681,5 @@ func GetRepoSprintReport(repoID, sprintID int64) (*SprintReport, error) {
 		Burndown:        burndown,
 		Velocity:        velocity,
 		Issues:          sprintIssues,
-	}, nil
+	}
 }

@@ -637,6 +637,14 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("DELETE /api/v1/orgs/{org}/teams/{team_id}/members/{user_id}", r.handleRemoveTeamMember)
 	r.mux.HandleFunc("GET /api/v1/orgs/{org}/repos", r.handleListOrgRepos)
 
+	// Organization-Level Sprints & Reports
+	r.mux.HandleFunc("GET /api/v1/orgs/{org}/sprints", r.handleListOrgSprints)
+	r.mux.HandleFunc("POST /api/v1/orgs/{org}/sprints", r.handleCreateOrgSprint)
+	r.mux.HandleFunc("POST /api/v1/orgs/{org}/sprints/{id}/start", r.handleStartOrgSprint)
+	r.mux.HandleFunc("POST /api/v1/orgs/{org}/sprints/{id}/complete", r.handleCompleteOrgSprint)
+	r.mux.HandleFunc("GET /api/v1/orgs/{org}/sprints/{id}/report", r.handleGetOrgSprintReport)
+	r.mux.HandleFunc("GET /api/v1/orgs/{org}/sprints/{id}/report/export", r.handleExportOrgSprintReport)
+
 	// Projects Endpoints
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/projects", r.handleListProjects)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/projects", r.handleCreateProject)

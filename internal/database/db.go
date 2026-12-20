@@ -841,7 +841,8 @@ func runMigrations(db *sql.DB) error {
 	_, _ = db.Exec(`
 		CREATE TABLE IF NOT EXISTS sprints (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			repo_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+			repo_id INTEGER NOT NULL DEFAULT 0,
+			org_id INTEGER NOT NULL DEFAULT 0,
 			name TEXT NOT NULL,
 			goal TEXT NOT NULL DEFAULT '',
 			status TEXT NOT NULL DEFAULT 'planning',
@@ -853,7 +854,10 @@ func runMigrations(db *sql.DB) error {
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_sprints_repo ON sprints(repo_id, status, id DESC);
+		CREATE INDEX IF NOT EXISTS idx_sprints_org ON sprints(org_id, status, id DESC);
 	`)
+	_, _ = db.Exec(`ALTER TABLE sprints ADD COLUMN org_id INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_sprints_org ON sprints(org_id, status, id DESC)`)
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN issue_type TEXT NOT NULL DEFAULT 'task'`)
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'`)
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN story_points INTEGER NOT NULL DEFAULT 0`)

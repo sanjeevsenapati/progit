@@ -242,12 +242,12 @@ export const App: React.FC = () => {
     if (path === '/org/new') return <NewOrg />;
 
     // Organization View: /org/:orgname or /orgs/:orgname
-    if (path.startsWith('/org/')) {
-      const orgName = path.split('/')[2];
-      return <OrgView orgName={orgName} />;
-    }
-    if (path.startsWith('/orgs/')) {
-      const orgName = path.split('/')[2];
+    if (path.startsWith('/org/') || path.startsWith('/orgs/')) {
+      const orgSegs = path.split('/').filter(Boolean);
+      const orgName = orgSegs[1];
+      if (orgSegs[2] === 'sprints') {
+        return <SprintsPage org={orgName} />;
+      }
       return <OrgView orgName={orgName} />;
     }
 

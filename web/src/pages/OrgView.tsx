@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api, Organization, OrgMember, Team, Repository } from '../lib/api';
 import { Packages } from './Packages';
+import { SprintsPage } from './SprintsPage';
 import { usePlatformFeatures } from '../lib/useFeatures';
 import { showToast, showModalConfirm } from '../components/ModalDialog';
 import { ThemedSelect } from '../components/ThemedSelect';
@@ -21,7 +22,8 @@ import {
   Package,
   Edit3,
   Check, 
-  X 
+  X,
+  Kanban
 } from 'lucide-react';
 
 interface OrgViewProps {
@@ -38,7 +40,7 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
   const [repos, setRepos] = useState<Repository[]>([]);
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
-  const [activeTab, setActiveTab] = useState<'repos' | 'packages' | 'members' | 'teams' | 'settings'>('repos');
+  const [activeTab, setActiveTab] = useState<'repos' | 'sprints' | 'packages' | 'members' | 'teams' | 'settings'>('repos');
   const [loading, setLoading] = useState(true);
 
   // Edit organization state
@@ -282,6 +284,18 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
               <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-gray-200 dark:bg-dark-hover text-gray-700 dark:text-dark-muted">
                 {repos.length}
               </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('sprints')}
+              className={`flex items-center space-x-1.5 py-2 px-3 rounded-lg transition-colors cursor-pointer ${
+                activeTab === 'sprints'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 font-bold'
+                  : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover'
+              }`}
+            >
+              <Kanban className="w-4 h-4" />
+              <span>Sprints &amp; Projects</span>
             </button>
 
             {showPackagesTab && (
@@ -569,6 +583,11 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
               ))}
             </div>
           </div>
+        )}
+
+        {/* Sprints & Projects Tab */}
+        {activeTab === 'sprints' && (
+          <SprintsPage org={orgName} embedded />
         )}
 
         {/* Settings Tab */}
