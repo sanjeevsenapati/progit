@@ -107,6 +107,7 @@ const Toolbox = lazyWithRetry(() => import('./pages/Toolbox'));
 const BookmarksPage = lazyWithRetry(() => import('./pages/BookmarksPage'));
 const VaultPage = lazyWithRetry(() => import('./pages/VaultPage'));
 const SprintsPage = lazyWithRetry(() => import('./pages/SprintsPage'));
+const SprintsHubPage = lazyWithRetry(() => import('./pages/SprintsHubPage'));
 
 export const App: React.FC = () => {
   const { user, loading } = useAuth();
@@ -181,6 +182,11 @@ export const App: React.FC = () => {
     }
     if (path === '/vault' || path.startsWith('/vault/')) {
       return <VaultPage key={currentPath} currentUser={user} onNavigate={navigate} />;
+    }
+    if (path === '/sprints' || path.startsWith('/sprints/')) {
+      const segs = path.split('/').filter(Boolean);
+      const initialOrg = segs[1] ? decodeURIComponent(segs[1]) : '';
+      return <SprintsHubPage key={currentPath} currentUser={user} initialOrg={initialOrg} onNavigate={navigate} />;
     }
     if (path === '/forms') {
       return <FormsWorkspace key={currentPath + currentSearch} />;

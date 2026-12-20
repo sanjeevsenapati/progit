@@ -29,7 +29,8 @@ import {
   Layers,
   Briefcase,
   Bookmark,
-  ShieldCheck
+  ShieldCheck,
+  Kanban
 } from 'lucide-react';
 import { usePlatformFeatures } from '../lib/useFeatures';
 
@@ -226,6 +227,7 @@ export const Navbar: React.FC = () => {
                 const isForms = currentPath === '/forms' || currentPath.startsWith('/forms/');
                 const isStudio = currentPath === '/studio' || currentPath.startsWith('/studio/');
                 const isBookmarks = currentPath === '/bookmarks' || currentPath.startsWith('/bookmarks/');
+                const isSprints = currentPath === '/sprints' || currentPath.startsWith('/sprints/');
                 const isAdmin = currentPath === '/admin' || currentPath.startsWith('/admin/');
 
                 const isDevToolsActive = isPackages || isToolbox || isVault;
@@ -381,6 +383,12 @@ export const Navbar: React.FC = () => {
                           </div>
                         )}
                       </div>
+                    )}
+                    {user && (
+                      <a href="/sprints" aria-current={isSprints ? 'page' : undefined} className={linkCls(isSprints)}>
+                        <Kanban className={iconCls(isSprints)} />
+                        <span>Sprints</span>
+                      </a>
                     )}
                     {user?.is_admin && (
                       <a
