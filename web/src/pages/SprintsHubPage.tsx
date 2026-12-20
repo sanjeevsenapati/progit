@@ -78,9 +78,9 @@ export const SprintsHubPage: React.FC<SprintsHubPageProps> = ({ currentUser, ini
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-3">
           {orgs.length > 0 && (
-            <div className="w-56">
+            <div className="min-w-[240px] max-w-full shrink-0">
               <ThemedSelect
                 value={selectedOrg}
                 onChange={(val) => {
@@ -97,14 +97,14 @@ export const SprintsHubPage: React.FC<SprintsHubPageProps> = ({ currentUser, ini
           {selectedOrg && (
             <a
               href={`/org/${encodeURIComponent(selectedOrg)}`}
-              className="px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover"
+              className="px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover whitespace-nowrap shrink-0"
             >
               Org Profile
             </a>
           )}
           <a
             href="/org/new"
-            className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+            className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>New Organization</span>
