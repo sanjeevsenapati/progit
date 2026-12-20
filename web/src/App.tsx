@@ -106,6 +106,7 @@ class RouteErrorBoundary extends React.Component<
 const Toolbox = lazyWithRetry(() => import('./pages/Toolbox'));
 const BookmarksPage = lazyWithRetry(() => import('./pages/BookmarksPage'));
 const VaultPage = lazyWithRetry(() => import('./pages/VaultPage'));
+const SprintsPage = lazyWithRetry(() => import('./pages/SprintsPage'));
 
 export const App: React.FC = () => {
   const { user, loading } = useAuth();
@@ -375,6 +376,10 @@ export const App: React.FC = () => {
           return <ProjectBoard owner={owner} repo={repo} projectId={parseInt(segments[3], 10)} />;
         }
         return <ProjectsList owner={owner} repo={repo} />;
+      }
+
+      if (subAction === 'sprints') {
+        return <SprintsPage owner={owner} repo={repo} />;
       }
 
       if (subAction === 'wiki') {

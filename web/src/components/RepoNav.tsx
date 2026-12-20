@@ -23,7 +23,8 @@ import {
   Loader2,
   Archive,
   Eye,
-  ExternalLink
+  ExternalLink,
+  Timer
 } from 'lucide-react';
 import { usePlatformFeatures } from '../lib/useFeatures';
 
@@ -32,7 +33,7 @@ interface RepoNavProps {
   permissions?: RepoResponse['permissions'];
   isStarred?: boolean;
   onToggleStar?: () => void;
-  activeTab: 'code' | 'issues' | 'pulls' | 'actions' | 'packages' | 'commits' | 'branches' | 'settings' | 'wiki' | 'pages' | 'projects';
+  activeTab: 'code' | 'issues' | 'pulls' | 'actions' | 'packages' | 'commits' | 'branches' | 'settings' | 'wiki' | 'pages' | 'projects' | 'sprints';
 }
 
 export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, onToggleStar, activeTab }) => {
@@ -322,6 +323,20 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             >
               <Kanban className="w-4 h-4" />
               <span>Projects</span>
+            </a>
+          )}
+
+          {repo.repo_type !== 'executive' && repo.enable_projects !== false && (
+            <a
+              href={`${basePath}/sprints`}
+              className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'sprints'
+                  ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
+                  : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
+              }`}
+            >
+              <Timer className="w-4 h-4" />
+              <span>Sprints</span>
             </a>
           )}
 

@@ -1,0 +1,930 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  BarChart3,
+  BookOpen,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Download,
+  Flag,
+  Kanban,
+  Layers,
+  ListTodo,
+  Play,
+  Plus,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { api, Issue, Repository, Sprint, SprintReport } from '../lib/api';
+import { RepoNav } from '../components/RepoNav';
+import { ThemedSelect } from '../components/ThemedSelect';
+
+interface SprintsPageProps {
+  owner: string;
+  repo: string;
+}
+
+const COLUMNS: { id: 'todo' | 'in_progress' | 'in_review' | 'done'; label: string; dot: string }[] = [
+  { id: 'todo', label: 'To Do', dot: 'bg-slate-400' },
+  { id: 'in_progress', label: 'In Progress', dot: 'bg-sky-500' },
+  { id: 'in_review', label: 'In Review', dot: 'bg-amber-500' },
+  { id: 'done', label: 'Done', dot: 'bg-emerald-500' },
+];
+
+const TYPE_BADGE: Record<string, string> = {
+  story: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20',
+  task: 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20',
+  bug: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20',
+  epic: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20',
+  support: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
+};
+
+const PRIO_BADGE: Record<string, string> = {
+  critical: 'text-rose-600 dark:text-rose-400',
+  high: 'text-orange-500',
+  medium: 'text-amber-500',
+  low: 'text-slate-400',
+};
+
+export const SprintsPage: React.FC<SprintsPageProps> = ({ owner, repo: repoName }) => {
+  const [repoData, setRepoData] = useState<Repository | null>(() => api.getCachedRepo(owner, repoName)?.repository || null);
+  const [canWrite, setCanWrite] = useState(false);
+  const [sprints, setSprints] = useState<Sprint[]>([]);
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [tab, setTab] = useState<'board' | 'backlog' | 'reports'>('board');
+  const [selectedSprintId, setSelectedSprintId] = useState<number | null>(null);
+  const [report, setReport] = useState<SprintReport | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [studioNotice, setStudioNotice] = useState('');
+
+  // Create Sprint Modal
+  const [showSprintModal, setShowSprintModal] = useState(false);
+  const [sprintName, setSprintName] = useState('');
+  const [sprintGoal, setSprintGoal] = useState('');
+  const [sprintStart, setSprintStart] = useState(() => new Date().toISOString().slice(0, 10));
+  const [sprintEnd, setSprintEnd] = useState(() => new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
+
+  // Quick New Ticket Modal
+  const [showTicketModal, setShowTicketModal] = useState(false);
+  const [tTitle, setTTitle] = useState('');
+  const [tContent, setTContent] = useState('');
+  const [tType, setTType] = useState('story');
+  const [tPriority, setTPriority] = useState('medium');
+  const [tPoints, setTPoints] = useState('3');
+  const [tSprintId, setTSprintId] = useState<string>('');
+  const [tDueDate, setTDueDate] = useState('');
+
+  // Complete Sprint Modal
+  const [showCompleteModal, setShowCompleteModal] = useState(false);
+  const [rolloverId, setRolloverId] = useState<string>('0');
+
+  const loadData = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [rInfo, spData] = await Promise.all([
+        api.getRepo(owner, repoName),
+        api.listSprints(owner, repoName),
+      ]);
+      setRepoData(rInfo.repository);
+      setCanWrite(Boolean(rInfo.can_write || rInfo.permissions?.write || rInfo.permissions?.admin));
+      const sList = spData.sprints || [];
+      setSprints(sList);
+      setIssues(spData.issues || []);
+
+      const active = sList.find((s) => s.status === 'active') || sList[0] || null;
+      setSelectedSprintId((prev) => (prev && sList.some((s) => s.id === prev) ? prev : active?.id ?? null));
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load sprints');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [owner, repoName]);
+
+  useEffect(() => {
+    if (tab === 'reports' && selectedSprintId) {
+      setReportLoading(true);
+      api
+        .getSprintReport(owner, repoName, selectedSprintId)
+        .then(setReport)
+        .catch(() => setReport(null))
+        .finally(() => setReportLoading(false));
+    }
+  }, [tab, selectedSprintId, owner, repoName]);
+
+  const activeSprint = useMemo(
+    () => sprints.find((s) => s.id === selectedSprintId) || sprints.find((s) => s.status === 'active') || null,
+    [sprints, selectedSprintId]
+  );
+
+  const boardIssues = useMemo(() => {
+    if (!activeSprint) return [];
+    return issues.filter((i) => i.sprint_id === activeSprint.id);
+  }, [issues, activeSprint]);
+
+  const backlogIssues = useMemo(() => issues.filter((i) => !i.sprint_id), [issues]);
+
+  const handleCreateSprint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sprintName.trim()) return;
+    try {
+      const created = await api.createSprint(owner, repoName, {
+        name: sprintName.trim(),
+        goal: sprintGoal.trim(),
+        start_date: sprintStart,
+        end_date: sprintEnd,
+      });
+      setSprints((prev) => [created, ...prev]);
+      setSelectedSprintId(created.id);
+      setShowSprintModal(false);
+      setSprintName('');
+      setSprintGoal('');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to create sprint');
+    }
+  };
+
+  const handleStartSprint = async (s: Sprint) => {
+    try {
+      const updated = await api.startSprint(owner, repoName, s.id);
+      setSprints((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      setSelectedSprintId(updated.id);
+      setTab('board');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to start sprint');
+    }
+  };
+
+  const handleCompleteSprint = async () => {
+    if (!activeSprint) return;
+    try {
+      const roll = Number(rolloverId) > 0 ? Number(rolloverId) : null;
+      await api.completeSprint(owner, repoName, activeSprint.id, roll);
+      setShowCompleteModal(false);
+      await loadData();
+      setTab('reports');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to complete sprint');
+    }
+  };
+
+  const handleMoveStatus = async (iss: Issue, col: 'todo' | 'in_progress' | 'in_review' | 'done') => {
+    try {
+      const updated = await api.updateIssueTicket(owner, repoName, iss.index_number, { status_column: col });
+      setIssues((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update ticket status');
+    }
+  };
+
+  const handleAssignSprint = async (iss: Issue, sprintIdStr: string) => {
+    const sid = Number(sprintIdStr);
+    try {
+      const updated = await api.updateIssueTicket(
+        owner,
+        repoName,
+        iss.index_number,
+        sid > 0 ? { sprint_id: sid } : { clear_sprint: true }
+      );
+      setIssues((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+    } catch (err: any) {
+      setError(err?.message || 'Failed to assign sprint');
+    }
+  };
+
+  const handleCreateTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tTitle.trim()) return;
+    try {
+      const created = await api.createIssue(owner, repoName, {
+        title: tTitle.trim(),
+        content: tContent.trim(),
+        issue_type: tType,
+        priority: tPriority,
+        story_points: Number(tPoints) || 0,
+        sprint_id: Number(tSprintId) > 0 ? Number(tSprintId) : activeSprint?.id,
+        due_date: tDueDate,
+      });
+      setIssues((prev) => [created, ...prev]);
+      setShowTicketModal(false);
+      setTTitle('');
+      setTContent('');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to create ticket');
+    }
+  };
+
+  const handleExportToStudio = async () => {
+    if (!report) return;
+    setStudioNotice('');
+    try {
+      const res = await fetch(`/api/v1/repos/${owner}/${repoName}/sprints/${report.sprint.id}/report/export?format=md`, {
+        credentials: 'include',
+      });
+      const md = await res.text();
+      await api.createStudioItem({
+        title: `${repoName}: ${report.sprint.name} Review`,
+        kind: 'deck',
+        folder: 'Sprint Reports',
+        summary: `Completion ${report.completion_pct}% (${report.completed_points}/${report.total_points} pts)`,
+        content: md,
+        theme: 'emerald',
+      });
+      setStudioNotice('Sprint Review slide deck saved to Docs & Decks Studio!');
+      setTimeout(() => setStudioNotice(''), 4000);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to export to Studio');
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50 dark:bg-dark-bg">
+      {repoData && <RepoNav repo={repoData} activeTab="sprints" />}
+
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        {/* Header Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-xl font-bold text-gray-900 dark:text-white flex items-center space-x-2">
+              <Kanban className="w-5 h-5 text-emerald-500" />
+              <span>Sprints, Backlog &amp; Delivery Reports</span>
+            </h1>
+            <p className="text-xs text-gray-500 dark:text-dark-muted mt-0.5">
+              Plan iterations, track story points, and generate burndown &amp; velocity reports linked directly to Git issues and PRs.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canWrite && (
+              <>
+                <button
+                  onClick={() => {
+                    setTSprintId(activeSprint ? String(activeSprint.id) : '');
+                    setShowTicketModal(true);
+                  }}
+                  className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50"
+                >
+                  <Plus className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>New Ticket</span>
+                </button>
+                <button
+                  onClick={() => setShowSprintModal(true)}
+                  className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create Sprint</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Sub-Navigation & Sprint Picker */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-1 text-xs font-semibold">
+            {[
+              { id: 'board', label: 'Sprint Board', icon: Kanban },
+              { id: 'backlog', label: `Backlog (${backlogIssues.length})`, icon: ListTodo },
+              { id: 'reports', label: 'Reports & Charts', icon: BarChart3 },
+            ].map((t) => {
+              const Icon = t.icon;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => setTab(t.id as any)}
+                  className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg transition-colors ${
+                    tab === t.id
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-gray-600 dark:text-dark-muted hover:text-gray-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {sprints.length > 0 && (
+            <div className="flex items-center space-x-2">
+              <div className="w-56">
+                <ThemedSelect
+                  value={selectedSprintId ? String(selectedSprintId) : ''}
+                  onChange={(v) => setSelectedSprintId(Number(v))}
+                  options={sprints.map((s) => ({
+                    value: String(s.id),
+                    label: `${s.name} (${s.status})`,
+                  }))}
+                />
+              </div>
+              {canWrite && activeSprint?.status === 'planning' && (
+                <button
+                  onClick={() => handleStartSprint(activeSprint)}
+                  className="inline-flex items-center space-x-1 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>Start Sprint</span>
+                </button>
+              )}
+              {canWrite && activeSprint?.status === 'active' && (
+                <button
+                  onClick={() => setShowCompleteModal(true)}
+                  className="inline-flex items-center space-x-1 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Complete Sprint</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {error && (
+          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-medium">
+            {error}
+          </div>
+        )}
+        {studioNotice && (
+          <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-semibold flex items-center justify-between">
+            <span>{studioNotice}</span>
+            <a href="/studio" className="underline">Open Studio →</a>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="h-64 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface animate-pulse" />
+            ))}
+          </div>
+        ) : (
+          <>
+            {/* TAB 1: SPRINT BOARD */}
+            {tab === 'board' && (
+              !activeSprint ? (
+                <div className="rounded-2xl border border-dashed border-gray-300 dark:border-dark-border bg-white/50 dark:bg-dark-surface/50 p-12 text-center space-y-3">
+                  <Layers className="w-10 h-10 mx-auto text-gray-300 dark:text-gray-600" />
+                  <h3 className="text-sm font-bold text-gray-800 dark:text-white">No sprints created yet</h3>
+                  <p className="text-xs text-gray-500 dark:text-dark-muted">
+                    Create your first sprint and assign tickets from the Backlog to start tracking delivery.
+                  </p>
+                  {canWrite && (
+                    <button
+                      onClick={() => setShowSprintModal(true)}
+                      className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Create First Sprint</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* Active Sprint Summary Banner */}
+                  <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center space-x-2">
+                        <h2 className="text-sm font-bold text-gray-900 dark:text-white">{activeSprint.name}</h2>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          activeSprint.status === 'active'
+                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                            : activeSprint.status === 'completed'
+                            ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                            : 'bg-gray-100 dark:bg-dark-bg text-gray-500'
+                        }`}>
+                          {activeSprint.status}
+                        </span>
+                      </div>
+                      {activeSprint.goal && (
+                        <p className="text-xs text-gray-500 dark:text-dark-muted mt-0.5">{activeSprint.goal}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center space-x-4 text-xs text-gray-500 dark:text-dark-muted">
+                      <span className="inline-flex items-center space-x-1">
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>{activeSprint.start_date} → {activeSprint.end_date}</span>
+                      </span>
+                      <span className="font-semibold text-gray-800 dark:text-white">
+                        {boardIssues.filter((i) => i.is_closed || i.status_column === 'done').length} / {boardIssues.length} tickets
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 4-Column Kanban */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {COLUMNS.map((col) => {
+                      const colTickets = boardIssues.filter((iss) => {
+                        const effective = iss.is_closed ? 'done' : (iss.status_column || 'todo');
+                        return effective === col.id;
+                      });
+                      const colPoints = colTickets.reduce((sum, x) => sum + (x.story_points || 0), 0);
+                      return (
+                        <div
+                          key={col.id}
+                          className="rounded-xl border border-gray-200 dark:border-dark-border bg-gray-100/60 dark:bg-dark-surface/60 p-3 space-y-3 min-h-[340px]"
+                        >
+                          <div className="flex items-center justify-between px-1">
+                            <div className="flex items-center space-x-2">
+                              <span className={`w-2 h-2 rounded-full ${col.dot}`} />
+                              <span className="text-xs font-bold text-gray-800 dark:text-white uppercase tracking-wider">
+                                {col.label}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-white dark:bg-dark-bg text-[10px] font-bold text-gray-500">
+                                {colTickets.length}
+                              </span>
+                            </div>
+                            <span className="text-[11px] font-mono text-gray-400">{colPoints} pts</span>
+                          </div>
+
+                          <div className="space-y-2.5">
+                            {colTickets.map((iss) => (
+                              <div
+                                key={iss.id}
+                                className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-3 space-y-2 shadow-2xs"
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase ${TYPE_BADGE[iss.issue_type || 'task'] || TYPE_BADGE.task}`}>
+                                    {iss.issue_type || 'task'}
+                                  </span>
+                                  <div className="flex items-center space-x-1.5 text-[11px]">
+                                    <Flag className={`w-3 h-3 ${PRIO_BADGE[iss.priority || 'medium']}`} />
+                                    <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-dark-bg font-mono font-bold text-gray-700 dark:text-dark-text">
+                                      {iss.story_points || 0}p
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <a
+                                  href={`/${owner}/${repoName}/issues/${iss.index_number}`}
+                                  className="block text-xs font-semibold text-gray-900 dark:text-white hover:text-emerald-600 dark:hover:text-emerald-400 leading-snug"
+                                >
+                                  <span className="text-gray-400 font-mono mr-1">#{iss.index_number}</span>
+                                  {iss.title}
+                                </a>
+
+                                <div className="flex items-center justify-between text-[11px] text-gray-400">
+                                  <span>{iss.assignee_name ? `@${iss.assignee_name}` : 'Unassigned'}</span>
+                                  {iss.due_date && <span className="font-mono">{iss.due_date}</span>}
+                                </div>
+
+                                {canWrite && (
+                                  <div className="pt-1.5 border-t border-gray-100 dark:border-dark-border/60 flex flex-wrap gap-1">
+                                    {COLUMNS.filter((c) => c.id !== col.id).map((targetCol) => (
+                                      <button
+                                        key={targetCol.id}
+                                        onClick={() => handleMoveStatus(iss, targetCol.id)}
+                                        className="px-2 py-0.5 rounded bg-gray-100 dark:bg-dark-bg hover:bg-emerald-500/10 hover:text-emerald-600 text-[10px] font-semibold text-gray-600 dark:text-dark-muted transition-colors"
+                                      >
+                                        → {targetCol.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )
+            )}
+
+            {/* TAB 2: BACKLOG & PLANNING */}
+            {tab === 'backlog' && (
+              <div className="space-y-6">
+                <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface overflow-hidden">
+                  <div className="px-4 py-3 bg-gray-50 dark:bg-dark-bg/50 border-b border-gray-200 dark:border-dark-border flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-gray-600 dark:text-dark-muted">
+                      Unscheduled Backlog ({backlogIssues.length} tickets)
+                    </span>
+                  </div>
+                  {backlogIssues.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-gray-400">
+                      All open tickets are assigned to a sprint.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-gray-100 dark:divide-dark-border">
+                      {backlogIssues.map((iss) => (
+                        <div key={iss.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center space-x-2.5 min-w-0">
+                            <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase ${TYPE_BADGE[iss.issue_type || 'task'] || TYPE_BADGE.task}`}>
+                              {iss.issue_type || 'task'}
+                            </span>
+                            <a
+                              href={`/${owner}/${repoName}/issues/${iss.index_number}`}
+                              className="text-xs sm:text-sm font-semibold text-gray-900 dark:text-white hover:text-emerald-600 truncate"
+                            >
+                              <span className="font-mono text-gray-400 mr-1.5">#{iss.index_number}</span>
+                              {iss.title}
+                            </a>
+                            <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-dark-bg text-[10px] font-mono font-bold text-gray-600 dark:text-dark-muted">
+                              {iss.story_points || 0} pts
+                            </span>
+                          </div>
+
+                          {canWrite && sprints.length > 0 && (
+                            <div className="w-48">
+                              <ThemedSelect
+                                value=""
+                                onChange={(v) => handleAssignSprint(iss, v)}
+                                options={[
+                                  { value: '', label: 'Move to Sprint...' },
+                                  ...sprints.map((s) => ({ value: String(s.id), label: s.name })),
+                                ]}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: REPORTS & ANALYTICS */}
+            {tab === 'reports' && (
+              reportLoading ? (
+                <div className="h-64 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface animate-pulse" />
+              ) : !report ? (
+                <div className="rounded-xl border border-dashed border-gray-300 dark:border-dark-border p-12 text-center text-xs text-gray-400">
+                  Select or create a sprint to view burndown, velocity, and delivery reports.
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {/* Export Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4">
+                    <div>
+                      <h2 className="text-sm font-bold text-gray-900 dark:text-white">
+                        {report.sprint.name} — Executive Delivery Report
+                      </h2>
+                      <p className="text-xs text-gray-500 dark:text-dark-muted">
+                        {report.sprint.start_date} to {report.sprint.end_date} • Status: {report.sprint.status}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={`/api/v1/repos/${owner}/${repoName}/sprints/${report.sprint.id}/report/export?format=csv`}
+                        className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50"
+                      >
+                        <Download className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>Export CSV</span>
+                      </a>
+                      <a
+                        href={`/api/v1/repos/${owner}/${repoName}/sprints/${report.sprint.id}/report/export?format=md`}
+                        className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50"
+                      >
+                        <Download className="w-3.5 h-3.5 text-sky-500" />
+                        <span>Export Markdown</span>
+                      </a>
+                      <button
+                        onClick={handleExportToStudio}
+                        className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Create Studio Slide Deck</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* KPI Cards */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4">
+                      <div className="text-xs text-gray-500 dark:text-dark-muted">Sprint Completion</div>
+                      <div className="text-2xl font-bold text-emerald-500 mt-1">{report.completion_pct}%</div>
+                      <div className="text-[11px] text-gray-400 mt-1">{report.completed_issues} of {report.total_issues} tickets</div>
+                    </div>
+                    <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4">
+                      <div className="text-xs text-gray-500 dark:text-dark-muted">Story Points Burned</div>
+                      <div className="text-2xl font-bold text-gray-900 dark:text-white mt-1">
+                        {report.completed_points} <span className="text-sm font-normal text-gray-400">/ {report.total_points}</span>
+                      </div>
+                      <div className="text-[11px] text-gray-400 mt-1">Committed vs delivered</div>
+                    </div>
+                    <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4">
+                      <div className="text-xs text-gray-500 dark:text-dark-muted flex items-center space-x-1">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Avg Cycle Time</span>
+                      </div>
+                      <div className="text-2xl font-bold text-sky-500 mt-1">{report.avg_cycle_time_hrs}h</div>
+                      <div className="text-[11px] text-gray-400 mt-1">Created → Closed</div>
+                    </div>
+                    <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4">
+                      <div className="text-xs text-gray-500 dark:text-dark-muted flex items-center space-x-1">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>Overdue Open</span>
+                      </div>
+                      <div className={`text-2xl font-bold mt-1 ${report.overdue_count > 0 ? 'text-rose-500' : 'text-emerald-500'}`}>
+                        {report.overdue_count}
+                      </div>
+                      <div className="text-[11px] text-gray-400 mt-1">Past due date</div>
+                    </div>
+                  </div>
+
+                  {/* Charts Grid: Burndown & Velocity */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {/* Burndown SVG */}
+                    <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-gray-600 dark:text-dark-muted">
+                          Sprint Burndown (Story Points)
+                        </h3>
+                        <div className="flex items-center space-x-3 text-[11px]">
+                          <span className="inline-flex items-center space-x-1 text-gray-400">
+                            <span className="w-3 h-0.5 bg-gray-400 inline-block" />
+                            <span>Ideal</span>
+                          </span>
+                          <span className="inline-flex items-center space-x-1 text-emerald-500 font-semibold">
+                            <span className="w-3 h-0.5 bg-emerald-500 inline-block" />
+                            <span>Remaining</span>
+                          </span>
+                        </div>
+                      </div>
+                      {(() => {
+                        const pts = report.burndown || [];
+                        const maxY = Math.max(1, report.total_points);
+                        const W = 500;
+                        const H = 180;
+                        const pad = 20;
+                        const xFor = (i: number) => pad + (pts.length > 1 ? (i / (pts.length - 1)) * (W - pad * 2) : 0);
+                        const yFor = (val: number) => H - pad - (val / maxY) * (H - pad * 2);
+                        const idealPath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xFor(i)},${yFor(p.ideal_points)}`).join(' ');
+                        const remPath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xFor(i)},${yFor(p.remaining_points)}`).join(' ');
+                        return (
+                          <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-44">
+                            <line x1={pad} y1={H - pad} x2={W - pad} y2={H - pad} stroke="currentColor" className="text-gray-200 dark:text-dark-border" />
+                            <line x1={pad} y1={pad} x2={pad} y2={H - pad} stroke="currentColor" className="text-gray-200 dark:text-dark-border" />
+                            {pts.length > 0 && (
+                              <>
+                                <path d={idealPath} fill="none" stroke="#9ca3af" strokeWidth="2" strokeDasharray="5 4" />
+                                <path d={remPath} fill="none" stroke="#10b981" strokeWidth="2.5" />
+                              </>
+                            )}
+                          </svg>
+                        );
+                      })()}
+                    </div>
+
+                    {/* Velocity SVG */}
+                    <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-gray-600 dark:text-dark-muted">
+                          Team Velocity Across Sprints
+                        </h3>
+                        <div className="flex items-center space-x-3 text-[11px]">
+                          <span className="inline-flex items-center space-x-1 text-gray-400">
+                            <span className="w-2.5 h-2.5 rounded-xs bg-slate-400/50 inline-block" />
+                            <span>Committed</span>
+                          </span>
+                          <span className="inline-flex items-center space-x-1 text-emerald-500 font-semibold">
+                            <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" />
+                            <span>Completed</span>
+                          </span>
+                        </div>
+                      </div>
+                      <div className="space-y-2.5 pt-1">
+                        {report.velocity.map((v) => {
+                          const maxV = Math.max(1, ...report.velocity.map((x) => x.committed_points));
+                          const commPct = Math.round((v.committed_points / maxV) * 100);
+                          const compPct = Math.round((v.completed_points / maxV) * 100);
+                          return (
+                            <div key={v.sprint_id} className="space-y-1 text-xs">
+                              <div className="flex justify-between">
+                                <span className="font-semibold text-gray-800 dark:text-dark-text truncate">{v.name}</span>
+                                <span className="font-mono text-gray-500">{v.completed_points} / {v.committed_points} pts</span>
+                              </div>
+                              <div className="h-3 rounded-full bg-gray-100 dark:bg-dark-bg overflow-hidden relative">
+                                <div className="h-full bg-slate-400/40 rounded-full" style={{ width: `${commPct}%` }} />
+                                <div className="h-full bg-emerald-500 rounded-full absolute inset-y-0 left-0" style={{ width: `${compPct}%` }} />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Breakdowns: Type, Priority, Assignee */}
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4 space-y-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500">By Ticket Type</h3>
+                      {Object.entries(report.by_type).map(([k, v]) => (
+                        <div key={k} className="flex items-center justify-between text-xs py-1 border-b border-gray-100 dark:border-dark-border/50 last:border-0">
+                          <span className="capitalize font-medium text-gray-700 dark:text-dark-text">{k}</span>
+                          <span className="font-mono font-bold text-gray-900 dark:text-white">{v}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4 space-y-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500">By Priority</h3>
+                      {Object.entries(report.by_priority).map(([k, v]) => (
+                        <div key={k} className="flex items-center justify-between text-xs py-1 border-b border-gray-100 dark:border-dark-border/50 last:border-0">
+                          <span className="capitalize font-medium text-gray-700 dark:text-dark-text">{k}</span>
+                          <span className="font-mono font-bold text-gray-900 dark:text-white">{v}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface p-4 space-y-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500">Assignee Workload</h3>
+                      {report.by_assignee.map((a) => (
+                        <div key={a.username} className="flex items-center justify-between text-xs py-1 border-b border-gray-100 dark:border-dark-border/50 last:border-0">
+                          <span className="font-medium text-gray-700 dark:text-dark-text">@{a.username}</span>
+                          <span className="font-mono text-gray-500">
+                            {a.completed_issues}/{a.total_issues} ({a.completed_points}/{a.total_points}p)
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Create Sprint Modal */}
+      {showSprintModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-dark-border">
+              <h2 className="text-sm font-bold text-gray-900 dark:text-white">Create Sprint</h2>
+              <button onClick={() => setShowSprintModal(false)} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
+            </div>
+            <form onSubmit={handleCreateSprint} className="p-5 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Sprint Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={sprintName}
+                  onChange={(e) => setSprintName(e.target.value)}
+                  placeholder="e.g., Sprint 12 — Core Auth"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Sprint Goal</label>
+                <textarea
+                  rows={2}
+                  value={sprintGoal}
+                  onChange={(e) => setSprintGoal(e.target.value)}
+                  placeholder="Deliver OTP merge & Vault export"
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Start Date</label>
+                  <input type="date" value={sprintStart} onChange={(e) => setSprintStart(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">End Date</label>
+                  <input type="date" value={sprintEnd} onChange={(e) => setSprintEnd(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs" />
+                </div>
+              </div>
+              <div className="flex justify-end space-x-2 pt-2">
+                <button type="button" onClick={() => setShowSprintModal(false)} className="px-4 py-2 rounded-xl border border-gray-200 dark:border-dark-border text-xs font-semibold">Cancel</button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold">Create Sprint</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Ticket Modal */}
+      {showTicketModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-dark-border">
+              <h2 className="text-sm font-bold text-gray-900 dark:text-white">Create Ticket</h2>
+              <button onClick={() => setShowTicketModal(false)} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
+            </div>
+            <form onSubmit={handleCreateTicket} className="p-5 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Summary / Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={tTitle}
+                  onChange={(e) => setTTitle(e.target.value)}
+                  placeholder="As a user, I want..."
+                  className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Type</label>
+                  <ThemedSelect
+                    value={tType}
+                    onChange={setTType}
+                    options={[
+                      { value: 'story', label: 'Story' },
+                      { value: 'task', label: 'Task' },
+                      { value: 'bug', label: 'Bug' },
+                      { value: 'epic', label: 'Epic' },
+                      { value: 'support', label: 'Support' },
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Priority</label>
+                  <ThemedSelect
+                    value={tPriority}
+                    onChange={setTPriority}
+                    options={[
+                      { value: 'critical', label: 'Critical' },
+                      { value: 'high', label: 'High' },
+                      { value: 'medium', label: 'Medium' },
+                      { value: 'low', label: 'Low' },
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Story Points</label>
+                  <ThemedSelect
+                    value={tPoints}
+                    onChange={setTPoints}
+                    options={[
+                      { value: '1', label: '1 pt' },
+                      { value: '2', label: '2 pts' },
+                      { value: '3', label: '3 pts' },
+                      { value: '5', label: '5 pts' },
+                      { value: '8', label: '8 pts' },
+                      { value: '13', label: '13 pts' },
+                    ]}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Sprint</label>
+                  <ThemedSelect
+                    value={tSprintId}
+                    onChange={setTSprintId}
+                    options={[
+                      { value: '', label: 'Backlog' },
+                      ...sprints.map((s) => ({ value: String(s.id), label: s.name })),
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Due Date</label>
+                  <input type="date" value={tDueDate} onChange={(e) => setTDueDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs" />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Description</label>
+                <textarea rows={3} value={tContent} onChange={(e) => setTContent(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-sm" />
+              </div>
+              <div className="flex justify-end space-x-2 pt-2">
+                <button type="button" onClick={() => setShowTicketModal(false)} className="px-4 py-2 rounded-xl border border-gray-200 dark:border-dark-border text-xs font-semibold">Cancel</button>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold">Create Ticket</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Complete Sprint Modal */}
+      {showCompleteModal && activeSprint && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-2xl p-5 space-y-4">
+            <h2 className="text-sm font-bold text-gray-900 dark:text-white">Complete {activeSprint.name}?</h2>
+            <p className="text-xs text-gray-500 dark:text-dark-muted">
+              Choose where to move any unfinished open tickets from this sprint:
+            </p>
+            <ThemedSelect
+              value={rolloverId}
+              onChange={setRolloverId}
+              options={[
+                { value: '0', label: 'Move open tickets back to Backlog' },
+                ...sprints.filter((s) => s.id !== activeSprint.id && s.status !== 'completed').map((s) => ({
+                  value: String(s.id),
+                  label: `Roll over to: ${s.name}`,
+                })),
+              ]}
+            />
+            <div className="flex justify-end space-x-2 pt-2">
+              <button onClick={() => setShowCompleteModal(false)} className="px-4 py-2 rounded-xl border border-gray-200 dark:border-dark-border text-xs font-semibold">Cancel</button>
+              <button onClick={handleCompleteSprint} className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-semibold">Complete Sprint</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default SprintsPage;

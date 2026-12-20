@@ -1,0 +1,342 @@
+package api
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"progit.io/progit/internal/auth"
+	"progit.io/progit/internal/database"
+)
+
+func (r *Router) handleListSprints(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+
+	repo, err := database.GetRepositoryByName(owner, repoName)
+	if err != nil || repo == nil {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+	if !database.CanUserAccessRepo(user, repo, false) {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+
+	sprints, err := database.ListSprintsByRepo(repo.ID)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to load sprints")
+		return
+	}
+	issues, err := database.ListIssuesFiltered(repo.ID, false, "all", "")
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to load tickets")
+		return
+	}
+
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"sprints": sprints,
+		"issues":  issues,
+	})
+}
+
+func (r *Router) handleCreateSprint(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	repo, err := database.GetRepositoryByName(owner, repoName)
+	if err != nil || repo == nil {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+	if !database.CanUserAccessRepo(user, repo, true) {
+		jsonError(w, http.StatusForbidden, "Write access required")
+		return
+	}
+	if repo.IsArchived {
+		jsonError(w, http.StatusBadRequest, "Repository is archived and read-only")
+		return
+	}
+
+	var body struct {
+		Name      string `json:"name"`
+		Goal      string `json:"goal"`
+		StartDate string `json:"start_date"`
+		EndDate   string `json:"end_date"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		jsonError(w, http.StatusBadRequest, "Sprint name is required")
+		return
+	}
+
+	sprint, err := database.CreateSprint(repo.ID, name, body.Goal, body.StartDate, body.EndDate, user.ID)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to create sprint")
+		return
+	}
+
+	database.CreateActivity(user.ID, user.Username, &repo.ID, owner+"/"+repoName, "sprint_create", sprint.Name)
+	jsonResponse(w, http.StatusCreated, sprint)
+}
+
+func (r *Router) handleStartSprint(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+
+	repo, err := database.GetRepositoryByName(owner, repoName)
+	if err != nil || repo == nil {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+	if !database.CanUserAccessRepo(user, repo, true) {
+		jsonError(w, http.StatusForbidden, "Write access required")
+		return
+	}
+
+	existing, err := database.GetSprintByID(repo.ID, sprintID)
+	if err != nil || existing == nil {
+		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+
+	updated, err := database.StartSprint(repo.ID, sprintID)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to start sprint")
+		return
+	}
+
+	database.CreateActivity(user.ID, user.Username, &repo.ID, owner+"/"+repoName, "sprint_start", updated.Name)
+	jsonResponse(w, http.StatusOK, updated)
+}
+
+func (r *Router) handleCompleteSprint(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+
+	repo, err := database.GetRepositoryByName(owner, repoName)
+	if err != nil || repo == nil {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+	if !database.CanUserAccessRepo(user, repo, true) {
+		jsonError(w, http.StatusForbidden, "Write access required")
+		return
+	}
+
+	existing, err := database.GetSprintByID(repo.ID, sprintID)
+	if err != nil || existing == nil {
+		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+
+	var body struct {
+		RolloverSprintID *int64 `json:"rollover_sprint_id"`
+	}
+	_ = json.NewDecoder(req.Body).Decode(&body)
+
+	updated, err := database.CompleteSprint(repo.ID, sprintID, body.RolloverSprintID)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to complete sprint")
+		return
+	}
+
+	database.CreateActivity(user.ID, user.Username, &repo.ID, owner+"/"+repoName, "sprint_complete", updated.Name)
+	jsonResponse(w, http.StatusOK, updated)
+}
+
+func (r *Router) handleUpdateIssueTicket(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	index, _ := strconv.ParseInt(req.PathValue("index"), 10, 64)
+
+	repo, err := database.GetRepositoryByName(owner, repoName)
+	if err != nil || repo == nil {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+	if !database.CanUserAccessRepo(user, repo, true) {
+		jsonError(w, http.StatusForbidden, "Write access required")
+		return
+	}
+	if repo.IsArchived {
+		jsonError(w, http.StatusBadRequest, "Repository is archived and read-only")
+		return
+	}
+
+	issue, err := database.GetIssueByIndex(repo.ID, index)
+	if err != nil || issue == nil {
+		jsonError(w, http.StatusNotFound, "Issue not found")
+		return
+	}
+
+	var body struct {
+		IssueType    *string `json:"issue_type"`
+		Priority     *string `json:"priority"`
+		StoryPoints  *int    `json:"story_points"`
+		SprintID     *int64  `json:"sprint_id"`
+		ClearSprint  bool    `json:"clear_sprint"`
+		StatusColumn *string `json:"status_column"`
+		DueDate      *string `json:"due_date"`
+		Labels       *string `json:"labels"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid JSON payload")
+		return
+	}
+
+	updated, err := database.UpdateIssueTicketMeta(
+		issue.ID,
+		body.IssueType,
+		body.Priority,
+		body.StoryPoints,
+		body.SprintID,
+		body.ClearSprint,
+		body.StatusColumn,
+		body.DueDate,
+		body.Labels,
+	)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to update ticket")
+		return
+	}
+
+	database.CreateActivity(user.ID, user.Username, &repo.ID, owner+"/"+repoName, "ticket_update", fmt.Sprintf("#%d (%s/%s/%dpts)", index, updated.StatusColumn, updated.Priority, updated.StoryPoints))
+	jsonResponse(w, http.StatusOK, updated)
+}
+
+func (r *Router) handleGetSprintReport(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+
+	repo, err := database.GetRepositoryByName(owner, repoName)
+	if err != nil || repo == nil {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+	if !database.CanUserAccessRepo(user, repo, false) {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+
+	report, err := database.GetRepoSprintReport(repo.ID, sprintID)
+	if err != nil || report == nil {
+		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+	jsonResponse(w, http.StatusOK, report)
+}
+
+func (r *Router) handleExportSprintReport(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	owner := req.PathValue("owner")
+	repoName := req.PathValue("repo")
+	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	format := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("format")))
+	if format == "" {
+		format = "csv"
+	}
+
+	repo, err := database.GetRepositoryByName(owner, repoName)
+	if err != nil || repo == nil {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+	if !database.CanUserAccessRepo(user, repo, false) {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+
+	report, err := database.GetRepoSprintReport(repo.ID, sprintID)
+	if err != nil || report == nil {
+		jsonError(w, http.StatusNotFound, "Sprint not found")
+		return
+	}
+
+	if format == "md" || format == "markdown" {
+		var sb strings.Builder
+		sb.WriteString("---\nmarp: true\ntheme: default\n---\n\n")
+		sb.WriteString(fmt.Sprintf("# %s — Sprint Review\n", report.Sprint.Name))
+		sb.WriteString(fmt.Sprintf("**Repository:** `%s/%s`  \n", owner, repoName))
+		sb.WriteString(fmt.Sprintf("**Period:** %s to %s (%s)\n\n", report.Sprint.StartDate, report.Sprint.EndDate, report.Sprint.Status))
+		if report.Sprint.Goal != "" {
+			sb.WriteString(fmt.Sprintf("> **Sprint Goal:** %s\n\n", report.Sprint.Goal))
+		}
+		sb.WriteString("---\n\n## Delivery KPIs\n\n")
+		sb.WriteString(fmt.Sprintf("- **Completion Rate:** %.1f%%\n", report.CompletionPct))
+		sb.WriteString(fmt.Sprintf("- **Tickets Completed:** %d / %d\n", report.CompletedIssues, report.TotalIssues))
+		sb.WriteString(fmt.Sprintf("- **Story Points Burned:** %d / %d pts\n", report.CompletedPoints, report.TotalPoints))
+		sb.WriteString(fmt.Sprintf("- **Avg Cycle Time:** %.1f hrs\n", report.AvgCycleTimeHrs))
+		sb.WriteString(fmt.Sprintf("- **Overdue Open Tickets:** %d\n\n", report.OverdueCount))
+
+		sb.WriteString("---\n\n## Assignee Breakdown\n\n| Assignee | Done / Total | Points Burned |\n| --- | --- | --- |\n")
+		for _, a := range report.ByAssignee {
+			sb.WriteString(fmt.Sprintf("| @%s | %d / %d | %d / %d |\n", a.Username, a.CompletedIssues, a.TotalIssues, a.CompletedPoints, a.TotalPoints))
+		}
+
+		sb.WriteString("\n---\n\n## Sprint Tickets\n\n| # | Type | Priority | Points | Status | Title |\n| --- | --- | --- | --- | --- | --- |\n")
+		for _, iss := range report.Issues {
+			sb.WriteString(fmt.Sprintf("| #%d | %s | %s | %d | %s | %s |\n", iss.IndexNumber, iss.IssueType, iss.Priority, iss.StoryPoints, iss.StatusColumn, strings.ReplaceAll(iss.Title, "|", "\\|")))
+		}
+
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fmt.Sprintf("sprint-%d-report.md", sprintID)))
+		_, _ = w.Write([]byte(sb.String()))
+		return
+	}
+
+	var buf bytes.Buffer
+	cw := csv.NewWriter(&buf)
+	_ = cw.Write([]string{"Index", "Title", "Type", "Priority", "StoryPoints", "Status", "Assignee", "DueDate", "Labels", "Closed"})
+	for _, iss := range report.Issues {
+		_ = cw.Write([]string{
+			fmt.Sprintf("#%d", iss.IndexNumber),
+			iss.Title,
+			iss.IssueType,
+			iss.Priority,
+			strconv.Itoa(iss.StoryPoints),
+			iss.StatusColumn,
+			iss.AssigneeName,
+			iss.DueDate,
+			iss.Labels,
+			strconv.FormatBool(iss.IsClosed),
+		})
+	}
+	cw.Flush()
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fmt.Sprintf("sprint-%d-report.csv", sprintID)))
+	_, _ = w.Write(buf.Bytes())
+}

@@ -124,6 +124,13 @@ type Issue struct {
 	IsClosed       bool       `json:"is_closed"`
 	ClosedAt       *time.Time `json:"closed_at,omitempty"`
 	NumComments    int        `json:"num_comments"`
+	IssueType      string     `json:"issue_type"`
+	Priority       string     `json:"priority"`
+	StoryPoints    int        `json:"story_points"`
+	SprintID       *int64     `json:"sprint_id,omitempty"`
+	StatusColumn   string     `json:"status_column"`
+	DueDate        string     `json:"due_date,omitempty"`
+	Labels         string     `json:"labels,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 }

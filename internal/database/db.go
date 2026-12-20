@@ -838,6 +838,29 @@ func runMigrations(db *sql.DB) error {
 		CREATE INDEX IF NOT EXISTS idx_pr_otps_lookup ON pr_otps(repo_id, pr_index, user_id, used);
 	`)
 	_, _ = db.Exec(`ALTER TABLE pr_otps ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`
+		CREATE TABLE IF NOT EXISTS sprints (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			repo_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+			name TEXT NOT NULL,
+			goal TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'planning',
+			start_date TEXT NOT NULL DEFAULT '',
+			end_date TEXT NOT NULL DEFAULT '',
+			created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+			completed_at DATETIME,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE INDEX IF NOT EXISTS idx_sprints_repo ON sprints(repo_id, status, id DESC);
+	`)
+	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN issue_type TEXT NOT NULL DEFAULT 'task'`)
+	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'`)
+	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN story_points INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN sprint_id INTEGER REFERENCES sprints(id) ON DELETE SET NULL`)
+	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN status_column TEXT NOT NULL DEFAULT 'todo'`)
+	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN due_date TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN labels TEXT NOT NULL DEFAULT ''`)
 
 	_, _ = db.Exec(`
 		CREATE TABLE IF NOT EXISTS pull_reviews (
@@ -2288,7 +2311,9 @@ func GetIssueByID(id int64) (*Issue, error) {
 		       i.title, i.content, i.is_pull, i.is_closed, i.closed_at,
 		       (SELECT COUNT(*) FROM comments c WHERE c.issue_id = i.id),
 		       i.created_at, i.updated_at,
-		       i.assignee_id, COALESCE(au.username, ''), COALESCE(au.avatar_url, '')
+		       i.assignee_id, COALESCE(au.username, ''), COALESCE(au.avatar_url, ''),
+		       COALESCE(i.issue_type, 'task'), COALESCE(i.priority, 'medium'), COALESCE(i.story_points, 0),
+		       i.sprint_id, COALESCE(i.status_column, 'todo'), COALESCE(i.due_date, ''), COALESCE(i.labels, '')
 		FROM issues i
 		JOIN repositories r ON r.id = i.repo_id
 		JOIN users u ON u.id = r.owner_id
@@ -2297,7 +2322,8 @@ func GetIssueByID(id int64) (*Issue, error) {
 		WHERE i.id = ?
 	`, id).Scan(&iss.ID, &iss.RepoID, &iss.RepoOwner, &iss.RepoName, &iss.IndexNumber, &iss.PosterID, &iss.PosterName, &iss.PosterAvatar,
 		&iss.Title, &iss.Content, &iss.IsPull, &iss.IsClosed, &iss.ClosedAt, &iss.NumComments, &iss.CreatedAt, &iss.UpdatedAt,
-		&assigneeID, &assigneeName, &assigneeAvatar)
+		&assigneeID, &assigneeName, &assigneeAvatar,
+		&iss.IssueType, &iss.Priority, &iss.StoryPoints, &iss.SprintID, &iss.StatusColumn, &iss.DueDate, &iss.Labels)
 	if err != nil {
 		return nil, err
 	}
@@ -2326,7 +2352,9 @@ func ListIssuesFiltered(repoID int64, isPull bool, state string, assigneeUsernam
 		       i.title, i.content, i.is_pull, i.is_closed, i.closed_at,
 		       (SELECT COUNT(*) FROM comments c WHERE c.issue_id = i.id),
 		       i.created_at, i.updated_at,
-		       i.assignee_id, COALESCE(au.username, ''), COALESCE(au.avatar_url, '')
+		       i.assignee_id, COALESCE(au.username, ''), COALESCE(au.avatar_url, ''),
+		       COALESCE(i.issue_type, 'task'), COALESCE(i.priority, 'medium'), COALESCE(i.story_points, 0),
+		       i.sprint_id, COALESCE(i.status_column, 'todo'), COALESCE(i.due_date, ''), COALESCE(i.labels, '')
 		FROM issues i
 		JOIN repositories r ON r.id = i.repo_id
 		JOIN users u ON u.id = r.owner_id
@@ -2359,7 +2387,8 @@ func ListIssuesFiltered(repoID int64, isPull bool, state string, assigneeUsernam
 		var assigneeName, assigneeAvatar string
 		if err := rows.Scan(&iss.ID, &iss.RepoID, &iss.RepoOwner, &iss.RepoName, &iss.IndexNumber, &iss.PosterID, &iss.PosterName, &iss.PosterAvatar,
 			&iss.Title, &iss.Content, &iss.IsPull, &iss.IsClosed, &iss.ClosedAt, &iss.NumComments, &iss.CreatedAt, &iss.UpdatedAt,
-			&assigneeID, &assigneeName, &assigneeAvatar); err != nil {
+			&assigneeID, &assigneeName, &assigneeAvatar,
+			&iss.IssueType, &iss.Priority, &iss.StoryPoints, &iss.SprintID, &iss.StatusColumn, &iss.DueDate, &iss.Labels); err != nil {
 			return nil, err
 		}
 		iss.AssigneeID = assigneeID

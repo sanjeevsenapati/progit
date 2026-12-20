@@ -135,8 +135,72 @@ export interface Issue {
   content: string;
   is_pull: boolean;
   is_closed: boolean;
+  closed_at?: string;
   num_comments: number;
+  issue_type?: 'story' | 'task' | 'bug' | 'epic' | 'support';
+  priority?: 'critical' | 'high' | 'medium' | 'low';
+  story_points?: number;
+  sprint_id?: number;
+  status_column?: 'todo' | 'in_progress' | 'in_review' | 'done';
+  due_date?: string;
+  labels?: string;
   created_at: string;
+}
+
+export interface Sprint {
+  id: number;
+  repo_id: number;
+  name: string;
+  goal: string;
+  status: 'planning' | 'active' | 'completed';
+  start_date: string;
+  end_date: string;
+  created_by?: number;
+  completed_at?: string;
+  created_at: string;
+  updated_at: string;
+  total_issues: number;
+  done_issues: number;
+  total_points: number;
+  done_points: number;
+}
+
+export interface SprintReport {
+  sprint: Sprint;
+  total_issues: number;
+  completed_issues: number;
+  open_issues: number;
+  total_points: number;
+  completed_points: number;
+  completion_pct: number;
+  overdue_count: number;
+  avg_cycle_time_hrs: number;
+  by_type: Record<string, number>;
+  by_priority: Record<string, number>;
+  by_status: Record<string, number>;
+  by_assignee: {
+    username: string;
+    total_issues: number;
+    completed_issues: number;
+    total_points: number;
+    completed_points: number;
+  }[];
+  burndown: {
+    date: string;
+    ideal_points: number;
+    remaining_points: number;
+    completed_today: number;
+  }[];
+  velocity: {
+    sprint_id: number;
+    name: string;
+    status: string;
+    committed_points: number;
+    completed_points: number;
+    total_issues: number;
+    completed_issues: number;
+  }[];
+  issues: Issue[];
 }
 
 export interface Comment {
@@ -715,11 +779,75 @@ export const api = {
     return fetchJSON<Issue[]>(url);
   },
 
-  async createIssue(owner: string, repo: string, data: { title: string; content: string; assignee?: string }) {
+  async createIssue(
+    owner: string,
+    repo: string,
+    data: {
+      title: string;
+      content: string;
+      assignee?: string;
+      issue_type?: string;
+      priority?: string;
+      story_points?: number;
+      sprint_id?: number;
+      status_column?: string;
+      due_date?: string;
+      labels?: string;
+    }
+  ) {
     return fetchJSON<Issue>(`/api/v1/repos/${owner}/${repo}/issues`, {
       method: 'POST',
       body: JSON.stringify(data),
     });
+  },
+
+  async listSprints(owner: string, repo: string) {
+    return fetchJSON<{ sprints: Sprint[]; issues: Issue[] }>(`/api/v1/repos/${owner}/${repo}/sprints`);
+  },
+
+  async createSprint(owner: string, repo: string, data: { name: string; goal?: string; start_date?: string; end_date?: string }) {
+    return fetchJSON<Sprint>(`/api/v1/repos/${owner}/${repo}/sprints`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async startSprint(owner: string, repo: string, sprintId: number) {
+    return fetchJSON<Sprint>(`/api/v1/repos/${owner}/${repo}/sprints/${sprintId}/start`, {
+      method: 'POST',
+    });
+  },
+
+  async completeSprint(owner: string, repo: string, sprintId: number, rolloverSprintId?: number | null) {
+    return fetchJSON<Sprint>(`/api/v1/repos/${owner}/${repo}/sprints/${sprintId}/complete`, {
+      method: 'POST',
+      body: JSON.stringify({ rollover_sprint_id: rolloverSprintId || undefined }),
+    });
+  },
+
+  async updateIssueTicket(
+    owner: string,
+    repo: string,
+    index: number,
+    data: Partial<{
+      issue_type: string;
+      priority: string;
+      story_points: number;
+      sprint_id: number;
+      clear_sprint: boolean;
+      status_column: string;
+      due_date: string;
+      labels: string;
+    }>
+  ) {
+    return fetchJSON<Issue>(`/api/v1/repos/${owner}/${repo}/issues/${index}/ticket`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async getSprintReport(owner: string, repo: string, sprintId: number) {
+    return fetchJSON<SprintReport>(`/api/v1/repos/${owner}/${repo}/sprints/${sprintId}/report`);
   },
 
   async getIssue(owner: string, repo: string, index: number) {

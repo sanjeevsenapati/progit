@@ -560,9 +560,18 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/issues", r.handleCreateIssue)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/issues/{index}", r.handleGetIssue)
 	r.mux.HandleFunc("PATCH /api/v1/repos/{owner}/{repo}/issues/{index}", r.handleUpdateIssue)
+	r.mux.HandleFunc("PATCH /api/v1/repos/{owner}/{repo}/issues/{index}/ticket", r.handleUpdateIssueTicket)
 	r.mux.HandleFunc("PUT /api/v1/repos/{owner}/{repo}/issues/{index}/assignee", r.handleAssignIssue)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/issues/{index}/comments", r.handleListComments)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/issues/{index}/comments", r.handleAddComment)
+
+	// Sprints & Ticketing Reports
+	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/sprints", r.handleListSprints)
+	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/sprints", r.handleCreateSprint)
+	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/sprints/{id}/start", r.handleStartSprint)
+	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/sprints/{id}/complete", r.handleCompleteSprint)
+	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/sprints/{id}/report", r.handleGetSprintReport)
+	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/sprints/{id}/report/export", r.handleExportSprintReport)
 
 	// Pull Requests
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/pulls", r.handleListPulls)
@@ -3125,9 +3134,16 @@ func (r *Router) handleCreateIssue(w http.ResponseWriter, req *http.Request) {
 	}
 
 	var body struct {
-		Title    string  `json:"title"`
-		Content  string  `json:"content"`
-		Assignee *string `json:"assignee"`
+		Title        string  `json:"title"`
+		Content      string  `json:"content"`
+		Assignee     *string `json:"assignee"`
+		IssueType    *string `json:"issue_type"`
+		Priority     *string `json:"priority"`
+		StoryPoints  *int    `json:"story_points"`
+		SprintID     *int64  `json:"sprint_id"`
+		StatusColumn *string `json:"status_column"`
+		DueDate      *string `json:"due_date"`
+		Labels       *string `json:"labels"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		jsonError(w, http.StatusBadRequest, "Invalid request body")
@@ -3158,6 +3174,12 @@ func (r *Router) handleCreateIssue(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+
+	if body.IssueType != nil || body.Priority != nil || body.StoryPoints != nil || body.SprintID != nil || body.StatusColumn != nil || body.DueDate != nil || body.Labels != nil {
+		if updated, uErr := database.UpdateIssueTicketMeta(issue.ID, body.IssueType, body.Priority, body.StoryPoints, body.SprintID, false, body.StatusColumn, body.DueDate, body.Labels); uErr == nil && updated != nil {
+			issue = updated
+		}
 	}
 
 	if assigneeID != nil && issue.AssigneeName != "" {
