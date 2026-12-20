@@ -4,45 +4,7 @@ import { usePlatformFeatures } from './lib/useFeatures';
 import { Navbar } from './components/Navbar';
 import { Landing } from './pages/Landing';
 import { Login } from './pages/Login';
-import { Register } from './pages/Register';
-import { ForgotPassword } from './pages/ForgotPassword';
 import { Dashboard } from './pages/Dashboard';
-import { Explore } from './pages/Explore';
-import { NewRepo } from './pages/NewRepo';
-import { RepoCode } from './pages/RepoCode';
-import { FileView } from './pages/FileView';
-import { FileEditor } from './pages/FileEditor';
-import { UploadFiles } from './pages/UploadFiles';
-import { Commits } from './pages/Commits';
-import { CommitDetail } from './pages/CommitDetail';
-import { Branches } from './pages/Branches';
-import { Tags } from './pages/Tags';
-import { Releases } from './pages/Releases';
-import { IssuesList } from './pages/IssuesList';
-import { NewIssue } from './pages/NewIssue';
-import { IssueDetail } from './pages/IssueDetail';
-import { PullsList } from './pages/PullsList';
-import { CompareBranches } from './pages/CompareBranches';
-import { PullDetail } from './pages/PullDetail';
-import { Actions } from './pages/Actions';
-import { Packages } from './pages/Packages';
-import { UserSettings } from './pages/UserSettings';
-import { RepoSettings } from './pages/RepoSettings';
-import { Wiki } from './pages/Wiki';
-import { PagesSettings } from './pages/PagesSettings';
-import { AdminDashboard } from './pages/AdminDashboard';
-import { UserProfile } from './pages/UserProfile';
-import { Install } from './pages/Install';
-import { ProjectsList } from './pages/ProjectsList';
-import { ProjectBoard } from './pages/ProjectBoard';
-import { NewOrg } from './pages/NewOrg';
-import { OrgView } from './pages/OrgView';
-import { Messages } from './pages/Messages';
-import { ImportRepo } from './pages/ImportRepo';
-import { FormsWorkspace } from './pages/FormsWorkspace';
-import { PublicForm } from './pages/PublicForm';
-import { StudioWorkspace } from './pages/StudioWorkspace';
-import { PublicStudioView } from './pages/PublicStudioView';
 import { GlobalDialogProvider } from './components/ModalDialog';
 import { initLinkInterceptor, navigate, onNavigate, onProgress } from './lib/router';
 
@@ -64,6 +26,50 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
     }
   });
 }
+
+const lazyNamed = <K extends string, M extends Record<K, React.ComponentType<any>>>(
+  loader: () => Promise<M>,
+  name: K
+) => lazyWithRetry(() => loader().then(m => ({ default: m[name] })));
+
+const Register = lazyNamed(() => import('./pages/Register'), 'Register');
+const ForgotPassword = lazyNamed(() => import('./pages/ForgotPassword'), 'ForgotPassword');
+const Explore = lazyNamed(() => import('./pages/Explore'), 'Explore');
+const NewRepo = lazyNamed(() => import('./pages/NewRepo'), 'NewRepo');
+const RepoCode = lazyNamed(() => import('./pages/RepoCode'), 'RepoCode');
+const FileView = lazyNamed(() => import('./pages/FileView'), 'FileView');
+const FileEditor = lazyNamed(() => import('./pages/FileEditor'), 'FileEditor');
+const UploadFiles = lazyNamed(() => import('./pages/UploadFiles'), 'UploadFiles');
+const Commits = lazyNamed(() => import('./pages/Commits'), 'Commits');
+const CommitDetail = lazyNamed(() => import('./pages/CommitDetail'), 'CommitDetail');
+const Branches = lazyNamed(() => import('./pages/Branches'), 'Branches');
+const Tags = lazyNamed(() => import('./pages/Tags'), 'Tags');
+const Releases = lazyNamed(() => import('./pages/Releases'), 'Releases');
+const IssuesList = lazyNamed(() => import('./pages/IssuesList'), 'IssuesList');
+const NewIssue = lazyNamed(() => import('./pages/NewIssue'), 'NewIssue');
+const IssueDetail = lazyNamed(() => import('./pages/IssueDetail'), 'IssueDetail');
+const PullsList = lazyNamed(() => import('./pages/PullsList'), 'PullsList');
+const CompareBranches = lazyNamed(() => import('./pages/CompareBranches'), 'CompareBranches');
+const PullDetail = lazyNamed(() => import('./pages/PullDetail'), 'PullDetail');
+const Actions = lazyNamed(() => import('./pages/Actions'), 'Actions');
+const Packages = lazyNamed(() => import('./pages/Packages'), 'Packages');
+const UserSettings = lazyNamed(() => import('./pages/UserSettings'), 'UserSettings');
+const RepoSettings = lazyNamed(() => import('./pages/RepoSettings'), 'RepoSettings');
+const Wiki = lazyNamed(() => import('./pages/Wiki'), 'Wiki');
+const PagesSettings = lazyNamed(() => import('./pages/PagesSettings'), 'PagesSettings');
+const AdminDashboard = lazyNamed(() => import('./pages/AdminDashboard'), 'AdminDashboard');
+const UserProfile = lazyNamed(() => import('./pages/UserProfile'), 'UserProfile');
+const Install = lazyNamed(() => import('./pages/Install'), 'Install');
+const ProjectsList = lazyNamed(() => import('./pages/ProjectsList'), 'ProjectsList');
+const ProjectBoard = lazyNamed(() => import('./pages/ProjectBoard'), 'ProjectBoard');
+const NewOrg = lazyNamed(() => import('./pages/NewOrg'), 'NewOrg');
+const OrgView = lazyNamed(() => import('./pages/OrgView'), 'OrgView');
+const Messages = lazyNamed(() => import('./pages/Messages'), 'Messages');
+const ImportRepo = lazyNamed(() => import('./pages/ImportRepo'), 'ImportRepo');
+const FormsWorkspace = lazyNamed(() => import('./pages/FormsWorkspace'), 'FormsWorkspace');
+const PublicForm = lazyNamed(() => import('./pages/PublicForm'), 'PublicForm');
+const StudioWorkspace = lazyNamed(() => import('./pages/StudioWorkspace'), 'StudioWorkspace');
+const PublicStudioView = lazyNamed(() => import('./pages/PublicStudioView'), 'PublicStudioView');
 
 class RouteErrorBoundary extends React.Component<
   { children: React.ReactNode },
