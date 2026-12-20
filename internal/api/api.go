@@ -629,6 +629,7 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("GET /api/v1/orgs/{org}", r.handleGetOrg)
 	r.mux.HandleFunc("PATCH /api/v1/orgs/{org}", r.handleUpdateOrg)
 	r.mux.HandleFunc("PUT /api/v1/orgs/{org}", r.handleUpdateOrg)
+	r.mux.HandleFunc("DELETE /api/v1/orgs/{org}", r.handleDeleteOrg)
 	r.mux.HandleFunc("GET /api/v1/orgs/{org}/members", r.handleListOrgMembers)
 	r.mux.HandleFunc("POST /api/v1/orgs/{org}/members", r.handleAddOrgMember)
 	r.mux.HandleFunc("DELETE /api/v1/orgs/{org}/members/{username}", r.handleRemoveOrgMember)
@@ -7406,6 +7407,41 @@ func (r *Router) handleUpdateOrg(w http.ResponseWriter, req *http.Request) {
 	jsonResponse(w, http.StatusOK, map[string]any{
 		"organization": updatedOrg,
 		"message":      "Organization profile updated successfully",
+	})
+}
+
+func (r *Router) handleDeleteOrg(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
+	orgName := req.PathValue("org")
+	org, err := database.GetOrgByName(orgName)
+	if err != nil || org == nil {
+		jsonError(w, http.StatusNotFound, "Organization not found")
+		return
+	}
+
+	if !user.IsAdmin && !database.IsOrgAdmin(org.ID, user.ID) {
+		jsonError(w, http.StatusForbidden, "Only organization administrators can delete this organization")
+		return
+	}
+
+	deletedName, err := database.DeleteOrganization(org.ID)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, fmt.Sprintf("Failed to delete organization: %v", err))
+		return
+	}
+
+	if deletedName != "" && r.cfg.Repository.Root != "" {
+		_ = os.RemoveAll(filepath.Join(r.cfg.Repository.Root, deletedName))
+	}
+
+	database.CreateActivity(user.ID, user.Username, nil, org.Name, "delete_org", fmt.Sprintf("Deleted organization %s", org.Name))
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"message": "Organization deleted successfully",
 	})
 }
 

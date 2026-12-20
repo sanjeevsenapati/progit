@@ -51,6 +51,7 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
   const [editWebsite, setEditWebsite] = useState('');
   const [editAvatarUrl, setEditAvatarUrl] = useState('');
   const [savingOrg, setSavingOrg] = useState(false);
+  const [deletingOrg, setDeletingOrg] = useState(false);
 
   // Add member modal
   const [newMemberUser, setNewMemberUser] = useState('');
@@ -697,6 +698,46 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
                   </button>
                 </div>
               </form>
+            </div>
+
+            {/* Danger Zone: Delete Organization */}
+            <div className="p-6 rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/40 dark:bg-rose-950/15 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-sm font-bold text-rose-700 dark:text-rose-400">
+                    Danger Zone — Delete Organization
+                  </h3>
+                  <p className="text-xs text-rose-600/80 dark:text-rose-300/80 mt-0.5">
+                    Permanently delete <strong>@{org.name}</strong> along with all its repositories, teams, members, and sprints. This action cannot be undone.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={deletingOrg}
+                  onClick={async () => {
+                    const ok = await showModalConfirm({
+                      title: `Delete Organization @${org.name}?`,
+                      message: `This will permanently delete @${org.name} and ALL ${org.num_repos} repositories, teams, sprints, and issues inside it. This cannot be undone.`,
+                      confirmText: 'Delete Organization',
+                      isDanger: true,
+                    });
+                    if (!ok) return;
+                    setDeletingOrg(true);
+                    try {
+                      await api.deleteOrg(org.name);
+                      showToast(`Organization @${org.name} deleted`, 'success');
+                      window.location.href = '/';
+                    } catch (err: any) {
+                      showToast(err?.message || 'Failed to delete organization', 'error');
+                      setDeletingOrg(false);
+                    }
+                  }}
+                  className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{deletingOrg ? 'Deleting...' : 'Delete Organization'}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}

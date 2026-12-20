@@ -1618,6 +1618,12 @@ export const api = {
     });
   },
 
+  async deleteOrg(name: string) {
+    return fetchJSON<{ message: string }>(`/api/v1/orgs/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    });
+  },
+
   async listOrgMembers(orgName: string) {
     return fetchJSON<OrgMember[]>(`/api/v1/orgs/${orgName}/members`);
   },

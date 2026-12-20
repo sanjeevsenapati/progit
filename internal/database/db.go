@@ -3129,6 +3129,39 @@ func UpdateOrganization(orgID int64, fullName, description, location, website, a
 	return GetOrgByID(orgID)
 }
 
+func DeleteOrganization(orgID int64) (string, error) {
+	var orgName string
+	if err := DB.QueryRow(`SELECT name FROM organizations WHERE id = ?`, orgID).Scan(&orgName); err != nil {
+		return "", err
+	}
+
+	// Delete all repositories owned by the organization
+	rows, err := DB.Query(`SELECT id FROM repositories WHERE owner_name = ? COLLATE NOCASE`, orgName)
+	if err == nil {
+		var repoIDs []int64
+		for rows.Next() {
+			var rid int64
+			if err := rows.Scan(&rid); err == nil {
+				repoIDs = append(repoIDs, rid)
+			}
+		}
+		rows.Close()
+		for _, rid := range repoIDs {
+			_ = DeleteRepository(rid)
+		}
+	}
+
+	_, _ = DB.Exec(`DELETE FROM sprints WHERE org_id = ?`, orgID)
+	_, _ = DB.Exec(`DELETE FROM team_members WHERE team_id IN (SELECT id FROM teams WHERE org_id = ?)`, orgID)
+	_, _ = DB.Exec(`DELETE FROM teams WHERE org_id = ?`, orgID)
+	_, _ = DB.Exec(`DELETE FROM org_members WHERE org_id = ?`, orgID)
+	if _, err := DB.Exec(`DELETE FROM organizations WHERE id = ?`, orgID); err != nil {
+		return "", fmt.Errorf("delete organization: %w", err)
+	}
+	_, _ = DB.Exec(`DELETE FROM users WHERE username = ? COLLATE NOCASE`, orgName)
+	return orgName, nil
+}
+
 func ListUserOrganizations(userID int64) ([]Organization, error) {
 	rows, err := DB.Query(`
 		SELECT o.id, o.name, o.full_name, o.description, o.avatar_url, o.location, o.website, o.created_at, o.updated_at
