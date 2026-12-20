@@ -119,6 +119,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
   const [tPoints, setTPoints] = useState('3');
   const [tSprintId, setTSprintId] = useState<string>('');
   const [tDueDate, setTDueDate] = useState('');
+  const [tReviewer, setTReviewer] = useState('');
 
   // Complete Sprint Modal
   const [showCompleteModal, setShowCompleteModal] = useState(false);
@@ -410,15 +411,25 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
         story_points: Number(tPoints) || 0,
         sprint_id: Number(tSprintId) > 0 ? Number(tSprintId) : (activeSprint && activeSprint.status !== 'completed' ? activeSprint.id : undefined),
         due_date: tDueDate,
+        reviewer: tReviewer || undefined,
       });
       setIssues((prev) => [created, ...prev]);
       setShowTicketModal(false);
       setTTitle('');
       setTContent('');
+      setTReviewer('');
     } catch (err: any) {
       setError(err?.message || 'Failed to create ticket');
     }
   };
+
+  useEffect(() => {
+    if (!showTicketModal) return;
+    const targetOwner = isOrgMode ? org : owner;
+    const targetRepo = isOrgMode ? (tRepoName || orgRepos[0]?.name || '') : repoName;
+    if (!targetOwner || !targetRepo) return;
+    api.listRepoAssignees(targetOwner, targetRepo).then((list) => setEligibleReviewers(list || [])).catch(() => {});
+  }, [showTicketModal, isOrgMode, org, owner, repoName, tRepoName, orgRepos]);
 
   const exportUrlBase = isOrgMode
     ? `/api/v1/orgs/${encodeURIComponent(org)}/sprints`
@@ -751,7 +762,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                                     {iss.due_date && <span className="font-mono">{iss.due_date}</span>}
                                   </div>
 
-                                  {(col.id === 'in_review' || iss.reviewer_name) && (
+                                  {(col.id === 'in_progress' || col.id === 'in_review' || iss.reviewer_name) && (
                                     <div className="flex items-center justify-between gap-1 text-[10px]">
                                       <span className="inline-flex items-center space-x-1 text-gray-500 dark:text-dark-muted truncate">
                                         <ShieldCheck className="w-3 h-3 text-amber-500 shrink-0" />
@@ -759,12 +770,20 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                                       </span>
                                       {iss.review_approved ? (
                                         <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold shrink-0">
-                                          Approved
+                                          Reviewed
                                         </span>
                                       ) : col.id === 'in_review' ? (
                                         <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold shrink-0">
                                           Needs Approval
                                         </span>
+                                      ) : col.id === 'in_progress' && canWrite && !iss.reviewer_name ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => openTicketModal(iss)}
+                                          className="text-amber-600 dark:text-amber-400 hover:underline font-semibold shrink-0"
+                                        >
+                                          + Reviewer
+                                        </button>
                                       ) : null}
                                     </div>
                                   )}
@@ -778,14 +797,14 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                                       <MessageSquare className="w-3 h-3" />
                                       <span>History &amp; Review ({iss.num_comments || 0})</span>
                                     </button>
-                                    {canWrite && col.id === 'in_review' && user?.username === iss.reviewer_name && !iss.review_approved && (
+                                    {canWrite && (col.id === 'in_review' || col.id === 'in_progress') && user?.username === iss.reviewer_name && !iss.review_approved && (
                                       <button
                                         type="button"
                                         disabled={reviewActionBusy}
                                         onClick={() => handleReviewDecision(iss, 'approve')}
                                         className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold"
                                       >
-                                        ✓ Approve
+                                        ✓ Mark Reviewed
                                       </button>
                                     )}
                                   </div>
@@ -1563,6 +1582,17 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                   <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Due Date</label>
                   <input type="date" value={tDueDate} onChange={(e) => setTDueDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs" />
                 </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Reviewer (optional)</label>
+                <ThemedSelect
+                  value={tReviewer}
+                  onChange={setTReviewer}
+                  options={[
+                    { value: '', label: 'Unassigned Reviewer' },
+                    ...eligibleReviewers.map((u) => ({ value: u.username, label: `@${u.username}` })),
+                  ]}
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">Description</label>

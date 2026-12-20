@@ -792,6 +792,7 @@ export const api = {
       title: string;
       content: string;
       assignee?: string;
+      reviewer?: string;
       issue_type?: string;
       priority?: string;
       story_points?: number;
