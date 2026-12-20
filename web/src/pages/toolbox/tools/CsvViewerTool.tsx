@@ -3,13 +3,13 @@ import { ArrowUpDown, Download, FileSpreadsheet, Search, Upload } from 'lucide-r
 import { CopyButton, ThemedSelect } from '../components/ToolUI';
 
 const SAMPLE_CSV = `id,name,role,email,status,created_at
-101,Sanjeev Senapati,Owner,sanjeev@progit.dev,Active,2026-01-15
-102,Alex Chen,Senior SRE,alex@progit.dev,Active,2026-02-01
-103,Sarah Miller,Core Developer,sarah@progit.dev,Active,2026-02-14
-104,DevOps Bot,Service Account,bot@progit.dev,Active,2026-03-01
+101,Sanjeev Senapati,Owner,sanjeev@progit.co.in,Active,2026-01-15
+102,Alex Chen,Senior SRE,alex@progit.co.in,Active,2026-02-01
+103,Sarah Miller,Core Developer,sarah@progit.co.in,Active,2026-02-14
+104,DevOps Bot,Service Account,bot@progit.co.in,Active,2026-03-01
 105,Guest User,Auditor,guest@external.com,Suspended,2026-03-20
-106,Elena Rostova,Security Architect,elena@progit.dev,Active,2026-04-05
-107,Marcus Vance,Frontend Lead,marcus@progit.dev,Active,2026-04-18
+106,Elena Rostova,Security Architect,elena@progit.co.in,Active,2026-04-05
+107,Marcus Vance,Frontend Lead,marcus@progit.co.in,Active,2026-04-18
 108,CiCd Runner,Automation,runner@internal.net,Active,2026-05-01`;
 
 export const CsvViewerTool: React.FC = () => {

@@ -837,6 +837,32 @@ func TestRevertAndDropHeadCommit(t *testing.T) {
 	}
 }
 
+func TestPruneOldCommitsKeepLast(t *testing.T) {
+	repoPath := filepath.Join(t.TempDir(), "exec.git")
+	if err := InitRepositoryWithReadme(repoPath, "exec", "desc", "main", "Tester", "tester@example.com"); err != nil {
+		t.Fatalf("InitRepositoryWithReadme failed: %v", err)
+	}
+	for i := 1; i <= 5; i++ {
+		s := string(rune('0' + i))
+		if _, _, err := SaveFile(repoPath, "main", "f"+s+".txt", "v"+s, "Tester", "tester@example.com", "Commit "+s, ""); err != nil {
+			t.Fatalf("SaveFile %d failed: %v", i, err)
+		}
+	}
+	if err := PruneOldCommitsKeepLast(repoPath, "main", 3); err != nil {
+		t.Fatalf("PruneOldCommitsKeepLast failed: %v", err)
+	}
+	commits, err := GetCommits(repoPath, "main", 20, 0)
+	if err != nil {
+		t.Fatalf("GetCommits failed: %v", err)
+	}
+	if len(commits) != 3 {
+		t.Fatalf("expected 3 commits after pruning, got %d", len(commits))
+	}
+	if blob, err := GetBlobWithLimit(repoPath, "main", "f5.txt", 1024); err != nil || blob.Content != "v5" {
+		t.Fatalf("expected f5.txt intact, got %v %v", blob, err)
+	}
+}
+
 
 
 

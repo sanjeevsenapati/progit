@@ -234,6 +234,7 @@ func runMigrations(db *sql.DB) error {
 		secret_scan_enabled BOOLEAN NOT NULL DEFAULT 1,
 		secret_scan_severity TEXT NOT NULL DEFAULT 'medium',
 		secret_scan_block BOOLEAN NOT NULL DEFAULT 1,
+		repo_type TEXT NOT NULL DEFAULT 'development',
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		UNIQUE(owner_id, name)
@@ -779,6 +780,7 @@ func runMigrations(db *sql.DB) error {
 	_, _ = db.Exec(`ALTER TABLE repositories ADD COLUMN secret_scan_enabled BOOLEAN NOT NULL DEFAULT 1`)
 	_, _ = db.Exec(`ALTER TABLE repositories ADD COLUMN secret_scan_severity TEXT NOT NULL DEFAULT 'medium'`)
 	_, _ = db.Exec(`ALTER TABLE repositories ADD COLUMN secret_scan_block BOOLEAN NOT NULL DEFAULT 1`)
+	_, _ = db.Exec(`ALTER TABLE repositories ADD COLUMN repo_type TEXT NOT NULL DEFAULT 'development'`)
 	_, _ = db.Exec(`ALTER TABLE branch_protections ADD COLUMN secret_scan_mode TEXT NOT NULL DEFAULT 'inherit'`)
 	_, _ = db.Exec(`ALTER TABLE forms ADD COLUMN design_json TEXT NOT NULL DEFAULT '{}'`)
 
@@ -1229,13 +1231,13 @@ func GetRepositoryByID(id int64) (*Repository, error) {
 	err := DB.QueryRow(`
 		SELECT r.id, r.owner_id, u.username, r.name, r.description, r.is_private, r.is_fork, r.fork_parent_id,
 		       r.default_branch, r.num_stars, r.num_forks, r.num_watches, r.num_issues, r.num_pulls, r.size_bytes, r.is_archived,
-		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, r.created_at, r.updated_at
+		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, COALESCE(r.repo_type, 'development'), r.created_at, r.updated_at
 		FROM repositories r
 		JOIN users u ON u.id = r.owner_id
 		WHERE r.id = ?
 	`, id).Scan(&r.ID, &r.OwnerID, &r.OwnerName, &r.Name, &r.Description, &r.IsPrivate, &r.IsFork, &r.ForkParentID,
 		&r.DefaultBranch, &r.NumStars, &r.NumForks, &r.NumWatches, &r.NumIssues, &r.NumPulls, &r.SizeBytes, &r.IsArchived,
-		&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.CreatedAt, &r.UpdatedAt)
+		&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.RepoType, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -1258,13 +1260,13 @@ func GetRepositoryByName(ownerUsername, repoName string) (*Repository, error) {
 	err := DB.QueryRow(`
 		SELECT r.id, r.owner_id, u.username, r.name, r.description, r.is_private, r.is_fork, r.fork_parent_id,
 		       r.default_branch, r.num_stars, r.num_forks, r.num_watches, r.num_issues, r.num_pulls, r.size_bytes, r.is_archived,
-		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, r.created_at, r.updated_at
+		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, COALESCE(r.repo_type, 'development'), r.created_at, r.updated_at
 		FROM repositories r
 		JOIN users u ON u.id = r.owner_id
 		WHERE u.username = ? COLLATE NOCASE AND r.name = ? COLLATE NOCASE
 	`, strings.TrimSpace(ownerUsername), strings.TrimSpace(repoName)).Scan(&r.ID, &r.OwnerID, &r.OwnerName, &r.Name, &r.Description, &r.IsPrivate, &r.IsFork, &r.ForkParentID,
 		&r.DefaultBranch, &r.NumStars, &r.NumForks, &r.NumWatches, &r.NumIssues, &r.NumPulls, &r.SizeBytes, &r.IsArchived,
-		&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.CreatedAt, &r.UpdatedAt)
+		&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.RepoType, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -1313,7 +1315,7 @@ func GetForks(parentRepoID int64) ([]*Repository, error) {
 	rows, err := DB.Query(`
 		SELECT r.id, r.owner_id, u.username, r.name, r.description, r.is_private, r.is_fork, r.fork_parent_id,
 		       r.default_branch, r.num_stars, r.num_forks, r.num_watches, r.num_issues, r.num_pulls, r.size_bytes, r.is_archived,
-		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, r.created_at, r.updated_at
+		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, COALESCE(r.repo_type, 'development'), r.created_at, r.updated_at
 		FROM repositories r
 		JOIN users u ON u.id = r.owner_id
 		WHERE r.fork_parent_id = ?
@@ -1329,7 +1331,7 @@ func GetForks(parentRepoID int64) ([]*Repository, error) {
 		r := &Repository{}
 		if err := rows.Scan(&r.ID, &r.OwnerID, &r.OwnerName, &r.Name, &r.Description, &r.IsPrivate, &r.IsFork, &r.ForkParentID,
 			&r.DefaultBranch, &r.NumStars, &r.NumForks, &r.NumWatches, &r.NumIssues, &r.NumPulls, &r.SizeBytes, &r.IsArchived,
-			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.CreatedAt, &r.UpdatedAt); err == nil {
+			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.RepoType, &r.CreatedAt, &r.UpdatedAt); err == nil {
 			forks = append(forks, r)
 		}
 	}
@@ -1340,7 +1342,7 @@ func ListRepositories(limit, offset int, publicOnly bool) ([]*Repository, error)
 	query := `
 		SELECT r.id, r.owner_id, u.username, r.name, r.description, r.is_private, r.is_fork, r.fork_parent_id,
 		       r.default_branch, r.num_stars, r.num_forks, r.num_watches, r.num_issues, r.num_pulls, r.size_bytes, r.is_archived,
-		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, r.created_at, r.updated_at
+		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, COALESCE(r.repo_type, 'development'), r.created_at, r.updated_at
 		FROM repositories r
 		JOIN users u ON u.id = r.owner_id
 	`
@@ -1360,7 +1362,7 @@ func ListRepositories(limit, offset int, publicOnly bool) ([]*Repository, error)
 		r := &Repository{}
 		if err := rows.Scan(&r.ID, &r.OwnerID, &r.OwnerName, &r.Name, &r.Description, &r.IsPrivate, &r.IsFork, &r.ForkParentID,
 			&r.DefaultBranch, &r.NumStars, &r.NumForks, &r.NumWatches, &r.NumIssues, &r.NumPulls, &r.SizeBytes, &r.IsArchived,
-			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.RepoType, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, r)
@@ -1383,7 +1385,7 @@ func SearchRepositories(keyword string, userID int64, isAdmin bool, limit, offse
 	baseQuery := `
 		SELECT r.id, r.owner_id, u.username, r.name, r.description, r.is_private, r.is_fork, r.fork_parent_id,
 		       r.default_branch, r.num_stars, r.num_forks, r.num_watches, r.num_issues, r.num_pulls, r.size_bytes, r.is_archived,
-		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, r.created_at, r.updated_at
+		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, COALESCE(r.repo_type, 'development'), r.created_at, r.updated_at
 		FROM repositories r
 		JOIN users u ON u.id = r.owner_id
 	`
@@ -1427,7 +1429,7 @@ func SearchRepositories(keyword string, userID int64, isAdmin bool, limit, offse
 		r := &Repository{}
 		if err := rows.Scan(&r.ID, &r.OwnerID, &r.OwnerName, &r.Name, &r.Description, &r.IsPrivate, &r.IsFork, &r.ForkParentID,
 			&r.DefaultBranch, &r.NumStars, &r.NumForks, &r.NumWatches, &r.NumIssues, &r.NumPulls, &r.SizeBytes, &r.IsArchived,
-			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.RepoType, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, r)
@@ -1484,7 +1486,7 @@ func ListUserRepositories(userID int64, includePrivate bool) ([]*Repository, err
 	query := `
 		SELECT r.id, r.owner_id, u.username, r.name, r.description, r.is_private, r.is_fork, r.fork_parent_id,
 		       r.default_branch, r.num_stars, r.num_forks, r.num_watches, r.num_issues, r.num_pulls, r.size_bytes, r.is_archived,
-		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, r.created_at, r.updated_at
+		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, COALESCE(r.repo_type, 'development'), r.created_at, r.updated_at
 		FROM repositories r
 		JOIN users u ON u.id = r.owner_id
 		WHERE r.owner_id = ?
@@ -1505,12 +1507,20 @@ func ListUserRepositories(userID int64, includePrivate bool) ([]*Repository, err
 		r := &Repository{}
 		if err := rows.Scan(&r.ID, &r.OwnerID, &r.OwnerName, &r.Name, &r.Description, &r.IsPrivate, &r.IsFork, &r.ForkParentID,
 			&r.DefaultBranch, &r.NumStars, &r.NumForks, &r.NumWatches, &r.NumIssues, &r.NumPulls, &r.SizeBytes, &r.IsArchived,
-			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.RepoType, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, r)
 	}
 	return list, rows.Err()
+}
+
+func UpdateRepoType(repoID int64, repoType string) error {
+	if repoType != "executive" {
+		repoType = "development"
+	}
+	_, err := DB.Exec(`UPDATE repositories SET repo_type = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, repoType, repoID)
+	return err
 }
 
 func UpdateRepositorySettings(repoID int64, description string, isPrivate, enableWiki, enablePages bool, pagesBranch, pagesFolder string, allowDownloadAndPulls bool) error {
@@ -1645,7 +1655,7 @@ func SearchReposAdmin(query, visibility string, limit, offset int) ([]*Repositor
 	baseQuery := `
 		SELECT r.id, r.owner_id, u.username, r.name, r.description, r.is_private, r.is_fork, r.fork_parent_id,
 		       r.default_branch, r.num_stars, r.num_forks, r.num_watches, r.num_issues, r.num_pulls, r.size_bytes, r.is_archived,
-		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, r.created_at, r.updated_at
+		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, COALESCE(r.repo_type, 'development'), r.created_at, r.updated_at
 		FROM repositories r
 		JOIN users u ON u.id = r.owner_id
 	`
@@ -1710,7 +1720,7 @@ func SearchReposAdmin(query, visibility string, limit, offset int) ([]*Repositor
 		r := &Repository{}
 		if err := rows.Scan(&r.ID, &r.OwnerID, &r.OwnerName, &r.Name, &r.Description, &r.IsPrivate, &r.IsFork, &r.ForkParentID,
 			&r.DefaultBranch, &r.NumStars, &r.NumForks, &r.NumWatches, &r.NumIssues, &r.NumPulls, &r.SizeBytes, &r.IsArchived,
-			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.RepoType, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, r)
@@ -1750,7 +1760,7 @@ func ListReposForGitScan(limit int) ([]*Repository, error) {
 	rows, err := DB.Query(`
 		SELECT r.id, r.owner_id, u.username, r.name, r.description, r.is_private, r.is_fork, r.fork_parent_id,
 		       r.default_branch, r.num_stars, r.num_forks, r.num_watches, r.num_issues, r.num_pulls, r.size_bytes, r.is_archived,
-		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, r.created_at, r.updated_at
+		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, COALESCE(r.repo_type, 'development'), r.created_at, r.updated_at
 		FROM repositories r
 		JOIN users u ON u.id = r.owner_id
 		ORDER BY r.updated_at DESC, r.id DESC
@@ -1766,7 +1776,7 @@ func ListReposForGitScan(limit int) ([]*Repository, error) {
 		r := &Repository{}
 		if err := rows.Scan(&r.ID, &r.OwnerID, &r.OwnerName, &r.Name, &r.Description, &r.IsPrivate, &r.IsFork, &r.ForkParentID,
 			&r.DefaultBranch, &r.NumStars, &r.NumForks, &r.NumWatches, &r.NumIssues, &r.NumPulls, &r.SizeBytes, &r.IsArchived,
-			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.RepoType, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, r)
@@ -1907,7 +1917,7 @@ func ListStarredRepositories(userID int64) ([]*Repository, error) {
 	query := `
 		SELECT r.id, r.owner_id, u.username, r.name, r.description, r.is_private, r.is_fork, r.fork_parent_id,
 		       r.default_branch, r.num_stars, r.num_forks, r.num_watches, r.num_issues, r.num_pulls, r.size_bytes, r.is_archived,
-		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, r.created_at, r.updated_at
+		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, COALESCE(r.repo_type, 'development'), r.created_at, r.updated_at
 		FROM repositories r
 		JOIN users u ON u.id = r.owner_id
 		JOIN stars s ON s.repo_id = r.id
@@ -1926,7 +1936,7 @@ func ListStarredRepositories(userID int64) ([]*Repository, error) {
 		if err := rows.Scan(
 			&r.ID, &r.OwnerID, &r.OwnerName, &r.Name, &r.Description, &r.IsPrivate, &r.IsFork, &r.ForkParentID,
 			&r.DefaultBranch, &r.NumStars, &r.NumForks, &r.NumWatches, &r.NumIssues, &r.NumPulls, &r.SizeBytes, &r.IsArchived,
-			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.CreatedAt, &r.UpdatedAt,
+			&r.EnableWiki, &r.EnablePages, &r.EnablePackages, &r.EnableProjects, &r.EnableActions, &r.PagesBranch, &r.PagesFolder, &r.AllowDownloadAndPulls, &r.SecretScanEnabled, &r.SecretScanSeverity, &r.SecretScanBlock, &r.RepoType, &r.CreatedAt, &r.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

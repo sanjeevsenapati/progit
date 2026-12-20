@@ -230,27 +230,29 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             }`}
           >
             <Code className="w-4 h-4" />
-            <span>Code</span>
+            <span>{repo.repo_type === 'executive' ? 'Files & Workspace' : 'Code'}</span>
           </a>
 
-          <a
-            href={`${basePath}/issues`}
-            className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
-              activeTab === 'issues'
-                ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
-                : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
-            }`}
-          >
-            <CircleDot className="w-4 h-4" />
-            <span>Issues</span>
-            {repo.num_issues > 0 && (
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-xs bg-gray-100 dark:bg-dark-hover text-gray-600 dark:text-dark-muted">
-                {repo.num_issues}
-              </span>
-            )}
-          </a>
+          {repo.repo_type !== 'executive' && (
+            <a
+              href={`${basePath}/issues`}
+              className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'issues'
+                  ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
+                  : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
+              }`}
+            >
+              <CircleDot className="w-4 h-4" />
+              <span>Issues</span>
+              {repo.num_issues > 0 && (
+                <span className="ml-1 px-1.5 py-0.2 rounded-full text-xs bg-gray-100 dark:bg-dark-hover text-gray-600 dark:text-dark-muted">
+                  {repo.num_issues}
+                </span>
+              )}
+            </a>
+          )}
 
-          {repo.allow_download_and_pulls !== false && (
+          {repo.repo_type !== 'executive' && repo.allow_download_and_pulls !== false && (
             <a
               href={`${basePath}/pulls`}
               className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
@@ -269,7 +271,7 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             </a>
           )}
 
-          {repo.enable_actions !== false && (
+          {repo.repo_type !== 'executive' && repo.enable_actions !== false && (
             <a
               href={`${basePath}/actions`}
               className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
@@ -292,22 +294,24 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             }`}
           >
             <History className="w-4 h-4" />
-            <span>Commits</span>
+            <span>{repo.repo_type === 'executive' ? 'Snapshots (Last 3)' : 'Commits'}</span>
           </a>
 
-          <a
-            href={`${basePath}/branches`}
-            className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
-              activeTab === 'branches'
-                ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
-                : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
-            }`}
-          >
-            <GitBranch className="w-4 h-4" />
-            <span>Branches</span>
-          </a>
+          {repo.repo_type !== 'executive' && (
+            <a
+              href={`${basePath}/branches`}
+              className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
+                activeTab === 'branches'
+                  ? 'border-emerald-600 text-gray-900 dark:text-white font-semibold'
+                  : 'border-transparent text-gray-500 dark:text-dark-muted hover:text-gray-700 dark:hover:text-dark-text'
+              }`}
+            >
+              <GitBranch className="w-4 h-4" />
+              <span>Branches</span>
+            </a>
+          )}
 
-          {repo.enable_projects !== false && (
+          {repo.repo_type !== 'executive' && repo.enable_projects !== false && (
             <a
               href={`${basePath}/projects`}
               className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
@@ -321,7 +325,7 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             </a>
           )}
 
-          {showPackagesTab && (
+          {repo.repo_type !== 'executive' && showPackagesTab && (
             <a
               href={`${basePath}/packages`}
               className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
@@ -335,7 +339,7 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             </a>
           )}
 
-          {repo.enable_wiki !== false && (
+          {repo.repo_type !== 'executive' && repo.enable_wiki !== false && (
             <a
               href={`${basePath}/wiki`}
               className={`flex items-center space-x-2 py-3 px-3 border-b-2 font-medium transition-colors whitespace-nowrap ${
@@ -349,7 +353,7 @@ export const RepoNav: React.FC<RepoNavProps> = ({ repo, permissions, isStarred, 
             </a>
           )}
 
-          {pagesEnabled && repo.enable_pages && (
+          {repo.repo_type !== 'executive' && pagesEnabled && repo.enable_pages && (
             canAdmin ? (
               <a
                 href={`${basePath}/pages`}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -41,6 +42,37 @@ func canManageStudioItem(user *database.User, item *database.StudioItem) bool {
 	return database.IsOrgAdmin(item.OwnerID, user.ID)
 }
 
+func studioFileExtFromDataURL(content string) string {
+	if !strings.HasPrefix(content, "data:") {
+		return ".bin"
+	}
+	semi := strings.Index(content, ";")
+	if semi <= 5 {
+		return ".bin"
+	}
+	mime := strings.ToLower(content[5:semi])
+	switch mime {
+	case "application/pdf":
+		return ".pdf"
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	case "image/svg+xml":
+		return ".svg"
+	case "text/csv":
+		return ".csv"
+	case "text/plain":
+		return ".txt"
+	default:
+		return ".bin"
+	}
+}
+
 func studioGitFilePath(item *database.StudioItem) string {
 	folder := strings.TrimSpace(item.Folder)
 	folderSlug := database.SanitizeStudioSlug(folder)
@@ -49,6 +81,9 @@ func studioGitFilePath(item *database.StudioItem) string {
 	}
 	if item.Kind == "deck" {
 		return fmt.Sprintf("decks/%s/%s.deck.json", folderSlug, item.Slug)
+	}
+	if item.Kind == "file" {
+		return fmt.Sprintf("files/%s/%s%s", folderSlug, item.Slug, studioFileExtFromDataURL(item.Content))
 	}
 	return fmt.Sprintf("docs/%s/%s.md", folderSlug, item.Slug)
 }
@@ -96,6 +131,7 @@ func (r *Router) ensureStudioStorageRepo(ownerID int64, ownerName, repoName stri
 	_ = database.UpdateRepoPackagesEnabled(created.ID, false)
 	_ = database.UpdateRepoProjectsEnabled(created.ID, false)
 	_ = database.UpdateRepoActionsEnabled(created.ID, false)
+	_ = database.UpdateRepoType(created.ID, "executive")
 
 	repoDir := filepath.Join(r.cfg.Repository.Root, ownerName, created.Name+".git")
 	if initErr := git.InitRepositoryWithReadme(repoDir, created.Name, created.Description, defaultBranch, ownerName, ownerName+"@progit.local"); initErr != nil {
@@ -130,8 +166,16 @@ func (r *Router) syncStudioItemToRepo(item *database.StudioItem, actorName, acto
 	}
 
 	filePath := studioGitFilePath(item)
+	gitContent := item.Content
+	if item.Kind == "file" && strings.HasPrefix(item.Content, "data:") {
+		if idx := strings.Index(item.Content, ";base64,"); idx != -1 {
+			if decoded, decErr := base64.StdEncoding.DecodeString(item.Content[idx+8:]); decErr == nil {
+				gitContent = string(decoded)
+			}
+		}
+	}
 	files := map[string]string{
-		filePath: item.Content,
+		filePath: gitContent,
 	}
 
 	branch := repo.DefaultBranch
@@ -149,6 +193,9 @@ func (r *Router) syncStudioItemToRepo(item *database.StudioItem, actorName, acto
 		actorEmail = actorName + "@progit.local"
 	}
 	_, _, err = git.SaveFiles(repoDir, branch, files, actorName, actorEmail, commitMsg, "")
+	if err == nil {
+		_ = git.PruneOldCommitsKeepLast(repoDir, branch, 3)
+	}
 	return err
 }
 
@@ -201,8 +248,8 @@ func (r *Router) handleCreateStudioItem(w http.ResponseWriter, req *http.Request
 		title = "Untitled"
 	}
 	kind := "doc"
-	if body.Kind == "deck" {
-		kind = "deck"
+	if body.Kind == "deck" || body.Kind == "file" {
+		kind = body.Kind
 	}
 
 	desiredSlug := strings.TrimSpace(body.Slug)
@@ -246,6 +293,7 @@ func (r *Router) handleCreateStudioItem(w http.ResponseWriter, req *http.Request
 	if created != nil {
 		item = created
 	}
+	database.CreateActivity(user.ID, user.Username, &item.RepoID, item.RepoName, "studio_create", fmt.Sprintf("Created %s '%s' (/studio/%s/%s, public=%v)", item.Kind, item.Title, item.OwnerName, item.Slug, item.IsPublic))
 	jsonResponse(w, http.StatusCreated, map[string]any{"item": item})
 }
 
@@ -354,6 +402,7 @@ func (r *Router) handleUpdateStudioItem(w http.ResponseWriter, req *http.Request
 	if updated != nil {
 		item = updated
 	}
+	database.CreateActivity(user.ID, user.Username, &item.RepoID, item.RepoName, "studio_update", fmt.Sprintf("Updated %s '%s' (v%d, public=%v)", item.Kind, item.Title, item.Version, item.IsPublic))
 	jsonResponse(w, http.StatusOK, map[string]any{"item": item})
 }
 
@@ -385,6 +434,7 @@ func (r *Router) handleDeleteStudioItem(w http.ResponseWriter, req *http.Request
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	database.CreateActivity(user.ID, user.Username, &item.RepoID, item.RepoName, "studio_delete", fmt.Sprintf("Deleted %s '%s' (%s/%s)", item.Kind, item.Title, item.OwnerName, item.Slug))
 	jsonResponse(w, http.StatusOK, map[string]any{"deleted": true})
 }
 

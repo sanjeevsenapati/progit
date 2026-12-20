@@ -4,6 +4,7 @@ import { useAuth } from '../lib/theme';
 import { usePlatformFeatures } from '../lib/useFeatures';
 import { navigate } from '../lib/router';
 import { MarkdownViewer } from '../components/MarkdownViewer';
+import { StudioFileViewer } from '../components/StudioFileViewer';
 import { ToggleSwitch } from '../components/ToggleSwitch';
 import { ThemedSelect } from '../components/ThemedSelect';
 import {
@@ -70,6 +71,7 @@ import {
   Sparkles,
   Table,
   Trash2,
+  Upload,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -79,7 +81,7 @@ interface StudioWorkspaceProps {
   initialSlug?: string;
 }
 
-type DirectoryTab = 'all' | 'doc' | 'deck' | 'offline' | 'pending';
+type DirectoryTab = 'all' | 'doc' | 'deck' | 'file' | 'offline' | 'pending';
 
 const DEFAULT_DOC_CONTENT = `# Executive Summary
 
@@ -428,6 +430,84 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({ initialOwner, 
     }
   };
 
+  const handleUploadFile = async (file: File) => {
+    if (!user) return;
+    if (file.size > 10 * 1024 * 1024) {
+      showToast('File size must be 10 MB or less', 'error');
+      return;
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read file'));
+      reader.readAsDataURL(file);
+    });
+    const sizeLabel = `${(file.size / 1024).toFixed(1)} KB`;
+    if (isOffline) {
+      const slug = `file-${Date.now()}`;
+      const now = new Date().toISOString();
+      const localItem: OfflineCachedItem = {
+        id: -Date.now(),
+        owner_id: user.id,
+        owner_name: user.username,
+        repo_id: 0,
+        repo_name: 'progit-docs',
+        slug,
+        kind: 'file',
+        title: file.name,
+        summary: sizeLabel,
+        folder: 'Files',
+        content: dataUrl,
+        theme: 'emerald',
+        is_public: false,
+        version: 1,
+        created_at: now,
+        updated_at: now,
+        key: itemKey(user.username, slug),
+        pinnedOffline: true,
+        cachedAt: now,
+        isLocalOnly: true,
+      };
+      await putCachedItem(localItem, true, true);
+      await enqueueSyncOp({
+        id: localItem.key,
+        action: 'create',
+        owner_name: user.username,
+        slug,
+        kind: 'file',
+        title: file.name,
+        summary: sizeLabel,
+        folder: 'Files',
+        content: dataUrl,
+        theme: 'emerald',
+        is_public: false,
+        queuedAt: now,
+      });
+      await refreshAll();
+      setSelectedKey(localItem.key);
+      showToast(`Uploaded "${file.name}" offline`, 'success');
+      return;
+    }
+    try {
+      const res = await api.createStudioItem({
+        kind: 'file',
+        title: file.name,
+        summary: sizeLabel,
+        folder: 'Files',
+        content: dataUrl,
+        theme: 'emerald',
+      });
+      await putCachedItem(res.item, false, false);
+      await refreshAll();
+      const k = itemKey(res.item.owner_name, res.item.slug);
+      setSelectedKey(k);
+      navigate(`/studio/${res.item.owner_name}/${res.item.slug}`);
+      showToast(`Uploaded "${file.name}"`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to upload file', 'error');
+    }
+  };
+
   const handleSave = async () => {
     if (!selectedItem) return;
     const payloadContent =
@@ -603,6 +683,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({ initialOwner, 
     return items.filter(it => {
       if (tab === 'doc' && it.kind !== 'doc') return false;
       if (tab === 'deck' && it.kind !== 'deck') return false;
+      if (tab === 'file' && it.kind !== 'file') return false;
       if (tab === 'offline' && !it.pinnedOffline) return false;
       if (tab === 'pending' && !queueMap.has(it.key)) return false;
       if (folderFilter !== 'all' && it.folder !== folderFilter) return false;
@@ -762,6 +843,20 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({ initialOwner, 
 
           {!selectedItem && (
             <>
+              <label className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface hover:bg-gray-50 dark:hover:bg-dark-hover text-xs font-semibold text-gray-800 dark:text-white cursor-pointer">
+                <Upload className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Upload PDF / Image</span>
+                <input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.svg,.csv,.txt"
+                  className="hidden"
+                  onChange={e => {
+                    const f = e.target.files?.[0];
+                    if (f) handleUploadFile(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
               <button
                 type="button"
                 onClick={() => handleCreate('doc')}
@@ -793,6 +888,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({ initialOwner, 
                   { id: 'all', label: `All (${items.length})` },
                   { id: 'doc', label: 'Documents' },
                   { id: 'deck', label: 'Presentations' },
+                  { id: 'file', label: 'Files & PDFs' },
                   { id: 'offline', label: 'Available Offline' },
                   { id: 'pending', label: `Pending Sync (${queue.length})` },
                 ] as { id: DirectoryTab; label: string }[]
@@ -909,7 +1005,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({ initialOwner, 
                           </div>
                         </td>
                         <td className="py-3 px-4 text-gray-600 dark:text-gray-300 font-medium">
-                          {it.kind === 'deck' ? 'Presentation' : 'Document'}
+                          {it.kind === 'deck' ? 'Presentation' : it.kind === 'file' ? 'File / PDF' : 'Document'}
                         </td>
                         <td className="py-3 px-4">
                           <button
@@ -1017,10 +1113,38 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({ initialOwner, 
               {draftPublic && !selectedItem.isLocalOnly && (
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
+                    if (!selectedItem.is_public && !isOffline) {
+                      try {
+                        const res = await api.updateStudioItem(selectedItem.owner_name, selectedItem.slug, {
+                          is_public: true,
+                        });
+                        await putCachedItem(res.item, selectedItem.pinnedOffline, false);
+                        await refreshAll();
+                      } catch {}
+                    }
                     const url = `${window.location.origin}/s/${selectedItem.owner_name}/${selectedItem.slug}`;
-                    navigator.clipboard.writeText(url);
+                    let copied = false;
+                    try {
+                      if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(url);
+                        copied = true;
+                      }
+                    } catch {}
+                    if (!copied) {
+                      try {
+                        const ta = document.createElement('textarea');
+                        ta.value = url;
+                        ta.style.position = 'fixed';
+                        ta.style.opacity = '0';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        copied = document.execCommand('copy');
+                        document.body.removeChild(ta);
+                      } catch {}
+                    }
                     setCopiedShare(true);
+                    showToast(copied ? `Copied share link: ${url}` : `Share URL: ${url}`, 'success');
                     setTimeout(() => setCopiedShare(false), 2000);
                   }}
                   className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-dark-hover cursor-pointer"
@@ -1117,6 +1241,15 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({ initialOwner, 
                 </div>
               )}
             </div>
+          )}
+
+          {/* FILE / PDF / IMAGE VIEWER */}
+          {selectedItem.kind === 'file' && (
+            <StudioFileViewer
+              title={draftTitle || selectedItem.title}
+              summary={selectedItem.summary}
+              content={draftContent}
+            />
           )}
 
           {/* DOCUMENT EDITOR */}

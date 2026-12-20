@@ -2478,3 +2478,111 @@ func CreateArchiveZip(repoPath, resolvedSHA, prefix string, out io.Writer) error
 	return nil
 }
 
+func runGitSimple(repoPath string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	ConfigureGitCmd(cmd)
+	cmd.Dir = repoPath
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s failed: %w (%s)", strings.Join(args, " "), err, stderr.String())
+	}
+	return stdout.String(), nil
+}
+
+// PruneOldCommitsKeepLast compacts a branch so only the latest `keep` commits remain,
+// reclaiming older binary blobs (used for executive workspaces).
+func PruneOldCommitsKeepLast(repoPath, branch string, keep int) error {
+	if keep < 1 {
+		keep = 3
+	}
+	if err := ValidateGitRef(branch); err != nil {
+		return err
+	}
+	if abs, err := filepath.Abs(repoPath); err == nil {
+		repoPath = abs
+	}
+
+	out, err := runGitSimple(repoPath, "rev-list", "--reverse", "refs/heads/"+branch)
+	if err != nil {
+		return err
+	}
+	rawLines := strings.Split(strings.TrimSpace(out), "\n")
+	shas := make([]string, 0, len(rawLines))
+	for _, l := range rawLines {
+		l = strings.TrimSpace(l)
+		if l != "" {
+			shas = append(shas, l)
+		}
+	}
+	if len(shas) <= keep {
+		return nil
+	}
+
+	tail := shas[len(shas)-keep:]
+	var parentSHA string
+	for idx, oldSHA := range tail {
+		metaOut, err := runGitSimple(repoPath, "log", "-1", "--format=%an%x00%ae%x00%aI%x00%B", oldSHA)
+		if err != nil {
+			return err
+		}
+		parts := strings.SplitN(metaOut, "\x00", 4)
+		authorName, authorEmail, authorDate, msg := "ProGit", "progit@local", "", "Snapshot"
+		if len(parts) == 4 {
+			authorName = strings.TrimSpace(parts[0])
+			authorEmail = strings.TrimSpace(parts[1])
+			authorDate = strings.TrimSpace(parts[2])
+			msg = strings.TrimSpace(parts[3])
+		}
+		if msg == "" {
+			msg = "Snapshot"
+		}
+
+		treeOut, err := runGitSimple(repoPath, "rev-parse", oldSHA+"^{tree}")
+		if err != nil {
+			return err
+		}
+		treeSHA := strings.TrimSpace(treeOut)
+
+		args := []string{"commit-tree", treeSHA, "-m", msg}
+		if idx > 0 && parentSHA != "" {
+			args = []string{"commit-tree", treeSHA, "-p", parentSHA, "-m", msg}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cmd := exec.CommandContext(ctx, "git", args...)
+		ConfigureGitCmd(cmd)
+		cmd.Dir = repoPath
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME="+authorName,
+			"GIT_AUTHOR_EMAIL="+authorEmail,
+			"GIT_AUTHOR_DATE="+authorDate,
+			"GIT_COMMITTER_NAME="+authorName,
+			"GIT_COMMITTER_EMAIL="+authorEmail,
+			"GIT_COMMITTER_DATE="+authorDate,
+		)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			cancel()
+			return fmt.Errorf("commit-tree failed: %w (%s)", err, stderr.String())
+		}
+		cancel()
+		parentSHA = strings.TrimSpace(stdout.String())
+	}
+
+	if parentSHA == "" {
+		return nil
+	}
+	if _, err := runGitSimple(repoPath, "update-ref", "refs/heads/"+branch, parentSHA); err != nil {
+		return err
+	}
+	_, _ = runGitSimple(repoPath, "reflog", "expire", "--expire=now", "--all")
+	_, _ = runGitSimple(repoPath, "gc", "--prune=now")
+	return nil
+}
+

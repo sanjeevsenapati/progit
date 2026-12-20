@@ -204,7 +204,7 @@ export const ERROR_DATABASE: ErrorEntry[] = [
     title: 'Git SSH: Permission Denied',
     summary: 'The SSH server could not authenticate your identity with any offered public key.',
     cause: 'SSH key not added to ssh-agent, key not registered in ProGit/GitHub user settings, or incorrect key permissions.',
-    solution: 'Run `ssh-add ~/.ssh/id_ed25519`, ensure `chmod 600 ~/.ssh/id_ed25519`, and test with `ssh -Tv git@progit.dev`.',
+    solution: 'Run `ssh-add ~/.ssh/id_ed25519`, ensure `chmod 600 ~/.ssh/id_ed25519`, and test with `ssh -Tv git@progit.co.in`.',
   },
   {
     id: 'docker-port-conflict',

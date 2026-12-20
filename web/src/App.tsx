@@ -46,7 +46,58 @@ import { PublicStudioView } from './pages/PublicStudioView';
 import { GlobalDialogProvider } from './components/ModalDialog';
 import { initLinkInterceptor, onNavigate, onProgress } from './lib/router';
 
-const Toolbox = lazy(() => import('./pages/Toolbox'));
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    const retryKey = 'progit_chunk_reload';
+    try {
+      const mod = await importer();
+      sessionStorage.removeItem(retryKey);
+      return mod;
+    } catch (err) {
+      if (!sessionStorage.getItem(retryKey)) {
+        sessionStorage.setItem(retryKey, '1');
+        window.location.reload();
+      }
+      throw err;
+    }
+  });
+}
+
+class RouteErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(err: Error) {
+    return { hasError: true, message: err?.message || 'Failed to load page' };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="py-24 px-4 text-center space-y-3">
+          <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+            Unable to load this view ({this.state.message})
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+          >
+            Reload Page
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const Toolbox = lazyWithRetry(() => import('./pages/Toolbox'));
 
 export const App: React.FC = () => {
   const { user, loading } = useAuth();
@@ -159,16 +210,18 @@ export const App: React.FC = () => {
     if (path === '/toolbox' || path.startsWith('/toolbox/')) {
       const toolId = path.startsWith('/toolbox/') ? decodeURIComponent(path.slice('/toolbox/'.length).split('/')[0] || '') : undefined;
       return (
-        <Suspense
-          fallback={
-            <div className="py-24 flex flex-col items-center justify-center text-gray-400 space-y-3">
-              <div className="w-7 h-7 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-              <p className="text-xs font-semibold">Loading Developer Toolbox...</p>
-            </div>
-          }
-        >
-          <Toolbox toolId={toolId || undefined} />
-        </Suspense>
+        <RouteErrorBoundary>
+          <Suspense
+            fallback={
+              <div className="py-24 flex flex-col items-center justify-center text-gray-400 space-y-3">
+                <div className="w-7 h-7 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                <p className="text-xs font-semibold">Loading Developer Toolbox...</p>
+              </div>
+            }
+          >
+            <Toolbox toolId={toolId || undefined} />
+          </Suspense>
+        </RouteErrorBoundary>
       );
     }
     if (path === '/org/new') return <NewOrg />;

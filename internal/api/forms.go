@@ -189,6 +189,7 @@ func (r *Router) ensureFormStorageRepo(ownerID int64, ownerName, requestedRepoNa
 	_ = database.UpdateRepoPackagesEnabled(created.ID, false)
 	_ = database.UpdateRepoProjectsEnabled(created.ID, false)
 	_ = database.UpdateRepoActionsEnabled(created.ID, false)
+	_ = database.UpdateRepoType(created.ID, "executive")
 
 	repoDir := filepath.Join(r.cfg.Repository.Root, ownerName, created.Name+".git")
 	if initErr := git.InitRepositoryWithReadme(repoDir, created.Name, created.Description, defaultBranch, ownerName, ownerName+"@progit.local"); initErr != nil {
@@ -295,6 +296,9 @@ func (r *Router) syncFormToBackingRepo(form *database.Form, actorName, actorEmai
 		actorEmail = actorName + "@progit.local"
 	}
 	_, _, err = git.SaveFiles(repoDir, branch, files, actorName, actorEmail, commitMsg, "")
+	if err == nil {
+		_ = git.PruneOldCommitsKeepLast(repoDir, branch, 3)
+	}
 	return err
 }
 
@@ -685,6 +689,7 @@ func (r *Router) handleUpdateForm(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusInternalServerError, fmt.Sprintf("Form updated but Git sync failed: %v", syncErr))
 		return
 	}
+	database.CreateActivity(user.ID, user.Username, updated.RepoID, updated.RepoName, "form_update", fmt.Sprintf("Updated ProGit Form '%s' (/f/%s/%s, open=%v)", updated.Title, updated.OwnerName, updated.Slug, updated.IsOpen))
 
 	jsonResponse(w, http.StatusOK, updated)
 }
@@ -713,6 +718,7 @@ func (r *Router) handleDeleteForm(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	database.CreateActivity(user.ID, user.Username, form.RepoID, form.RepoName, "form_delete", fmt.Sprintf("Deleted ProGit Form '%s' (/f/%s/%s)", form.Title, form.OwnerName, form.Slug))
 	jsonResponse(w, http.StatusOK, map[string]string{"message": "Form deleted successfully"})
 }
 
@@ -857,6 +863,7 @@ func (r *Router) handleDeleteFormResponse(w http.ResponseWriter, req *http.Reque
 	if refreshed, rErr := database.GetFormByID(form.ID); rErr == nil && refreshed != nil {
 		_ = r.syncFormToBackingRepo(refreshed, user.Username, user.Email, fmt.Sprintf("Remove response #%d (%s)", subID, form.Slug))
 	}
+	database.CreateActivity(user.ID, user.Username, form.RepoID, form.RepoName, "form_response_delete", fmt.Sprintf("Deleted response #%d from form '%s'", subID, form.Title))
 	jsonResponse(w, http.StatusOK, map[string]string{"message": "Response deleted"})
 }
 
@@ -887,6 +894,7 @@ func (r *Router) handleExportFormResponses(w http.ResponseWriter, req *http.Requ
 	}
 
 	format := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("format")))
+	database.CreateActivity(user.ID, user.Username, form.RepoID, form.RepoName, "form_export", fmt.Sprintf("Exported responses (%s) for form '%s'", format, form.Title))
 	if format == "json" {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", form.Slug+"-responses.json"))

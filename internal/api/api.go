@@ -682,6 +682,7 @@ func (r *Router) registerRoutes() {
 
 	// Admin Endpoints
 	r.mux.HandleFunc("GET /api/v1/admin/stats", r.handleAdminStats)
+	r.mux.HandleFunc("GET /api/v1/admin/audit-logs", r.handleAdminAuditLogs)
 	r.mux.HandleFunc("GET /api/v1/admin/users", r.handleAdminUsers)
 	r.mux.HandleFunc("POST /api/v1/admin/users", r.handleAdminCreateUser)
 	r.mux.HandleFunc("PATCH /api/v1/admin/users/{id}", r.handleAdminUpdateUser)
@@ -831,6 +832,8 @@ func (r *Router) handleRegister(w http.ResponseWriter, req *http.Request) {
 		})
 	}
 
+	database.CreateActivity(user.ID, user.Username, nil, "", "auth_register", fmt.Sprintf("Registered user @%s from %s", user.Username, clientIP))
+
 	jsonResponse(w, http.StatusCreated, map[string]any{
 		"message": "User registered successfully",
 		"user":    user,
@@ -895,6 +898,8 @@ func (r *Router) handleLogin(w http.ResponseWriter, req *http.Request) {
 		Expires:  sess.ExpiresAt,
 	})
 
+	database.CreateActivity(user.ID, user.Username, nil, "", "auth_login", fmt.Sprintf("Signed in from %s", clientIP))
+
 	jsonResponse(w, http.StatusOK, map[string]any{
 		"message": "Login successful",
 		"user":    user,
@@ -903,6 +908,9 @@ func (r *Router) handleLogin(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Router) handleLogout(w http.ResponseWriter, req *http.Request) {
+	if u := auth.AuthenticateRequest(req); u != nil {
+		database.CreateActivity(u.ID, u.Username, nil, "", "auth_logout", fmt.Sprintf("Signed out from %s", getClientIP(req)))
+	}
 	cookie, err := req.Cookie(auth.SessionCookieName)
 	if err == nil && cookie.Value != "" {
 		auth.DeleteSession(cookie.Value)
@@ -1681,6 +1689,7 @@ func (r *Router) handleCreateRepo(w http.ResponseWriter, req *http.Request) {
 		EnablePackages     *bool  `json:"enable_packages"`
 		EnableProjects     *bool  `json:"enable_projects"`
 		EnableActions      *bool  `json:"enable_actions"`
+		RepoType           string `json:"repo_type"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		jsonError(w, http.StatusBadRequest, "Invalid request body")
@@ -1804,7 +1813,7 @@ func (r *Router) handleCreateRepo(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	if body.EnableWiki != nil || body.EnablePages != nil || body.EnablePackages != nil || body.EnableProjects != nil || body.EnableActions != nil {
+	if body.RepoType == "executive" || body.EnableWiki != nil || body.EnablePages != nil || body.EnablePackages != nil || body.EnableProjects != nil || body.EnableActions != nil {
 		wiki := repo.EnableWiki
 		if body.EnableWiki != nil {
 			wiki = *body.EnableWiki
@@ -1824,6 +1833,24 @@ func (r *Router) handleCreateRepo(w http.ResponseWriter, req *http.Request) {
 		actEnabled := repo.EnableActions
 		if body.EnableActions != nil {
 			actEnabled = *body.EnableActions
+		}
+		if body.RepoType == "executive" {
+			_ = database.UpdateRepoType(repo.ID, "executive")
+			if body.EnableWiki == nil {
+				wiki = false
+			}
+			if body.EnablePages == nil {
+				pages = false
+			}
+			if body.EnablePackages == nil {
+				pkgs = false
+			}
+			if body.EnableProjects == nil {
+				projects = false
+			}
+			if body.EnableActions == nil {
+				actEnabled = false
+			}
 		}
 		_ = database.UpdateRepositorySettings(repo.ID, repo.Description, repo.IsPrivate, wiki, pages, defaultBranch, "/", repo.AllowDownloadAndPulls)
 		_ = database.UpdateRepoPackagesEnabled(repo.ID, pkgs)
@@ -2839,6 +2866,9 @@ func (r *Router) handleSaveFile(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if repo.RepoType == "executive" {
+		_ = git.PruneOldCommitsKeepLast(repoDir, targetBranch, 3)
+	}
 	database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "push", fmt.Sprintf("Committed file '%s' to branch '%s'", filePath, targetBranch))
 	database.DispatchRepoWebhooks(repo.ID, "push", map[string]any{
 		"repository": repo,
@@ -2918,6 +2948,9 @@ func (r *Router) handleDeleteFile(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if repo.RepoType == "executive" {
+		_ = git.PruneOldCommitsKeepLast(repoDir, targetBranch, 3)
+	}
 	database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "push", fmt.Sprintf("Deleted file '%s' from branch '%s'", filePath, targetBranch))
 	database.DispatchWorkflowTrigger(repo.ID, "push", targetBranch, commitSHA, user.Username, 0)
 
@@ -3018,6 +3051,9 @@ func (r *Router) handleUploadFiles(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if repo.RepoType == "executive" {
+		_ = git.PruneOldCommitsKeepLast(repoDir, targetBranch, 3)
+	}
 	database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "push", fmt.Sprintf("Uploaded %d files to branch '%s'", len(files), targetBranch))
 	database.DispatchWorkflowTrigger(repo.ID, "push", targetBranch, commitSHA, user.Username, 0)
 
@@ -4398,6 +4434,7 @@ func (r *Router) handleUpdateRepoSettings(w http.ResponseWriter, req *http.Reque
 		SecretScanEnabled     *bool   `json:"secret_scan_enabled"`
 		SecretScanSeverity    *string `json:"secret_scan_severity"`
 		SecretScanBlock       *bool   `json:"secret_scan_block"`
+		RepoType              *string `json:"repo_type"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		jsonError(w, http.StatusBadRequest, "Invalid request body")
@@ -4516,6 +4553,9 @@ func (r *Router) handleUpdateRepoSettings(w http.ResponseWriter, req *http.Reque
 			return
 		}
 		database.CreateActivity(user.ID, user.Username, &repo.ID, repo.Name, "repo_settings", fmt.Sprintf("Changed default branch of %s/%s from '%s' to '%s'", repo.OwnerName, repo.Name, repo.DefaultBranch, targetDefaultBranch))
+	}
+	if body.RepoType != nil {
+		_ = database.UpdateRepoType(repo.ID, *body.RepoType)
 	}
 
 	updatedRepo, _ := database.GetRepositoryByID(repo.ID)
@@ -6119,6 +6159,43 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 		"enable_forms":                    r.cfg.Features.EnableForms,
 		"enable_studio":                   r.cfg.Features.EnableStudio,
 		"enable_landing_page":             r.cfg.Features.EnableLandingPage,
+	})
+}
+
+func (r *Router) handleAdminAuditLogs(w http.ResponseWriter, req *http.Request) {
+	user := auth.AuthenticateRequest(req)
+	if user == nil || !user.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Administrator privileges required")
+		return
+	}
+	limit := 300
+	if l, err := strconv.Atoi(req.URL.Query().Get("limit")); err == nil && l > 0 && l <= 1000 {
+		limit = l
+	}
+	all, err := database.ListActivities(limit)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("q")))
+	opFilter := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("op_type")))
+
+	filtered := make([]*database.Activity, 0, len(all))
+	for _, a := range all {
+		if opFilter != "" && opFilter != "all" && strings.ToLower(a.OpType) != opFilter {
+			continue
+		}
+		if q != "" {
+			hay := strings.ToLower(a.Username + " " + a.OpType + " " + a.Content + " " + a.RepoName)
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
+		filtered = append(filtered, a)
+	}
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"logs":  filtered,
+		"total": len(filtered),
 	})
 }
 

@@ -133,6 +133,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
   const [isPrivate, setIsPrivate] = useState(false);
   const [enableWiki, setEnableWiki] = useState(true);
   const [allowDownloadAndPulls, setAllowDownloadAndPulls] = useState(true);
+  const [repoType, setRepoType] = useState<'development' | 'executive'>('development');
   const [secretScanEnabled, setSecretScanEnabled] = useState(true);
   const [secretScanSeverity, setSecretScanSeverity] = useState('medium');
   const [secretScanBlock, setSecretScanBlock] = useState(true);
@@ -159,6 +160,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
         setIsPrivate(r.repository.is_private);
         setEnableWiki(r.repository.enable_wiki !== false);
         setAllowDownloadAndPulls(r.repository.allow_download_and_pulls !== false);
+        setRepoType(r.repository.repo_type === 'executive' ? 'executive' : 'development');
         setSecretScanEnabled(r.repository.secret_scan_enabled !== false);
         setSecretScanSeverity(r.repository.secret_scan_severity || 'medium');
         setSecretScanBlock(r.repository.secret_scan_block !== false);
@@ -434,6 +436,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
         is_private: isPrivate,
         enable_wiki: enableWiki,
         allow_download_and_pulls: allowDownloadAndPulls,
+        repo_type: repoType,
         secret_scan_enabled: secretScanEnabled,
         secret_scan_severity: secretScanSeverity,
         secret_scan_block: secretScanBlock,
@@ -445,6 +448,7 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
       setRepoData(updated);
       setDefaultBranch(updated.default_branch || 'main');
       setAllowDownloadAndPulls(updated.allow_download_and_pulls !== false);
+      setRepoType(updated.repo_type === 'executive' ? 'executive' : 'development');
       setEnablePackages(updated.enable_packages !== false);
       setEnableProjects(updated.enable_projects !== false);
       setEnableActions(updated.enable_actions !== false);

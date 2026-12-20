@@ -34,7 +34,7 @@ export const REGEX_PATTERNS: RegexItem[] = [
     pattern: '^https?:\\/\\/(?:www\\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\\.[a-zA-Z0-9()]{1,6}\\b(?:[-a-zA-Z0-9()@:%_+.~#?&//=]*)$',
     flags: 'i',
     description: 'Matches full web URLs with optional port, query parameters, anchors, and path strings.',
-    sampleMatch: 'https://progit.dev:8443/repos/sanjeev/app?branch=main#readme',
+    sampleMatch: 'https://progit.co.in:8443/repos/sanjeev/app?branch=main#readme',
     sampleNonMatch: 'httpx://bad scheme',
     tokens: [
       { token: '^https?:\\/\\/', explanation: 'Protocol must be http:// or https://' },

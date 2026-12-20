@@ -42,6 +42,7 @@ export interface Repository {
   secret_scan_enabled?: boolean;
   secret_scan_severity?: string;
   secret_scan_block?: boolean;
+  repo_type?: 'development' | 'executive';
   enable_wiki?: boolean;
   enable_pages?: boolean;
   enable_packages?: boolean;
@@ -475,6 +476,7 @@ export const api = {
     secret_scan_enabled?: boolean;
     secret_scan_severity?: string;
     secret_scan_block?: boolean;
+    repo_type?: 'development' | 'executive';
     auto_setup_scan?: boolean;
     enable_wiki?: boolean;
     enable_pages?: boolean;
@@ -964,6 +966,7 @@ export const api = {
     secret_scan_enabled?: boolean;
     secret_scan_severity?: string;
     secret_scan_block?: boolean;
+    repo_type?: 'development' | 'executive';
   }) {
     const res = await fetchJSON<Repository>(`/api/v1/repos/${owner}/${repo}/settings`, {
       method: 'PATCH',
@@ -1049,6 +1052,15 @@ export const api = {
       enable_studio?: boolean;
       enable_landing_page?: boolean;
     }>('/api/v1/admin/stats');
+  },
+
+  async getAdminAuditLogs(params?: { q?: string; op_type?: string; limit?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.op_type) qs.set('op_type', params.op_type);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return fetchJSON<{ logs: Activity[]; total: number }>(`/api/v1/admin/audit-logs${suffix}`);
   },
 
   async updateAdminConfig(config: {
@@ -1521,7 +1533,7 @@ export const api = {
   },
 
   async createStudioItem(data: {
-    kind: 'doc' | 'deck';
+    kind: 'doc' | 'deck' | 'file';
     title: string;
     slug?: string;
     summary?: string;
@@ -2464,7 +2476,7 @@ export interface StudioItem {
   repo_id: number;
   repo_name: string;
   slug: string;
-  kind: 'doc' | 'deck';
+  kind: 'doc' | 'deck' | 'file';
   title: string;
   summary: string;
   folder: string;

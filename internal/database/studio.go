@@ -66,7 +66,7 @@ func EnsureUniqueStudioSlug(ownerID int64, desired string) (string, error) {
 }
 
 func CreateStudioItem(item *StudioItem) error {
-	if item.Kind != "deck" {
+	if item.Kind != "deck" && item.Kind != "file" {
 		item.Kind = "doc"
 	}
 	if strings.TrimSpace(item.Folder) == "" {

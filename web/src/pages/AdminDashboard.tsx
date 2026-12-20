@@ -25,6 +25,7 @@ import {
   HardDrive,
   Edit3,
   SlidersHorizontal,
+  ScrollText,
   Search,
   Download,
   Ban,
@@ -61,7 +62,11 @@ export const AdminDashboard: React.FC = () => {
   const [inspectLoadingId, setInspectLoadingId] = useState<number | null>(null);
   const [gitBusyKey, setGitBusyKey] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'storage' | 'users' | 'repos' | 'oidc' | 'system'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'storage' | 'users' | 'repos' | 'oidc' | 'audit' | 'system'>('overview');
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditType, setAuditType] = useState('all');
   const [loading, setLoading] = useState(true);
 
   // User search & filter
@@ -291,6 +296,16 @@ export const AdminDashboard: React.FC = () => {
       setTimeout(() => setOidcCopied(false), 2000);
     }).catch(() => {});
   };
+
+  useEffect(() => {
+    if (activeTab === 'audit') {
+      setAuditLoading(true);
+      api.getAdminAuditLogs({ q: auditSearch, op_type: auditType, limit: 300 })
+        .then(res => setAuditLogs(res.logs || []))
+        .catch(() => setAuditLogs([]))
+        .finally(() => setAuditLoading(false));
+    }
+  }, [activeTab, auditSearch, auditType]);
 
   const loadData = async () => {
     try {
@@ -796,10 +811,149 @@ export const AdminDashboard: React.FC = () => {
                 <span>Configuration</span>
               </span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('audit')}
+              className={`shrink-0 lg:w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === 'audit'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/60'
+                  : 'text-gray-600 dark:text-dark-muted hover:bg-gray-100 dark:hover:bg-dark-hover border border-transparent'
+              }`}
+            >
+              <span className="flex items-center space-x-2.5">
+                <ScrollText className="w-4 h-4 shrink-0" />
+                <span>Audit Logs</span>
+              </span>
+            </button>
           </div>
         </aside>
 
         <div className="flex-1 min-w-0 w-full space-y-6">
+
+      {/* Audit Logs Tab */}
+      {activeTab === 'audit' && (
+        <div className="bg-white dark:bg-dark-surface border border-gray-200 dark:border-dark-border rounded-xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center space-x-2">
+                <ScrollText className="w-4 h-4 text-emerald-500" />
+                <span>Platform Audit Logs</span>
+              </h2>
+              <p className="text-xs text-gray-500 dark:text-dark-muted">
+                Every user, repository, form, studio, and administrative action recorded for auditability.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={auditSearch}
+                onChange={e => setAuditSearch(e.target.value)}
+                placeholder="Search user, action, details..."
+                className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs text-gray-900 dark:text-white"
+              />
+              <select
+                value={auditType}
+                onChange={e => setAuditType(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-xs text-gray-900 dark:text-white"
+              >
+                <option value="all">All Actions</option>
+                <option value="auth_login">Auth Login</option>
+                <option value="auth_register">Auth Register</option>
+                <option value="auth_logout">Auth Logout</option>
+                <option value="create_repo">Repo Create</option>
+                <option value="push">Git Push / File</option>
+                <option value="pull">Pull Request</option>
+                <option value="issue">Issue</option>
+                <option value="studio_create">Studio Create</option>
+                <option value="studio_update">Studio Update</option>
+                <option value="studio_delete">Studio Delete</option>
+                <option value="form">Form Create</option>
+                <option value="form_update">Form Update</option>
+                <option value="form_delete">Form Delete</option>
+                <option value="form_export">Form Export</option>
+                <option value="admin_config">Admin Config</option>
+                <option value="admin_backup">Admin Backup</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const csv = [
+                    ['ID', 'Timestamp', 'User', 'Action', 'Repository', 'Details'].join(','),
+                    ...auditLogs.map(l =>
+                      [
+                        l.id,
+                        JSON.stringify(l.created_at),
+                        JSON.stringify(l.username),
+                        JSON.stringify(l.op_type),
+                        JSON.stringify(l.repo_name || ''),
+                        JSON.stringify(l.content || ''),
+                      ].join(',')
+                    ),
+                  ].join('\n');
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `progit-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-dark-hover cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export CSV</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-lg border border-gray-200 dark:border-dark-border">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-gray-50 dark:bg-dark-hover border-b border-gray-200 dark:border-dark-border text-gray-500 dark:text-dark-muted uppercase text-[11px]">
+                  <th className="py-2.5 px-3">Time</th>
+                  <th className="py-2.5 px-3">Actor</th>
+                  <th className="py-2.5 px-3">Action</th>
+                  <th className="py-2.5 px-3">Target</th>
+                  <th className="py-2.5 px-3">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 dark:divide-dark-border">
+                {auditLoading ? (
+                  <tr>
+                    <td colSpan={5} className="py-10 text-center text-gray-400">Loading audit logs...</td>
+                  </tr>
+                ) : auditLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-10 text-center text-gray-400">No matching audit entries.</td>
+                  </tr>
+                ) : (
+                  auditLogs.map(log => (
+                    <tr key={log.id} className="hover:bg-gray-50/70 dark:hover:bg-white/[0.02]">
+                      <td className="py-2.5 px-3 text-gray-500 whitespace-nowrap font-mono text-[11px]">
+                        {new Date(log.created_at).toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-gray-900 dark:text-white whitespace-nowrap">
+                        @{log.username}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono text-[11px] font-semibold">
+                          {log.op_type}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-gray-600 dark:text-gray-300 whitespace-nowrap font-mono">
+                        {log.repo_name || '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-gray-700 dark:text-gray-300">
+                        {log.content}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Storage, DB, Archives & Scheduled Backups Tab */}
       {activeTab === 'storage' && (

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api, StudioItem } from '../lib/api';
 import { MarkdownViewer } from '../components/MarkdownViewer';
+import { StudioFileViewer } from '../components/StudioFileViewer';
 import {
   DeckPresenterModal,
   markdownToSlides,
@@ -43,6 +44,20 @@ export const PublicStudioView: React.FC<{ owner: string; slug: string }> = ({ ow
         <p className="text-sm text-gray-500 dark:text-dark-muted">
           {error || 'This document or deck is private or does not exist.'}
         </p>
+      </div>
+    );
+  }
+
+  if (item.kind === 'file') {
+    return (
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-4">
+        <div>
+          <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+            @{item.owner_name} · {item.folder}
+          </div>
+          <h1 className="text-2xl font-extrabold text-gray-900 dark:text-white">{item.title}</h1>
+        </div>
+        <StudioFileViewer title={item.title} summary={item.summary} content={item.content} />
       </div>
     );
   }

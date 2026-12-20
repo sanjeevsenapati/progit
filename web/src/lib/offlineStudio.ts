@@ -18,7 +18,7 @@ export interface OfflineSyncOp {
   action: 'create' | 'update' | 'delete';
   owner_name: string;
   slug: string;
-  kind: 'doc' | 'deck';
+  kind: 'doc' | 'deck' | 'file';
   title: string;
   summary: string;
   folder: string;
