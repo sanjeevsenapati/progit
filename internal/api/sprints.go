@@ -509,7 +509,8 @@ func (r *Router) handleGetSprintReport(w http.ResponseWriter, req *http.Request)
 		return
 	}
 
-	report, err := database.GetRepoSprintReport(repo.ID, sprintID)
+	callDate := strings.TrimSpace(req.URL.Query().Get("date"))
+	report, err := database.GetRepoSprintReport(repo.ID, sprintID, callDate)
 	if err != nil || report == nil {
 		jsonError(w, http.StatusNotFound, "Sprint not found")
 		return
@@ -540,7 +541,8 @@ func (r *Router) handleExportSprintReport(w http.ResponseWriter, req *http.Reque
 		return
 	}
 
-	report, err := database.GetRepoSprintReport(repo.ID, sprintID)
+	callDate := strings.TrimSpace(req.URL.Query().Get("date"))
+	report, err := database.GetRepoSprintReport(repo.ID, sprintID, callDate)
 	if err != nil || report == nil {
 		jsonError(w, http.StatusNotFound, "Sprint not found")
 		return
@@ -825,7 +827,8 @@ func (r *Router) handleGetOrgSprintReport(w http.ResponseWriter, req *http.Reque
 		return
 	}
 
-	report, err := database.GetOrgSprintReport(org.ID, org.Name, sprintID)
+	callDate := strings.TrimSpace(req.URL.Query().Get("date"))
+	report, err := database.GetOrgSprintReport(org.ID, org.Name, sprintID, callDate)
 	if err != nil || report == nil {
 		jsonError(w, http.StatusNotFound, "Sprint not found")
 		return
@@ -849,7 +852,8 @@ func (r *Router) handleExportOrgSprintReport(w http.ResponseWriter, req *http.Re
 		return
 	}
 
-	report, err := database.GetOrgSprintReport(org.ID, org.Name, sprintID)
+	callDate := strings.TrimSpace(req.URL.Query().Get("date"))
+	report, err := database.GetOrgSprintReport(org.ID, org.Name, sprintID, callDate)
 	if err != nil || report == nil {
 		jsonError(w, http.StatusNotFound, "Sprint not found")
 		return

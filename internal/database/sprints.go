@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 )
@@ -53,23 +54,46 @@ type AssigneeStat struct {
 	CompletedPoints int    `json:"completed_points"`
 }
 
+type DailyCallTaskItem struct {
+	IssueID       int64     `json:"issue_id"`
+	IndexNumber   int64     `json:"index_number"`
+	RepoOwner     string    `json:"repo_owner"`
+	RepoName      string    `json:"repo_name"`
+	Title         string    `json:"title"`
+	StatusColumn  string    `json:"status_column"`
+	LastAction    string    `json:"last_action"`
+	LastUpdatedAt time.Time `json:"last_updated_at"`
+}
+
+type DailyCallUserSummary struct {
+	Username      string              `json:"username"`
+	TasksTouched  int                 `json:"tasks_touched"`
+	TotalUpdates  int                 `json:"total_updates"`
+	StatusMoves   int                 `json:"status_moves"`
+	ReviewsDone   int                 `json:"reviews_done"`
+	CommentsAdded int                 `json:"comments_added"`
+	Tasks         []DailyCallTaskItem `json:"tasks"`
+}
+
 type SprintReport struct {
-	Sprint           *Sprint         `json:"sprint"`
-	TotalIssues      int             `json:"total_issues"`
-	CompletedIssues  int             `json:"completed_issues"`
-	OpenIssues       int             `json:"open_issues"`
-	TotalPoints      int             `json:"total_points"`
-	CompletedPoints  int             `json:"completed_points"`
-	CompletionPct    float64         `json:"completion_pct"`
-	OverdueCount     int             `json:"overdue_count"`
-	AvgCycleTimeHrs  float64         `json:"avg_cycle_time_hrs"`
-	ByType           map[string]int  `json:"by_type"`
-	ByPriority       map[string]int  `json:"by_priority"`
-	ByStatus         map[string]int  `json:"by_status"`
-	ByAssignee       []AssigneeStat  `json:"by_assignee"`
-	Burndown         []BurndownPoint `json:"burndown"`
-	Velocity         []VelocityPoint `json:"velocity"`
-	Issues           []*Issue        `json:"issues"`
+	Sprint           *Sprint                `json:"sprint"`
+	TotalIssues      int                    `json:"total_issues"`
+	CompletedIssues  int                    `json:"completed_issues"`
+	OpenIssues       int                    `json:"open_issues"`
+	TotalPoints      int                    `json:"total_points"`
+	CompletedPoints  int                    `json:"completed_points"`
+	CompletionPct    float64                `json:"completion_pct"`
+	OverdueCount     int                    `json:"overdue_count"`
+	AvgCycleTimeHrs  float64                `json:"avg_cycle_time_hrs"`
+	ByType           map[string]int         `json:"by_type"`
+	ByPriority       map[string]int         `json:"by_priority"`
+	ByStatus         map[string]int         `json:"by_status"`
+	ByAssignee       []AssigneeStat         `json:"by_assignee"`
+	Burndown         []BurndownPoint        `json:"burndown"`
+	Velocity         []VelocityPoint        `json:"velocity"`
+	Issues           []*Issue               `json:"issues"`
+	DailyCallDate    string                 `json:"daily_call_date"`
+	DailyCallReport  []DailyCallUserSummary `json:"daily_call_report"`
 }
 
 func NormalizeIssueType(v string) string {
@@ -380,7 +404,7 @@ func ApproveIssueReview(issueID, reviewerID int64) (*Issue, error) {
 	return GetIssueByID(issueID)
 }
 
-func GetRepoSprintReport(repoID, sprintID int64) (*SprintReport, error) {
+func GetRepoSprintReport(repoID, sprintID int64, callDate ...string) (*SprintReport, error) {
 	sprint, err := GetSprintByID(repoID, sprintID)
 	if err != nil || sprint == nil {
 		return nil, err
@@ -396,7 +420,14 @@ func GetRepoSprintReport(repoID, sprintID int64) (*SprintReport, error) {
 		}
 	}
 	allSprints, _ := ListSprintsByRepo(repoID)
-	return buildSprintReport(sprint, sprintIssues, allSprints), nil
+	dateStr := time.Now().UTC().Format("2006-01-02")
+	if len(callDate) > 0 && len(strings.TrimSpace(callDate[0])) == 10 {
+		dateStr = strings.TrimSpace(callDate[0])
+	}
+	rep := buildSprintReport(sprint, sprintIssues, allSprints)
+	rep.DailyCallDate = dateStr
+	rep.DailyCallReport = buildDailyCallReport(sprintIssues, dateStr)
+	return rep, nil
 }
 
 // ============================================================================
@@ -610,7 +641,7 @@ func ListOrgIssues(orgName string) ([]*Issue, error) {
 	return list, rows.Err()
 }
 
-func GetOrgSprintReport(orgID int64, orgName string, sprintID int64) (*SprintReport, error) {
+func GetOrgSprintReport(orgID int64, orgName string, sprintID int64, callDate ...string) (*SprintReport, error) {
 	sprint, err := GetOrgSprintByID(orgID, sprintID)
 	if err != nil || sprint == nil {
 		return nil, err
@@ -626,7 +657,14 @@ func GetOrgSprintReport(orgID int64, orgName string, sprintID int64) (*SprintRep
 		}
 	}
 	allSprints, _ := ListSprintsByOrg(orgID)
-	return buildSprintReport(sprint, sprintIssues, allSprints), nil
+	dateStr := time.Now().UTC().Format("2006-01-02")
+	if len(callDate) > 0 && len(strings.TrimSpace(callDate[0])) == 10 {
+		dateStr = strings.TrimSpace(callDate[0])
+	}
+	rep := buildSprintReport(sprint, sprintIssues, allSprints)
+	rep.DailyCallDate = dateStr
+	rep.DailyCallReport = buildDailyCallReport(sprintIssues, dateStr)
+	return rep, nil
 }
 
 func buildSprintReport(sprint *Sprint, sprintIssues []*Issue, allSprints []*Sprint) *SprintReport {
@@ -799,4 +837,141 @@ func buildSprintReport(sprint *Sprint, sprintIssues []*Issue, allSprints []*Spri
 		Velocity:        velocity,
 		Issues:          sprintIssues,
 	}
+}
+
+func buildDailyCallReport(sprintIssues []*Issue, dateStr string) []DailyCallUserSummary {
+	if len(sprintIssues) == 0 {
+		return []DailyCallUserSummary{}
+	}
+	issueByID := make(map[int64]*Issue, len(sprintIssues))
+	placeholders := make([]string, 0, len(sprintIssues))
+	args := make([]any, 0, len(sprintIssues)+1)
+	for _, iss := range sprintIssues {
+		issueByID[iss.ID] = iss
+		placeholders = append(placeholders, "?")
+		args = append(args, iss.ID)
+	}
+	args = append(args, dateStr)
+
+	type userAgg struct {
+		summary DailyCallUserSummary
+		tasks   map[int64]*DailyCallTaskItem
+	}
+	byUser := map[string]*userAgg{}
+	ensureUser := func(uname string) *userAgg {
+		if uname == "" {
+			return nil
+		}
+		if a, ok := byUser[uname]; ok {
+			return a
+		}
+		a := &userAgg{
+			summary: DailyCallUserSummary{Username: uname},
+			tasks:   map[int64]*DailyCallTaskItem{},
+		}
+		byUser[uname] = a
+		return a
+	}
+
+	// Include tasks created on dateStr
+	for _, iss := range sprintIssues {
+		if iss.CreatedAt.UTC().Format("2006-01-02") == dateStr && iss.PosterName != "" {
+			ua := ensureUser(iss.PosterName)
+			ua.summary.TotalUpdates++
+			ua.tasks[iss.ID] = &DailyCallTaskItem{
+				IssueID:       iss.ID,
+				IndexNumber:   iss.IndexNumber,
+				RepoOwner:     iss.RepoOwner,
+				RepoName:      iss.RepoName,
+				Title:         iss.Title,
+				StatusColumn:  iss.StatusColumn,
+				LastAction:    "created task",
+				LastUpdatedAt: iss.CreatedAt.UTC(),
+			}
+		}
+	}
+
+	query := fmt.Sprintf(`
+		SELECT c.issue_id, u.username, c.type, c.content, c.created_at
+		FROM comments c
+		JOIN users u ON u.id = c.poster_id
+		WHERE c.issue_id IN (%s) AND DATE(c.created_at) = ?
+		ORDER BY c.created_at ASC
+	`, strings.Join(placeholders, ","))
+
+	rows, err := DB.Query(query, args...)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var issueID int64
+			var uname, cType, content string
+			var createdAt time.Time
+			if err := rows.Scan(&issueID, &uname, &cType, &content, &createdAt); err != nil {
+				continue
+			}
+			iss := issueByID[issueID]
+			if iss == nil {
+				continue
+			}
+			ua := ensureUser(uname)
+			if ua == nil {
+				continue
+			}
+			ua.summary.TotalUpdates++
+			switch cType {
+			case "history", "close", "reopen":
+				ua.summary.StatusMoves++
+			case "review":
+				ua.summary.ReviewsDone++
+			case "comment":
+				ua.summary.CommentsAdded++
+			}
+			actionText := strings.TrimSpace(content)
+			if cType == "close" {
+				actionText = "closed task"
+			} else if cType == "reopen" {
+				actionText = "reopened task"
+			} else if cType == "comment" && len(actionText) > 90 {
+				actionText = actionText[:90] + "..."
+			}
+			effectiveCol := iss.StatusColumn
+			if iss.IsClosed {
+				effectiveCol = "done"
+			}
+			ua.tasks[iss.ID] = &DailyCallTaskItem{
+				IssueID:       iss.ID,
+				IndexNumber:   iss.IndexNumber,
+				RepoOwner:     iss.RepoOwner,
+				RepoName:      iss.RepoName,
+				Title:         iss.Title,
+				StatusColumn:  effectiveCol,
+				LastAction:    actionText,
+				LastUpdatedAt: createdAt.UTC(),
+			}
+		}
+	}
+
+	result := make([]DailyCallUserSummary, 0, len(byUser))
+	for _, ua := range byUser {
+		tasks := make([]DailyCallTaskItem, 0, len(ua.tasks))
+		for _, t := range ua.tasks {
+			tasks = append(tasks, *t)
+		}
+		sort.Slice(tasks, func(i, j int) bool {
+			return tasks[i].LastUpdatedAt.After(tasks[j].LastUpdatedAt)
+		})
+		ua.summary.Tasks = tasks
+		ua.summary.TasksTouched = len(tasks)
+		result = append(result, ua.summary)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].TasksTouched != result[j].TasksTouched {
+			return result[i].TasksTouched > result[j].TasksTouched
+		}
+		if result[i].TotalUpdates != result[j].TotalUpdates {
+			return result[i].TotalUpdates > result[j].TotalUpdates
+		}
+		return result[i].Username < result[j].Username
+	})
+	return result
 }

@@ -172,6 +172,27 @@ export interface Sprint {
   done_points: number;
 }
 
+export interface DailyCallTaskItem {
+  issue_id: number;
+  index_number: number;
+  repo_owner: string;
+  repo_name: string;
+  title: string;
+  status_column: string;
+  last_action: string;
+  last_updated_at: string;
+}
+
+export interface DailyCallUserSummary {
+  username: string;
+  tasks_touched: number;
+  total_updates: number;
+  status_moves: number;
+  reviews_done: number;
+  comments_added: number;
+  tasks: DailyCallTaskItem[];
+}
+
 export interface SprintReport {
   sprint: Sprint;
   total_issues: number;
@@ -208,6 +229,8 @@ export interface SprintReport {
     completed_issues: number;
   }[];
   issues: Issue[];
+  daily_call_date?: string;
+  daily_call_report?: DailyCallUserSummary[];
 }
 
 export interface Comment {
@@ -871,8 +894,9 @@ export const api = {
     });
   },
 
-  async getSprintReport(owner: string, repo: string, sprintId: number) {
-    return fetchJSON<SprintReport>(`/api/v1/repos/${owner}/${repo}/sprints/${sprintId}/report`);
+  async getSprintReport(owner: string, repo: string, sprintId: number, date?: string) {
+    const q = date ? `?date=${encodeURIComponent(date)}` : '';
+    return fetchJSON<SprintReport>(`/api/v1/repos/${owner}/${repo}/sprints/${sprintId}/report${q}`);
   },
 
   async listOrgSprints(org: string) {
@@ -901,8 +925,9 @@ export const api = {
     });
   },
 
-  async getOrgSprintReport(org: string, sprintId: number) {
-    return fetchJSON<SprintReport>(`/api/v1/orgs/${encodeURIComponent(org)}/sprints/${sprintId}/report`);
+  async getOrgSprintReport(org: string, sprintId: number, date?: string) {
+    const q = date ? `?date=${encodeURIComponent(date)}` : '';
+    return fetchJSON<SprintReport>(`/api/v1/orgs/${encodeURIComponent(org)}/sprints/${sprintId}/report${q}`);
   },
 
   async getIssue(owner: string, repo: string, index: number) {

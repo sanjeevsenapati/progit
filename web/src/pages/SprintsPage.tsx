@@ -76,6 +76,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
   const [report, setReport] = useState<SprintReport | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [studioNotice, setStudioNotice] = useState('');
+  const [callReportDate, setCallReportDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   // Sprint Settings (cadence / duration)
   const cadenceStorageKey = `progit_sprint_cadence_${isOrgMode ? `org_${org}` : `repo_${owner}_${repoName}`}`;
@@ -195,14 +196,14 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
     if (tab === 'reports' && selectedSprintId) {
       setReportLoading(true);
       const promise = isOrgMode
-        ? api.getOrgSprintReport(org, selectedSprintId)
-        : api.getSprintReport(owner, repoName, selectedSprintId);
+        ? api.getOrgSprintReport(org, selectedSprintId, callReportDate)
+        : api.getSprintReport(owner, repoName, selectedSprintId, callReportDate);
       promise
         .then(setReport)
         .catch(() => setReport(null))
         .finally(() => setReportLoading(false));
     }
-  }, [tab, selectedSprintId, owner, repoName, org, isOrgMode]);
+  }, [tab, selectedSprintId, owner, repoName, org, isOrgMode, callReportDate]);
 
   const activeSprint = useMemo(
     () => sprints.find((s) => s.id === selectedSprintId) || sprints.find((s) => s.status === 'active') || null,
@@ -1761,6 +1762,104 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                         </div>
                       ))}
                     </div>
+                  </div>
+
+                  {/* Daily Standup / Sprint Call Report */}
+                  <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface overflow-hidden">
+                    <div className="px-4 py-3 bg-gray-50 dark:bg-dark-bg/50 border-b border-gray-200 dark:border-dark-border flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-dark-text">
+                          Daily Sprint Call Report (Standup Review)
+                        </h3>
+                        <p className="text-[11px] text-gray-500 dark:text-dark-muted">
+                          Users who updated sprint tasks on {report.daily_call_date || callReportDate}
+                        </p>
+                      </div>
+                      <div className="flex items-center space-x-2">
+                        <span className="text-[11px] font-semibold text-gray-500">Date:</span>
+                        <input
+                          type="date"
+                          value={callReportDate}
+                          onChange={(e) => setCallReportDate(e.target.value)}
+                          className="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+                    </div>
+
+                    {(() => {
+                      const dailyList = report.daily_call_report || [];
+                      const totalTasksTouched = new Set(
+                        dailyList.flatMap((u) => (u.tasks || []).map((t) => t.issue_id))
+                      ).size;
+                      const totalActions = dailyList.reduce((sum, u) => sum + (u.total_updates || 0), 0);
+
+                      return (
+                        <div className="p-4 space-y-4">
+                          <div className="grid grid-cols-3 gap-3">
+                            <div className="rounded-lg bg-gray-50 dark:bg-dark-bg/50 border border-gray-100 dark:border-dark-border p-3">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Active Users</div>
+                              <div className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400">{dailyList.length}</div>
+                            </div>
+                            <div className="rounded-lg bg-gray-50 dark:bg-dark-bg/50 border border-gray-100 dark:border-dark-border p-3">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Tasks Updated</div>
+                              <div className="text-lg font-extrabold text-gray-900 dark:text-white">{totalTasksTouched}</div>
+                            </div>
+                            <div className="rounded-lg bg-gray-50 dark:bg-dark-bg/50 border border-gray-100 dark:border-dark-border p-3">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Total Updates</div>
+                              <div className="text-lg font-extrabold text-sky-600 dark:text-sky-400">{totalActions}</div>
+                            </div>
+                          </div>
+
+                          {dailyList.length === 0 ? (
+                            <div className="py-8 text-center text-xs text-gray-400 border border-dashed border-gray-200 dark:border-dark-border rounded-xl">
+                              No task updates recorded on {report.daily_call_date || callReportDate}.
+                            </div>
+                          ) : (
+                            <div className="divide-y divide-gray-100 dark:divide-dark-border border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
+                              {dailyList.map((u) => (
+                                <div key={u.username} className="p-3.5 space-y-2.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center space-x-2">
+                                      <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-[11px] font-bold flex items-center justify-center">
+                                        {u.username.charAt(0).toUpperCase()}
+                                      </span>
+                                      <span className="text-xs font-bold text-gray-900 dark:text-white">@{u.username}</span>
+                                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
+                                        {u.tasks_touched} {u.tasks_touched === 1 ? 'task' : 'tasks'} updated
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center space-x-2 text-[11px] text-gray-500 dark:text-dark-muted">
+                                      <span>{u.status_moves} moves</span>
+                                      <span>·</span>
+                                      <span>{u.reviews_done} reviews</span>
+                                      <span>·</span>
+                                      <span>{u.comments_added} comments</span>
+                                    </div>
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-8">
+                                    {(u.tasks || []).map((t) => (
+                                      <a
+                                        key={t.issue_id}
+                                        href={`/${t.repo_owner}/${t.repo_name}/issues/${t.index_number}`}
+                                        className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg border border-gray-100 dark:border-dark-border bg-gray-50/70 dark:bg-dark-bg/40 hover:border-emerald-500/40 text-xs transition-colors"
+                                      >
+                                        <span className="truncate text-gray-800 dark:text-dark-text">
+                                          <span className="font-mono text-gray-400 mr-1">#{t.index_number}</span>
+                                          {t.title}
+                                        </span>
+                                        <span className="text-[10px] font-semibold text-gray-500 dark:text-dark-muted shrink-0">
+                                          {t.status_column}
+                                        </span>
+                                      </a>
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               )
