@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [5.0.0] - 2026-12-21
+
+### Added
+- **Organization Sprints & Project Management (`/sprints`)**:
+  - Cross-repository Agile sprint boards with swimlanes (`Assignee`, `Repository`, `Priority`), WIP limits, search/filter, and drag-and-drop backlog assignment.
+  - Dedicated **Standup** tab with Daily Sprint Call Report (active users, tasks updated, moves, reviews, comments, and clickable task links).
+  - **Gantt / Timeline** view and **Reports & Charts** (burndown, velocity, CSV/Markdown/Studio export).
+  - Review workflow enforcement: `✓ Mark Reviewed` / `Approve Review` is shown only when a ticket is in **In Review**; tasks require review approval before moving to **Done**; **Done** tickets and closed sprints are locked.
+  - **Back** navigation button on `IssueDetail` to return directly to the Sprint page.
+  - Admin toggle `ENABLE_SPRINTS` to enable or disable Sprints platform-wide.
+- **Admin Feature & Per-Tool Controls**:
+  - Added **Developer Toolbox** (`ENABLE_TOOLBOX`) and **Certs & Vault** (`ENABLE_VAULT`) toggles to Admin Configuration.
+  - Added individual per-tool enable/disable controls (`DISABLED_TOOLBOX_TOOLS`) with search and Enable All / Disable All actions.
+  - Made the Admin Edit Server Configuration modal scrollable with a sticky header and footer.
+
+### Fixed & Improved
+- **QR Code Generator (`/toolbox/qr-generator`)**: Upgraded to the standard `qrcode` library for full ISO/IEC 18004 compliance across versions 1–40 with responsive SVG preview and 600px PNG export.
+- **Organization Settings (`/orgs/<org>`)**: Redesigned with a balanced 2-column grid and Live Profile Preview card.
+- **Top Navbar Search**: Widened the repository search dropdown (`sm:w-[26rem] md:w-[28rem]`) and prevented `owner / repo` line wrapping.
+
+---
+
 ## [4.4.0] - 2026-12-20
 
 ### Added

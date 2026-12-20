@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Latest-v4.0.0-emerald.svg?style=flat" alt="Latest v4.0.0" />
+  <img src="https://img.shields.io/badge/Latest-v5.0.0-emerald.svg?style=flat" alt="Latest v5.0.0" />
   <img src="https://img.shields.io/badge/LTS-v2.0.1--LTS-blue.svg?style=flat" alt="LTS v2.0.1-LTS" />
   <img src="https://img.shields.io/badge/Go-1.22+-00ADD8?style=flat&logo=go" alt="Go Version" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat&logo=react" alt="React 19" />
@@ -23,7 +23,7 @@
 
 ## Highlights
 
-- **Dual Release Tracks (`v4.0.0` Latest & `v2.0.1-LTS` Long-Term Support)**: Track `v4.0.0` (`ghcr.io/sanjeevsenapati/progit:4.0.0` / `:latest`) for ProGit Forms, Secret Scanning, Actions CI/CD, Container Registry, Native Artifactory, Releases, and scheduled hot backups, or standardize on the frozen `2.0-LTS` enterprise track (`v2.0.1-LTS` / `v2.0.0-LTS`, 36-month support lifecycle).
+- **Dual Release Tracks (`v5.0.0` Latest & `v2.0.1-LTS` Long-Term Support)**: Track `v5.0.0` (`ghcr.io/sanjeevsenapati/progit:5.0.0` / `:latest`) for Organization Sprints & Standup, Gantt & Agile Boards, Certificate Manager & Vault, Admin Feature & Per-Tool Controls, ProGit Forms, Secret Scanning, Actions CI/CD, Container Registry, Native Artifactory, Releases, and scheduled hot backups, or standardize on the frozen `2.0-LTS` enterprise track (`v2.0.1-LTS` / `v2.0.0-LTS`, 36-month support lifecycle).
 - **Single Static Binary**: Built with pure Go (`modernc.org/sqlite`, zero CGO) and embedded modern React single-page application using `embed.FS`.
 - **Full Git Engine**: Native Git Smart HTTP (`git-upload-pack`, `git-receive-pack`) and integrated pure-Go SSH server on port 2222.
 - **Built-in ProGit Actions CI/CD Runner**: YAML workflows in `.progit/workflows/*.yml` with host & Podman/Docker container jobs, encrypted AES-256-GCM repository secrets, workflow artifacts, `progit/deploy-pages@v1`, pure-Go `progit/ssh-deploy@v1` (SCP/systemd/Ansible-lite), `progit/container-deploy@v1`, `progit/k8s-deploy@v1`, and `progit/publish-package@v1`.
@@ -31,7 +31,9 @@
 - **GitHub-Style Releases & Asset Distribution**: Dedicated Releases view with `Tags | Releases` switcher, repository sidebar `About` & `Releases` (`Latest`) card, automatic Git tag creation, Markdown release notes, and binary asset hosting.
 - **ProGit Forms (Conversational Forms & Tabular Git Data Views)**: Design Youform-inspired conversational step-by-step or editorial card forms across 5 color themes (`ProGit Emerald`, `Ocean Indigo`, `Midnight Violet`, `Warm Sunset`, `Minimal Paper`), share clean distraction-free links (`/f/<owner>/<slug>`), auto-persist `schema.json`, `responses.csv`, and `responses.jsonl` into private `<owner>/progit-forms` repositories, and analyze submissions in a full-width Data View with clickable column sorting, per-column filters, global search, and CSV/JSON export (`ENABLE_FORMS`).
 - **Built-in Secret Scanner & Granular Repository Toggles**: Preconfigured Actions leak-scanning workflow jobs with repository and branch-level severity thresholds, grouped left-sidebar Repository Settings toggles for Actions, Wikis, Projects, Packages & Registry, and ProGit Pages, plus `ToggleSwitch` and theme-aware `ThemedSelect` controls across all pages.
-- **Developer Toolbox Suite**: Integrated 37-tool productivity suite including Mermaid Live Editor (with full-page view), Regex Library, Code Snippets, JSONPath/XPath testers, SQL/Stack Trace explainers, and media generators.
+- **Organization Sprints, Standup & Delivery Reports (`/sprints`)**: Cross-repository Agile sprint planning at the organization layer with Sprint Board (swimlanes, WIP limits, search/filter, drag-and-drop), Backlog management, Sprints lifecycle & cadence settings (`7`/`14`/`15`/`30` days), Gantt / Timeline view, dedicated **Standup** daily call report, **Reports & Charts** (burndown, velocity, CSV/Markdown/Studio export), and strict **In Review → Approved → Done** workflow enforcement (`ENABLE_SPRINTS`).
+- **Developer Toolbox Suite & Granular Admin Controls**: Integrated 37-tool productivity suite (including ISO/IEC 18004 QR Generator, Mermaid Live Editor, Regex Library, Code Snippets, JSONPath/XPath testers, SQL/Stack Trace explainers, and CSV Query Viewer) — toggleable as a whole (`ENABLE_TOOLBOX`) and individually per tool (`DISABLED_TOOLBOX_TOOLS`) from the Admin panel.
+- **Certificate Manager & Password Vault (`/vault`)**: AES-256-GCM encrypted storage for passwords, API keys, and TLS X.509 certificates with automatic PEM parsing, expiry badges, strong password generator, audited reveal events, and Admin toggle (`ENABLE_VAULT`).
 - **Modern GitHub-Like Experience**: React 19 + TypeScript + Vite + Tailwind CSS with dark mode, responsive layout, and reactive updates.
 - **Git-Backed Wiki Engine**: Every repository features an independent, real Git-backed wiki (`<owner>/<repo>.wiki.git`) accessible via Web UI (Markdown preview, revisions, history) and Git CLI (HTTP/SSH).
 - **ProGit Pages (GitHub Pages)**: Host static websites, portfolios, or documentation directly from `gh-pages` or `main` branches with automatic Markdown rendering and access control.
@@ -184,6 +186,47 @@ CGO_ENABLED=0 go build -o progit ./cmd/progit
 # 4. Start ProGit
 ./progit web
 ```
+
+---
+
+## What's New in v5.0.0
+
+### Organization Sprints, Standup, Gantt & Delivery Reports
+
+Manage cross-repository Agile delivery from the organization layer (`/sprints` or `/orgs/<org>/sprints`):
+- **Sprint Board**: Drag-and-drop Kanban across `To Do`, `In Progress`, `In Review`, and `Done` with swimlanes (`Assignee`, `Repository`, `Priority`), WIP limits, and instant filters. Moving a ticket to `Done` requires **In Review** approval (`✓ Mark Reviewed` / `Approve Review`), and completed sprints/done tickets are locked with full history tracking.
+- **Dedicated Standup Menu**: Daily Sprint Call Report showing active users, tasks updated, status moves, reviews, comments, and direct task links with a `Back` navigation button.
+- **Gantt / Timeline & Reports**: Visual sprint schedule timeline plus burndown/velocity analytics with CSV, Markdown, and Docs & Decks Studio export.
+
+<p align="center">
+  <img src="assets/images/progit-sprints-board.png" alt="ProGit v5.0.0 Organization Sprint Board" width="100%" style="border-radius: 8px;" />
+</p>
+
+<p align="center">
+  <img src="assets/images/progit-sprints-standup.png" alt="ProGit v5.0.0 Dedicated Standup Report" width="100%" style="border-radius: 8px;" />
+</p>
+
+<p align="center">
+  <img src="assets/images/progit-sprints-gantt.png" alt="ProGit v5.0.0 Sprint Gantt Timeline" width="100%" style="border-radius: 8px;" />
+</p>
+
+<p align="center">
+  <img src="assets/images/progit-sprints-reports.png" alt="ProGit v5.0.0 Sprint Delivery Reports &amp; Charts" width="100%" style="border-radius: 8px;" />
+</p>
+
+### Certificate Manager & Vault, QR Generator & Admin Controls
+
+- **Certs & Vault (`/vault`)**: Store AES-256-GCM encrypted passwords, API keys, and X.509 certificates, now toggleable from Admin Configuration (`ENABLE_VAULT`).
+- **Developer Toolbox (`/toolbox`)**: Toggle the entire Toolbox (`ENABLE_TOOLBOX`) or enable/disable individual utilities one by one (`DISABLED_TOOLBOX_TOOLS`) from Admin Configuration, plus an upgraded ISO/IEC 18004 QR Code Generator (`/toolbox/qr-generator`) with SVG & PNG export.
+- **Organization Settings & Navbar Search**: Balanced 2-column Organization Settings with Live Profile Preview and wider non-wrapping repository search dropdown.
+
+<p align="center">
+  <img src="assets/images/progit-vault-certs.png" alt="ProGit v5.0.0 Certificate Manager &amp; Password Vault" width="100%" style="border-radius: 8px;" />
+</p>
+
+<p align="center">
+  <img src="assets/images/progit-qr-generator.png" alt="ProGit v5.0.0 Developer Toolbox QR Code Generator" width="100%" style="border-radius: 8px;" />
+</p>
 
 ---
 
