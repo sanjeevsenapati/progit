@@ -181,6 +181,14 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
   const [inlineContent, setInlineContent] = useState('');
   const [submittingInline, setSubmittingInline] = useState(false);
 
+  // OTP Merge Protection state
+  const [requireMergeOTP, setRequireMergeOTP] = useState(false);
+  const [otpChannel, setOtpChannel] = useState<'email' | 'mobile'>('email');
+  const [otpTarget, setOtpTarget] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpInfo, setOtpInfo] = useState<{ masked_target: string; delivery_mode: string; dev_otp?: string } | null>(null);
+
   const loadData = async () => {
     try {
       const r = await api.getRepo(owner, repoName);
@@ -193,17 +201,20 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
         return;
       }
 
-      const [p, cList, revList, revComments, diffData, prRunData] = await Promise.all([
+      const [p, cList, revList, revComments, diffData, prRunData, protections] = await Promise.all([
         api.getPull(owner, repoName, index),
         api.listComments(owner, repoName, index).catch(() => []),
         api.listPullReviews(owner, repoName, index).catch(() => []),
         api.listPullReviewComments(owner, repoName, index).catch(() => []),
         api.getPullDiff(owner, repoName, index).catch(() => ({ base_branch: '', head_branch: '', files: [], mergeable: true })),
         api.listWorkflowRuns(owner, repoName, { pr: index, limit: 10 }).catch(() => ({ runs: [] })),
+        api.listBranchProtections(owner, repoName).catch(() => []),
       ]);
 
       setPull(p);
       setBranchDeleted(Boolean(p.is_merged && p.head_branch_exists === false));
+      const baseProt = (protections || []).find(bp => bp.branch_name === p.base_branch);
+      setRequireMergeOTP(Boolean(baseProt?.require_otp));
       setComments(cList || []);
       setReviews(revList || []);
       setReviewComments(revComments || []);
@@ -220,11 +231,34 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
     loadData();
   }, [owner, repoName, index]);
 
+  const handleRequestOTP = async () => {
+    setOtpSending(true);
+    try {
+      const res = await api.requestPullOTP(owner, repoName, index, otpChannel, otpTarget.trim() || undefined);
+      setOtpInfo({
+        masked_target: res.masked_target,
+        delivery_mode: res.delivery_mode,
+        dev_otp: res.dev_otp,
+      });
+      showToast(`OTP sent via ${res.channel} to ${res.masked_target}`, 'success');
+    } catch (err: any) {
+      showToast(`Failed to send OTP: ${err.message}`, 'error');
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
   const handleMerge = async () => {
+    if (requireMergeOTP && otpCode.trim().length !== 6) {
+      showToast('Please enter the 6-digit OTP code to merge into this protected branch', 'error');
+      return;
+    }
     setShowMergeConfirmModal(false);
     setMerging(true);
     try {
-      const res = await api.mergePull(owner, repoName, index, mergeStyle);
+      const res = await api.mergePull(owner, repoName, index, mergeStyle, requireMergeOTP ? otpCode.trim() : undefined);
+      setOtpCode('');
+      setOtpInfo(null);
       showToast(`Pull request merged successfully (commit ${res.merge_commit_sha.substring(0, 7)})`, 'success');
       loadData();
     } catch (err: any) {
@@ -1181,6 +1215,83 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
               Are you sure you want to merge commits from <strong className="font-mono text-emerald-600 dark:text-emerald-400">{pull.head_branch}</strong> into <strong className="font-mono text-emerald-600 dark:text-emerald-400">{pull.base_branch}</strong> using a <strong>{mergeStyle}</strong> merge?
             </p>
 
+            {requireMergeOTP && (
+              <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/5 space-y-3">
+                <div className="text-xs font-bold text-amber-700 dark:text-amber-300">
+                  OTP Verification Required for <span className="font-mono">{pull.base_branch}</span>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => setOtpChannel('email')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                      otpChannel === 'email'
+                        ? 'border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'border-gray-200 dark:border-dark-border text-gray-600 dark:text-dark-muted'
+                    }`}
+                  >
+                    Email OTP
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOtpChannel('mobile')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                      otpChannel === 'mobile'
+                        ? 'border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'border-gray-200 dark:border-dark-border text-gray-600 dark:text-dark-muted'
+                    }`}
+                  >
+                    Mobile OTP
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={otpTarget}
+                    onChange={(e) => setOtpTarget(e.target.value)}
+                    placeholder={otpChannel === 'mobile' ? 'Mobile number (e.g. +91...)' : 'Account email (or override)'}
+                    className="flex-1 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-xs text-gray-900 dark:text-dark-text"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleRequestOTP}
+                    disabled={otpSending}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold disabled:opacity-50 shrink-0"
+                  >
+                    {otpSending ? 'Sending...' : 'Send OTP'}
+                  </button>
+                </div>
+
+                {otpInfo && (
+                  <div className="text-[11px] text-gray-600 dark:text-dark-muted space-y-1">
+                    <div>
+                      Sent to <strong>{otpInfo.masked_target}</strong> ({otpInfo.delivery_mode})
+                    </div>
+                    {otpInfo.dev_otp && (
+                      <div className="font-mono text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-2 py-1 rounded">
+                        Local Dev OTP: <strong>{otpInfo.dev_otp}</strong>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-600 dark:text-dark-muted mb-1">
+                    Enter 6-digit OTP Code
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="123456"
+                    className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-sm font-mono tracking-widest text-center text-gray-900 dark:text-dark-text"
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center justify-end space-x-3 pt-3 border-t border-gray-100 dark:border-dark-border">
               <button
                 type="button"
@@ -1191,7 +1302,7 @@ export const PullDetail: React.FC<PullDetailProps> = ({ owner, repo: repoName, i
               </button>
               <button
                 type="button"
-                disabled={merging}
+                disabled={merging || (requireMergeOTP && otpCode.trim().length !== 6)}
                 onClick={handleMerge}
                 className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg shadow-sm disabled:opacity-50 transition-colors flex items-center space-x-1.5"
               >

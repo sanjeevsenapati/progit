@@ -368,6 +368,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	w.Header().Set("X-XSS-Protection", "1; mode=block")
 	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 
 	// HSTS when HTTPS is active or configured
 	if r.cfg.Server.HSTSMaxAge > 0 && (req.TLS != nil || req.Header.Get("X-Forwarded-Proto") == "https" || r.cfg.Server.Protocol == "https") {
@@ -569,6 +570,7 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/pulls/{index}", r.handleGetPull)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/pulls/{index}/diff", r.handleGetPullDiff)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/pulls/{index}/merge", r.handleMergePull)
+	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/pulls/{index}/otp/request", r.handleRequestPullOTP)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/pulls/{index}/reviews", r.handleListPullReviews)
 	r.mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/pulls/{index}/reviews", r.handleCreatePullReview)
 	r.mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/pulls/{index}/reviews/comments", r.handleListPullReviewComments)
@@ -671,6 +673,18 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("PUT /api/v1/studio/items/{owner}/{slug}", r.handleUpdateStudioItem)
 	r.mux.HandleFunc("DELETE /api/v1/studio/items/{owner}/{slug}", r.handleDeleteStudioItem)
 	r.mux.HandleFunc("GET /api/v1/studio/items/{owner}/{slug}/history", r.handleGetStudioItemHistory)
+
+	// Bookmark Links routes
+	r.mux.HandleFunc("GET /api/v1/bookmarks", r.handleListBookmarks)
+	r.mux.HandleFunc("POST /api/v1/bookmarks", r.handleCreateBookmark)
+	r.mux.HandleFunc("PUT /api/v1/bookmarks/{id}", r.handleUpdateBookmark)
+	r.mux.HandleFunc("DELETE /api/v1/bookmarks/{id}", r.handleDeleteBookmark)
+
+	// Certificate Manager & Password Vault routes
+	r.mux.HandleFunc("GET /api/v1/vault", r.handleListVaultItems)
+	r.mux.HandleFunc("POST /api/v1/vault", r.handleCreateVaultItem)
+	r.mux.HandleFunc("POST /api/v1/vault/{id}/reveal", r.handleRevealVaultItem)
+	r.mux.HandleFunc("DELETE /api/v1/vault/{id}", r.handleDeleteVaultItem)
 
 	// Static Pages Web Hosting
 	r.mux.HandleFunc("GET /pages/{owner}/{repo}", r.handleServePagesRedirect)
@@ -3662,10 +3676,28 @@ func (r *Router) handleMergePull(w http.ResponseWriter, req *http.Request) {
 	var body struct {
 		MergeStyle string `json:"merge_style"` // "merge", "squash", "rebase"
 		Message    string `json:"message"`
+		OTPCode    string `json:"otp_code"`
 	}
 	_ = json.NewDecoder(req.Body).Decode(&body)
 	if body.MergeStyle == "" {
 		body.MergeStyle = "merge"
+	}
+
+	if bp, bpErr := database.GetBranchProtection(repo.ID, pr.BaseBranch); bpErr == nil && bp != nil && bp.RequireOTP {
+		if strings.TrimSpace(body.OTPCode) == "" {
+			jsonError(w, http.StatusForbidden, fmt.Sprintf("OTP verification required to merge into protected branch %q", pr.BaseBranch))
+			return
+		}
+		ok, otpErr := database.VerifyAndConsumePullOTP(repo.ID, index, user.ID, body.OTPCode)
+		if otpErr != nil {
+			jsonError(w, http.StatusInternalServerError, "Failed to verify OTP code")
+			return
+		}
+		if !ok {
+			jsonError(w, http.StatusForbidden, "Invalid or expired OTP code")
+			return
+		}
+		database.CreateActivity(user.ID, user.Username, &repo.ID, owner+"/"+repoName, "pr_otp_verified", fmt.Sprintf("PR #%d verified OTP for %s", index, pr.BaseBranch))
 	}
 
 	repoDir := filepath.Join(r.cfg.Repository.Root, owner, repoName+".git")
@@ -8455,6 +8487,7 @@ func (r *Router) handleSetBranchProtection(w http.ResponseWriter, req *http.Requ
 		RequiredApprovals int    `json:"required_approvals"`
 		PreventForcePush  bool   `json:"prevent_force_push"`
 		SecretScanMode    string `json:"secret_scan_mode"`
+		RequireOTP        bool   `json:"require_otp"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		jsonError(w, http.StatusBadRequest, "Invalid request body")
@@ -8466,7 +8499,7 @@ func (r *Router) handleSetBranchProtection(w http.ResponseWriter, req *http.Requ
 		return
 	}
 
-	bp, err := database.SetBranchProtection(repo.ID, body.BranchName, body.RequirePR, body.RequiredApprovals, body.PreventForcePush, body.SecretScanMode)
+	bp, err := database.SetBranchProtectionFull(repo.ID, body.BranchName, body.RequirePR, body.RequiredApprovals, body.PreventForcePush, body.RequireOTP, body.SecretScanMode)
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return

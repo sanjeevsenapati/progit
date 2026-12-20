@@ -226,12 +226,13 @@ func runWeb(args []string) {
 		httpsListenAddr := fmt.Sprintf("0.0.0.0:%d", httpsPort)
 
 		server = &http.Server{
-			Addr:         httpsListenAddr,
-			Handler:      rootHandler,
-			TLSConfig:    tlsConfig,
-			ErrorLog:     https.NewFilteredHTTPErrorLogger(os.Stderr),
-			ReadTimeout:  10 * time.Minute,
-			WriteTimeout: 10 * time.Minute,
+			Addr:              httpsListenAddr,
+			Handler:           rootHandler,
+			TLSConfig:         tlsConfig,
+			ErrorLog:          https.NewFilteredHTTPErrorLogger(os.Stderr),
+			ReadHeaderTimeout: 15 * time.Second,
+			ReadTimeout:       10 * time.Minute,
+			WriteTimeout:      10 * time.Minute,
 		}
 
 		go func() {
@@ -256,10 +257,11 @@ func runWeb(args []string) {
 			}
 
 			redirectSrv = &http.Server{
-				Addr:         httpListenAddr,
-				Handler:      redirectHandler,
-				ReadTimeout:  10 * time.Second,
-				WriteTimeout: 10 * time.Second,
+				Addr:              httpListenAddr,
+				Handler:           redirectHandler,
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       10 * time.Second,
+				WriteTimeout:      10 * time.Second,
 			}
 
 			go func() {
@@ -272,10 +274,11 @@ func runWeb(args []string) {
 	} else {
 		listenAddr := fmt.Sprintf("0.0.0.0:%d", cfg.Server.HTTPPort)
 		server = &http.Server{
-			Addr:         listenAddr,
-			Handler:      rootHandler,
-			ReadTimeout:  10 * time.Minute, // Support large git push payloads
-			WriteTimeout: 10 * time.Minute,
+			Addr:              listenAddr,
+			Handler:           rootHandler,
+			ReadHeaderTimeout: 15 * time.Second,
+			ReadTimeout:       10 * time.Minute, // Support large git push payloads
+			WriteTimeout:      10 * time.Minute,
 		}
 
 		go func() {

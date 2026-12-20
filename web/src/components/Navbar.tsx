@@ -27,7 +27,9 @@ import {
   BookOpen,
   ChevronDown,
   Layers,
-  Briefcase
+  Briefcase,
+  Bookmark,
+  ShieldCheck
 } from 'lucide-react';
 import { usePlatformFeatures } from '../lib/useFeatures';
 
@@ -220,14 +222,16 @@ export const Navbar: React.FC = () => {
                 const isExplore = currentPath === '/explore' || currentPath.startsWith('/explore/');
                 const isPackages = currentPath === '/packages' || currentPath.startsWith('/packages/');
                 const isToolbox = currentPath === '/toolbox' || currentPath.startsWith('/toolbox/');
+                const isVault = currentPath === '/vault' || currentPath.startsWith('/vault/');
                 const isForms = currentPath === '/forms' || currentPath.startsWith('/forms/');
                 const isStudio = currentPath === '/studio' || currentPath.startsWith('/studio/');
+                const isBookmarks = currentPath === '/bookmarks' || currentPath.startsWith('/bookmarks/');
                 const isAdmin = currentPath === '/admin' || currentPath.startsWith('/admin/');
 
-                const isDevToolsActive = isPackages || isToolbox;
-                const isWorkspaceActive = isForms || isStudio;
-                const showDevTools = packagesVisible || toolboxEnabled;
-                const showWorkspace = Boolean(user) && (formsEnabled || studioEnabled);
+                const isDevToolsActive = isPackages || isToolbox || isVault;
+                const isWorkspaceActive = isForms || isStudio || isBookmarks;
+                const showDevTools = packagesVisible || toolboxEnabled || Boolean(user);
+                const showWorkspace = Boolean(user);
 
                 const linkCls = (active: boolean) =>
                   `flex items-center space-x-1.5 px-3 py-1.5 rounded-md transition-colors ${
@@ -299,6 +303,20 @@ export const Navbar: React.FC = () => {
                                 </div>
                               </a>
                             )}
+                            {user && (
+                              <a
+                                href="/vault"
+                                aria-current={isVault ? 'page' : undefined}
+                                onClick={() => setOpenNavGroup(null)}
+                                className={dropItemCls(isVault)}
+                              >
+                                <ShieldCheck className={`w-4 h-4 mt-0.5 shrink-0 ${isVault ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'}`} />
+                                <div>
+                                  <div className="text-xs font-semibold">Certs &amp; Vault</div>
+                                  <div className="text-[11px] text-gray-500 dark:text-dark-muted">Passwords &amp; TLS certificates</div>
+                                </div>
+                              </a>
+                            )}
                           </div>
                         )}
                       </div>
@@ -343,6 +361,20 @@ export const Navbar: React.FC = () => {
                                 <div>
                                   <div className="text-xs font-semibold">Docs &amp; Decks</div>
                                   <div className="text-[11px] text-gray-500 dark:text-dark-muted">Offline docs &amp; Marp slides</div>
+                                </div>
+                              </a>
+                            )}
+                            {user && (
+                              <a
+                                href="/bookmarks"
+                                aria-current={isBookmarks ? 'page' : undefined}
+                                onClick={() => setOpenNavGroup(null)}
+                                className={dropItemCls(isBookmarks)}
+                              >
+                                <Bookmark className={`w-4 h-4 mt-0.5 shrink-0 ${isBookmarks ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400'}`} />
+                                <div>
+                                  <div className="text-xs font-semibold">Bookmarks</div>
+                                  <div className="text-[11px] text-gray-500 dark:text-dark-muted">Saved links, folders &amp; tags</div>
                                 </div>
                               </a>
                             )}

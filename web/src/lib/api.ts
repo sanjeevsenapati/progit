@@ -786,10 +786,24 @@ export const api = {
     );
   },
 
-  async mergePull(owner: string, repo: string, index: number, mergeStyle: 'merge' | 'squash' | 'rebase' = 'merge') {
+  async mergePull(owner: string, repo: string, index: number, mergeStyle: 'merge' | 'squash' | 'rebase' = 'merge', otpCode?: string) {
     return fetchJSON<{ message: string; merge_commit_sha: string }>(`/api/v1/repos/${owner}/${repo}/pulls/${index}/merge`, {
       method: 'POST',
-      body: JSON.stringify({ merge_style: mergeStyle }),
+      body: JSON.stringify({ merge_style: mergeStyle, otp_code: otpCode || undefined }),
+    });
+  },
+
+  async requestPullOTP(owner: string, repo: string, index: number, channel: 'email' | 'mobile' = 'email', target?: string) {
+    return fetchJSON<{
+      sent: boolean;
+      channel: 'email' | 'mobile';
+      masked_target: string;
+      delivery_mode: 'smtp' | 'webhook' | 'local_log';
+      expires_at: string;
+      dev_otp?: string;
+    }>(`/api/v1/repos/${owner}/${repo}/pulls/${index}/otp/request`, {
+      method: 'POST',
+      body: JSON.stringify({ channel, target: target || undefined }),
     });
   },
 
@@ -1594,6 +1608,82 @@ export const api = {
     );
   },
 
+  // Certificate Manager & Password Vault
+  async listVaultItems() {
+    return fetchJSON<VaultItem[]>('/api/v1/vault');
+  },
+
+  async createVaultItem(data: {
+    kind: 'password' | 'api_key' | 'certificate';
+    name: string;
+    username?: string;
+    url?: string;
+    folder?: string;
+    secret?: string;
+    private_key?: string;
+    cert_pem?: string;
+    notes?: string;
+  }) {
+    return fetchJSON<VaultItem>('/api/v1/vault', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async revealVaultItem(id: number) {
+    return fetchJSON<{ id: number; secret: string; private_key: string }>(`/api/v1/vault/${id}/reveal`, {
+      method: 'POST',
+    });
+  },
+
+  async deleteVaultItem(id: number) {
+    return fetchJSON<{ deleted: boolean; id: number }>(`/api/v1/vault/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // Bookmark Links
+  async listBookmarks() {
+    return fetchJSON<BookmarkItem[]>('/api/v1/bookmarks');
+  },
+
+  async createBookmark(data: {
+    title: string;
+    url: string;
+    description?: string;
+    folder?: string;
+    tags?: string;
+    is_pinned?: boolean;
+  }) {
+    return fetchJSON<BookmarkItem>('/api/v1/bookmarks', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async updateBookmark(
+    id: number,
+    data: Partial<{
+      title: string;
+      url: string;
+      description: string;
+      folder: string;
+      tags: string;
+      is_pinned: boolean;
+    }>
+  ) {
+    return fetchJSON<BookmarkItem>(`/api/v1/bookmarks/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async deleteBookmark(id: number) {
+    return fetchJSON<{ deleted: boolean; id: number }>(`/api/v1/bookmarks/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
   // ProGit Forms (Designer, Submit & Tabular Data)
   async listForms() {
     return fetchJSON<{ forms: ProGitForm[] }>('/api/v1/forms');
@@ -1758,6 +1848,7 @@ export const api = {
     required_approvals?: number;
     prevent_force_push: boolean;
     secret_scan_mode?: string;
+    require_otp?: boolean;
   }) {
     return fetchJSON<BranchProtection>(`/api/v1/repos/${owner}/${repo}/branch-protections`, {
       method: 'POST',
@@ -2275,6 +2366,7 @@ export interface BranchProtection {
   required_approvals: number;
   prevent_force_push: boolean;
   secret_scan_mode?: string;
+  require_otp?: boolean;
   created_at: string;
 }
 
@@ -2512,6 +2604,42 @@ export interface ProGitForm {
   one_per_user: boolean;
   confirm_message: string;
   num_submissions: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VaultItem {
+  id: number;
+  user_id: number;
+  kind: 'password' | 'api_key' | 'certificate';
+  name: string;
+  username: string;
+  url: string;
+  folder: string;
+  has_secret: boolean;
+  has_private_key: boolean;
+  cert_pem?: string;
+  cert_subject?: string;
+  cert_issuer?: string;
+  cert_sans?: string;
+  cert_not_before?: string;
+  cert_not_after?: string;
+  cert_status?: 'valid' | 'expiring_soon' | 'expired';
+  days_remaining?: number;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BookmarkItem {
+  id: number;
+  user_id: number;
+  title: string;
+  url: string;
+  description: string;
+  folder: string;
+  tags: string;
+  is_pinned: boolean;
   created_at: string;
   updated_at: string;
 }

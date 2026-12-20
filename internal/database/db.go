@@ -754,6 +754,42 @@ func runMigrations(db *sql.DB) error {
 		UNIQUE(owner_id, slug)
 	);
 	CREATE INDEX IF NOT EXISTS idx_studio_items_owner ON studio_items(owner_id, updated_at DESC);
+
+	CREATE TABLE IF NOT EXISTS bookmarks (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		title TEXT NOT NULL,
+		url TEXT NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		folder TEXT NOT NULL DEFAULT 'General',
+		tags TEXT NOT NULL DEFAULT '',
+		is_pinned BOOLEAN NOT NULL DEFAULT 0,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_bookmarks_user ON bookmarks(user_id, is_pinned DESC, updated_at DESC);
+
+	CREATE TABLE IF NOT EXISTS vault_items (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		kind TEXT NOT NULL DEFAULT 'password',
+		name TEXT NOT NULL,
+		username TEXT NOT NULL DEFAULT '',
+		url TEXT NOT NULL DEFAULT '',
+		folder TEXT NOT NULL DEFAULT 'General',
+		encrypted_secret TEXT NOT NULL DEFAULT '',
+		encrypted_private_key TEXT NOT NULL DEFAULT '',
+		cert_pem TEXT NOT NULL DEFAULT '',
+		cert_subject TEXT NOT NULL DEFAULT '',
+		cert_issuer TEXT NOT NULL DEFAULT '',
+		cert_sans TEXT NOT NULL DEFAULT '',
+		cert_not_before DATETIME,
+		cert_not_after DATETIME,
+		notes TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_vault_items_user ON vault_items(user_id, kind, updated_at DESC);
 	`
 
 	if _, err := db.Exec(schema); err != nil {
@@ -782,7 +818,26 @@ func runMigrations(db *sql.DB) error {
 	_, _ = db.Exec(`ALTER TABLE repositories ADD COLUMN secret_scan_block BOOLEAN NOT NULL DEFAULT 1`)
 	_, _ = db.Exec(`ALTER TABLE repositories ADD COLUMN repo_type TEXT NOT NULL DEFAULT 'development'`)
 	_, _ = db.Exec(`ALTER TABLE branch_protections ADD COLUMN secret_scan_mode TEXT NOT NULL DEFAULT 'inherit'`)
+	_, _ = db.Exec(`ALTER TABLE branch_protections ADD COLUMN require_otp BOOLEAN NOT NULL DEFAULT 0`)
 	_, _ = db.Exec(`ALTER TABLE forms ADD COLUMN design_json TEXT NOT NULL DEFAULT '{}'`)
+
+	_, _ = db.Exec(`
+		CREATE TABLE IF NOT EXISTS pr_otps (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			repo_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+			pr_index INTEGER NOT NULL,
+			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			code TEXT NOT NULL,
+			channel TEXT NOT NULL DEFAULT 'email',
+			target TEXT NOT NULL DEFAULT '',
+			expires_at DATETIME NOT NULL,
+			used BOOLEAN NOT NULL DEFAULT 0,
+			attempts INTEGER NOT NULL DEFAULT 0,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE INDEX IF NOT EXISTS idx_pr_otps_lookup ON pr_otps(repo_id, pr_index, user_id, used);
+	`)
+	_, _ = db.Exec(`ALTER TABLE pr_otps ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`)
 
 	_, _ = db.Exec(`
 		CREATE TABLE IF NOT EXISTS pull_reviews (
@@ -3737,6 +3792,7 @@ type BranchProtection struct {
 	RequiredApprovals int       `json:"required_approvals"`
 	PreventForcePush  bool      `json:"prevent_force_push"`
 	SecretScanMode    string    `json:"secret_scan_mode"`
+	RequireOTP        bool      `json:"require_otp"`
 	CreatedAt         time.Time `json:"created_at"`
 }
 
@@ -3746,10 +3802,10 @@ func GetBranchProtection(repoID int64, branchName string) (*BranchProtection, er
 	}
 	var bp BranchProtection
 	err := DB.QueryRow(`
-		SELECT id, repo_id, branch_name, require_pr, required_approvals, prevent_force_push, secret_scan_mode, created_at
+		SELECT id, repo_id, branch_name, require_pr, required_approvals, prevent_force_push, secret_scan_mode, require_otp, created_at
 		FROM branch_protections
 		WHERE repo_id = ? AND branch_name = ?
-	`, repoID, branchName).Scan(&bp.ID, &bp.RepoID, &bp.BranchName, &bp.RequirePR, &bp.RequiredApprovals, &bp.PreventForcePush, &bp.SecretScanMode, &bp.CreatedAt)
+	`, repoID, branchName).Scan(&bp.ID, &bp.RepoID, &bp.BranchName, &bp.RequirePR, &bp.RequiredApprovals, &bp.PreventForcePush, &bp.SecretScanMode, &bp.RequireOTP, &bp.CreatedAt)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -3764,7 +3820,7 @@ func ListBranchProtections(repoID int64) ([]BranchProtection, error) {
 		return nil, nil
 	}
 	rows, err := DB.Query(`
-		SELECT id, repo_id, branch_name, require_pr, required_approvals, prevent_force_push, secret_scan_mode, created_at
+		SELECT id, repo_id, branch_name, require_pr, required_approvals, prevent_force_push, secret_scan_mode, require_otp, created_at
 		FROM branch_protections
 		WHERE repo_id = ?
 		ORDER BY branch_name ASC
@@ -3777,7 +3833,7 @@ func ListBranchProtections(repoID int64) ([]BranchProtection, error) {
 	var list []BranchProtection
 	for rows.Next() {
 		var bp BranchProtection
-		if err := rows.Scan(&bp.ID, &bp.RepoID, &bp.BranchName, &bp.RequirePR, &bp.RequiredApprovals, &bp.PreventForcePush, &bp.SecretScanMode, &bp.CreatedAt); err != nil {
+		if err := rows.Scan(&bp.ID, &bp.RepoID, &bp.BranchName, &bp.RequirePR, &bp.RequiredApprovals, &bp.PreventForcePush, &bp.SecretScanMode, &bp.RequireOTP, &bp.CreatedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, bp)
@@ -3787,6 +3843,10 @@ func ListBranchProtections(repoID int64) ([]BranchProtection, error) {
 
 
 func SetBranchProtection(repoID int64, branchName string, requirePR bool, requiredApprovals int, preventForcePush bool, secretScanMode ...string) (*BranchProtection, error) {
+	return SetBranchProtectionFull(repoID, branchName, requirePR, requiredApprovals, preventForcePush, false, secretScanMode...)
+}
+
+func SetBranchProtectionFull(repoID int64, branchName string, requirePR bool, requiredApprovals int, preventForcePush bool, requireOTP bool, secretScanMode ...string) (*BranchProtection, error) {
 	if DB == nil {
 		return nil, fmt.Errorf("database not initialized")
 	}
@@ -3798,14 +3858,15 @@ func SetBranchProtection(repoID int64, branchName string, requirePR bool, requir
 		mode = NormalizeBranchScanMode(secretScanMode[0])
 	}
 	_, err := DB.Exec(`
-		INSERT INTO branch_protections (repo_id, branch_name, require_pr, required_approvals, prevent_force_push, secret_scan_mode)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO branch_protections (repo_id, branch_name, require_pr, required_approvals, prevent_force_push, secret_scan_mode, require_otp)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(repo_id, branch_name) DO UPDATE SET
 			require_pr = excluded.require_pr,
 			required_approvals = excluded.required_approvals,
 			prevent_force_push = excluded.prevent_force_push,
-			secret_scan_mode = excluded.secret_scan_mode
-	`, repoID, branchName, requirePR, requiredApprovals, preventForcePush, mode)
+			secret_scan_mode = excluded.secret_scan_mode,
+			require_otp = excluded.require_otp
+	`, repoID, branchName, requirePR, requiredApprovals, preventForcePush, mode, requireOTP)
 	if err != nil {
 		return nil, err
 	}

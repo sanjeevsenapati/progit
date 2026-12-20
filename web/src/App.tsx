@@ -44,7 +44,7 @@ import { PublicForm } from './pages/PublicForm';
 import { StudioWorkspace } from './pages/StudioWorkspace';
 import { PublicStudioView } from './pages/PublicStudioView';
 import { GlobalDialogProvider } from './components/ModalDialog';
-import { initLinkInterceptor, onNavigate, onProgress } from './lib/router';
+import { initLinkInterceptor, navigate, onNavigate, onProgress } from './lib/router';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
   importer: () => Promise<{ default: T }>
@@ -98,6 +98,8 @@ class RouteErrorBoundary extends React.Component<
 }
 
 const Toolbox = lazyWithRetry(() => import('./pages/Toolbox'));
+const BookmarksPage = lazyWithRetry(() => import('./pages/BookmarksPage'));
+const VaultPage = lazyWithRetry(() => import('./pages/VaultPage'));
 
 export const App: React.FC = () => {
   const { user, loading } = useAuth();
@@ -167,6 +169,12 @@ export const App: React.FC = () => {
     if (path === '/messages') return <Messages key={currentPath + currentSearch} />;
     if (path === '/admin') return <AdminDashboard />;
     if (path === '/install') return <Install />;
+    if (path === '/bookmarks' || path.startsWith('/bookmarks/')) {
+      return <BookmarksPage key={currentPath} currentUser={user} onNavigate={navigate} />;
+    }
+    if (path === '/vault' || path.startsWith('/vault/')) {
+      return <VaultPage key={currentPath} currentUser={user} onNavigate={navigate} />;
+    }
     if (path === '/forms') {
       return <FormsWorkspace key={currentPath + currentSearch} />;
     }

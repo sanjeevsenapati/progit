@@ -5,6 +5,7 @@ import { useTheme } from '../lib/theme';
 import { RepoNav } from '../components/RepoNav';
 import { FileExplorerSidebar } from '../components/FileExplorerSidebar';
 import { MarkdownViewer } from '../components/MarkdownViewer';
+import { CsvTableViewer } from '../components/CsvTableViewer';
 import { DeckPresenterModal, parseMarpDeck } from '../components/DeckPresenter';
 import { showToast } from '../components/ModalDialog';
 import { 
@@ -753,36 +754,12 @@ export const FileView: React.FC<FileViewProps> = ({ owner, repo: repoName, branc
                   </div>
                 </div>
               ) : isCsv && viewMode === 'rendered' ? (
-                <div className="overflow-x-auto max-h-[75vh]">
-                  {csvRows.length === 0 ? (
-                    <div className="p-8 text-center text-xs text-gray-400">Empty CSV file</div>
-                  ) : (
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead className="sticky top-0 bg-gray-100 dark:bg-[#1a1d27] border-b border-gray-200 dark:border-dark-border">
-                        <tr>
-                          <th className="py-2 px-3 text-gray-400 font-mono w-12 border-r border-gray-200 dark:border-dark-border">#</th>
-                          {csvRows[0].map((col, ci) => (
-                            <th key={ci} className="py-2 px-3 font-bold text-gray-700 dark:text-gray-200 whitespace-nowrap">
-                              {col}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-100 dark:divide-dark-border">
-                        {csvRows.slice(1).map((row, ri) => (
-                          <tr key={ri} className="hover:bg-gray-50 dark:hover:bg-white/[0.02]">
-                            <td className="py-2 px-3 text-gray-400 font-mono border-r border-gray-200 dark:border-dark-border">{ri + 1}</td>
-                            {csvRows[0].map((_, ci) => (
-                              <td key={ci} className="py-2 px-3 text-gray-700 dark:text-gray-300 whitespace-nowrap">
-                                {row[ci] ?? ''}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
+                <CsvTableViewer
+                  text={content}
+                  delimiter={lowerPath.endsWith('.tsv') ? '\t' : 'auto'}
+                  title={fileName}
+                  maxHeightClass="max-h-[75vh]"
+                />
               ) : (
                 <div className={`overflow-x-auto text-xs font-mono transition-colors ${autoEditorTheme}`}>
                   <table className="w-full border-collapse">

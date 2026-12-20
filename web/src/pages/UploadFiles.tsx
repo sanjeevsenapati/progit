@@ -28,6 +28,61 @@ interface StagedFile {
   size: number;
 }
 
+interface PendingFolderStage {
+  label: string;
+  items: StagedFile[];
+  totalSize: number;
+  skippedIgnored: number;
+}
+
+const IGNORED_DIRS = new Set(['.git', 'node_modules', '.DS_Store']);
+
+async function readEntryRecursively(entry: any, prefix = ''): Promise<{ items: StagedFile[]; skipped: number }> {
+  const items: StagedFile[] = [];
+  let skipped = 0;
+
+  if (entry.isFile) {
+    if (IGNORED_DIRS.has(entry.name)) {
+      return { items, skipped: 1 };
+    }
+    const file: File = await new Promise((resolve, reject) => entry.file(resolve, reject));
+    const relativePath = prefix ? `${prefix}/${file.name}` : file.name;
+    items.push({ file, relativePath, size: file.size });
+    return { items, skipped };
+  }
+
+  if (entry.isDirectory) {
+    if (IGNORED_DIRS.has(entry.name)) {
+      return { items, skipped: 1 };
+    }
+    const reader = entry.createReader();
+    const readAllBatch = (): Promise<any[]> =>
+      new Promise((resolve, reject) => {
+        const all: any[] = [];
+        const next = () => {
+          reader.readEntries((batch: any[]) => {
+            if (!batch || batch.length === 0) resolve(all);
+            else {
+              all.push(...batch);
+              next();
+            }
+          }, reject);
+        };
+        next();
+      });
+
+    const children = await readAllBatch();
+    const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+    for (const child of children) {
+      const sub = await readEntryRecursively(child, nextPrefix);
+      items.push(...sub.items);
+      skipped += sub.skipped;
+    }
+  }
+
+  return { items, skipped };
+}
+
 export const UploadFiles: React.FC<UploadFilesProps> = ({
   owner,
   repo: repoName,
@@ -45,6 +100,7 @@ export const UploadFiles: React.FC<UploadFilesProps> = ({
   const [uploading, setUploading] = useState(false);
   const [canWrite, setCanWrite] = useState(true);
   const [error, setError] = useState('');
+  const [pendingStage, setPendingStage] = useState<PendingFolderStage | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
@@ -69,22 +125,9 @@ export const UploadFiles: React.FC<UploadFilesProps> = ({
     load();
   }, [owner, repoName]);
 
-  const addFiles = (files: FileList | File[], isFolder = false) => {
-    const list: StagedFile[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const f = files[i];
-      // If folder upload via webkitRelativePath, preserve it
-      const relPath = f.webkitRelativePath || f.name;
-      list.push({
-        file: f,
-        relativePath: relPath,
-        size: f.size,
-      });
-    }
-
+  const commitPendingStage = (items: StagedFile[]) => {
     setStagedFiles((prev) => {
-      const combined = [...prev, ...list];
-      // Deduplicate by relativePath
+      const combined = [...prev, ...items];
       const uniqueMap = new Map<string, StagedFile>();
       combined.forEach((item) => uniqueMap.set(item.relativePath, item));
       const nextList = Array.from(uniqueMap.values());
@@ -99,6 +142,39 @@ export const UploadFiles: React.FC<UploadFilesProps> = ({
     });
   };
 
+  const addFiles = (files: FileList | File[], isFolder = false) => {
+    const list: StagedFile[] = [];
+    let skipped = 0;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const relPath = f.webkitRelativePath || f.name;
+      const segments = relPath.split('/');
+      if (segments.some((s) => IGNORED_DIRS.has(s))) {
+        skipped++;
+        continue;
+      }
+      list.push({
+        file: f,
+        relativePath: relPath,
+        size: f.size,
+      });
+    }
+
+    if (isFolder && list.length > 25) {
+      const rootFolder = list[0]?.relativePath.split('/')[0] || 'Selected folder';
+      const totalBytes = list.reduce((acc, item) => acc + item.size, 0);
+      setPendingStage({
+        label: rootFolder,
+        items: list,
+        totalSize: totalBytes,
+        skippedIgnored: skipped,
+      });
+      return;
+    }
+
+    commitPendingStage(list);
+  };
+
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(true);
@@ -109,9 +185,45 @@ export const UploadFiles: React.FC<UploadFilesProps> = ({
     setIsDragging(false);
   };
 
-  const handleDrop = (e: React.DragEvent) => {
+  const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
+
+    const dtItems = e.dataTransfer?.items;
+    if (dtItems && dtItems.length > 0 && typeof (dtItems[0] as any).webkitGetAsEntry === 'function') {
+      const entries: any[] = [];
+      for (let i = 0; i < dtItems.length; i++) {
+        const entry = (dtItems[i] as any).webkitGetAsEntry();
+        if (entry) entries.push(entry);
+      }
+      if (entries.length > 0) {
+        const collected: StagedFile[] = [];
+        let skipped = 0;
+        let hasDir = false;
+        for (const entry of entries) {
+          if (entry.isDirectory) hasDir = true;
+          const res = await readEntryRecursively(entry);
+          collected.push(...res.items);
+          skipped += res.skipped;
+        }
+        if (collected.length > 0) {
+          if (hasDir || collected.length > 25) {
+            const label = entries.length === 1 ? entries[0].name : `${entries.length} items`;
+            const totalBytes = collected.reduce((acc, item) => acc + item.size, 0);
+            setPendingStage({
+              label,
+              items: collected,
+              totalSize: totalBytes,
+              skippedIgnored: skipped,
+            });
+          } else {
+            commitPendingStage(collected);
+          }
+          return;
+        }
+      }
+    }
+
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       addFiles(e.dataTransfer.files);
     }
@@ -237,7 +349,7 @@ export const UploadFiles: React.FC<UploadFilesProps> = ({
             Drag files here to add them to your repository
           </h3>
           <p className="text-xs text-gray-500 dark:text-dark-muted mt-1">
-            Upload files or entire folders directly to branch <span className="font-mono font-semibold text-gray-800 dark:text-gray-200">{branch}</span>
+            Drag &amp; drop folders or files directly to branch <span className="font-mono font-semibold text-gray-800 dark:text-gray-200">{branch}</span> — no browser security popup when dragging folders
           </p>
 
           <div className="flex items-center justify-center space-x-3 mt-5">
@@ -426,6 +538,74 @@ export const UploadFiles: React.FC<UploadFilesProps> = ({
           </div>
         </form>
       </div>
+      {/* Themed Folder Upload Confirmation Modal */}
+      {pendingStage && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200 dark:border-dark-border">
+              <div className="flex items-center space-x-2.5">
+                <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  <Folder className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900 dark:text-white">
+                    Stage {pendingStage.items.length.toLocaleString()} files from &ldquo;{pendingStage.label}&rdquo;?
+                  </h3>
+                  <p className="text-[11px] text-gray-500 dark:text-dark-muted">
+                    Total size: {(pendingStage.totalSize / (1024 * 1024)).toFixed(2)} MB
+                    {pendingStage.skippedIgnored > 0 ? ` • ${pendingStage.skippedIgnored} ignored (.git/node_modules)` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingStage(null)}
+                className="p-1 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-dark-text"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 space-y-3">
+              <p className="text-xs text-gray-600 dark:text-dark-muted leading-relaxed">
+                These files will be staged for commit to <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">{owner}/{repoName}</span> ({branch}).
+              </p>
+              <div className="max-h-36 overflow-y-auto rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg p-2.5 space-y-1 text-[11px] font-mono text-gray-700 dark:text-dark-text">
+                {pendingStage.items.slice(0, 8).map((it) => (
+                  <div key={it.relativePath} className="truncate">
+                    {it.relativePath}
+                  </div>
+                ))}
+                {pendingStage.items.length > 8 && (
+                  <div className="text-gray-400 italic">
+                    + {(pendingStage.items.length - 8).toLocaleString()} more files...
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end space-x-2.5 px-5 py-3.5 bg-gray-50 dark:bg-dark-bg/50 border-t border-gray-200 dark:border-dark-border">
+              <button
+                type="button"
+                onClick={() => setPendingStage(null)}
+                className="px-4 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-hover"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  commitPendingStage(pendingStage.items);
+                  setPendingStage(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm"
+              >
+                Stage {pendingStage.items.length.toLocaleString()} Files
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
