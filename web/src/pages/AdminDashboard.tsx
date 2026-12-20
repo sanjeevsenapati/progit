@@ -2326,8 +2326,8 @@ export const AdminDashboard: React.FC = () => {
       {/* Edit Server Configuration Modal */}
       {showEditConfigModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/75 backdrop-blur-sm">
-          <div className="bg-white dark:bg-dark-surface rounded-xl max-w-lg w-full p-6 border border-gray-200 dark:border-dark-border shadow-2xl space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-200 dark:border-dark-border">
+          <div className="bg-white dark:bg-dark-surface rounded-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-gray-200 dark:border-dark-border shadow-2xl">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-dark-border shrink-0">
               <h3 className="font-bold text-base text-gray-900 dark:text-white flex items-center space-x-2">
                 <Settings className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
                 <span>Configure Server Base URLs</span>
@@ -2340,7 +2340,8 @@ export const AdminDashboard: React.FC = () => {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSaveConfig} className="space-y-4">
+            <form onSubmit={handleSaveConfig} className="flex flex-col flex-1 min-h-0">
+              <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1 uppercase">
                   Server Root / Base URL *
@@ -2610,7 +2611,8 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               )}
 
-              <div className="flex justify-end space-x-2 pt-4 border-t border-gray-100 dark:border-dark-border">
+              </div>
+              <div className="flex justify-end space-x-2 px-6 py-4 border-t border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg/40 shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowEditConfigModal(false)}
