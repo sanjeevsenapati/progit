@@ -117,6 +117,75 @@ function getHostname(rawUrl: string): string {
   }
 }
 
+const DOMAIN_THEMES: { match: RegExp; gradient: string; accent: string }[] = [
+  { match: /progit|^\/|localhost|127\.0\.0\.1/i, gradient: 'from-emerald-600/20 via-teal-500/10 to-transparent', accent: 'bg-emerald-600 text-white' },
+  { match: /github/i, gradient: 'from-slate-600/25 via-zinc-500/10 to-transparent', accent: 'bg-slate-800 text-white' },
+  { match: /gitlab/i, gradient: 'from-orange-500/20 via-amber-500/10 to-transparent', accent: 'bg-orange-600 text-white' },
+  { match: /grafana|prometheus|datadog|kibana/i, gradient: 'from-amber-500/20 via-orange-500/10 to-transparent', accent: 'bg-amber-600 text-white' },
+  { match: /kubernetes|k8s|docker|ghcr|azure|cloud/i, gradient: 'from-sky-500/20 via-blue-500/10 to-transparent', accent: 'bg-sky-600 text-white' },
+  { match: /docs|wiki|notion|confluence|figma/i, gradient: 'from-violet-500/20 via-purple-500/10 to-transparent', accent: 'bg-violet-600 text-white' },
+];
+
+const FALLBACK_ACCENTS = [
+  { gradient: 'from-emerald-500/20 via-teal-500/10 to-transparent', accent: 'bg-emerald-600 text-white' },
+  { gradient: 'from-sky-500/20 via-indigo-500/10 to-transparent', accent: 'bg-sky-600 text-white' },
+  { gradient: 'from-purple-500/20 via-pink-500/10 to-transparent', accent: 'bg-purple-600 text-white' },
+  { gradient: 'from-amber-500/20 via-rose-500/10 to-transparent', accent: 'bg-amber-600 text-white' },
+];
+
+function getDomainTheme(rawUrl: string) {
+  const host = getHostname(rawUrl);
+  for (const t of DOMAIN_THEMES) {
+    if (t.match.test(host) || t.match.test(rawUrl)) return t;
+  }
+  let hash = 0;
+  for (let i = 0; i < host.length; i++) {
+    hash = (hash * 31 + host.charCodeAt(i)) | 0;
+  }
+  return FALLBACK_ACCENTS[Math.abs(hash) % FALLBACK_ACCENTS.length];
+}
+
+function getFaviconUrl(rawUrl: string): string | null {
+  try {
+    if (rawUrl.startsWith('/')) return null;
+    const u = new URL(rawUrl);
+    if (!u.hostname || u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname.endsWith('.internal') || u.hostname.endsWith('.local')) {
+      return null;
+    }
+    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(u.hostname)}&sz=64`;
+  } catch {
+    return null;
+  }
+}
+
+const BookmarkIconBadge: React.FC<{ url: string; title: string }> = ({ url, title }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  const favicon = getFaviconUrl(url);
+  const host = getHostname(url);
+  const theme = getDomainTheme(url);
+  const initial = (host === 'ProGit' ? 'P' : host.replace(/^www\./i, '').charAt(0) || title.charAt(0) || 'B').toUpperCase();
+
+  if (favicon && !imgFailed) {
+    return (
+      <div className="w-10 h-10 rounded-xl bg-white dark:bg-dark-bg border border-gray-200 dark:border-dark-border shadow-xs flex items-center justify-center shrink-0 overflow-hidden p-1.5">
+        <img
+          src={favicon}
+          alt={host}
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-contain rounded"
+          loading="lazy"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className={`w-10 h-10 rounded-xl ${theme.accent} shadow-xs flex items-center justify-center shrink-0 font-bold text-sm`}>
+      {url.startsWith('/') ? <Globe className="w-5 h-5" /> : initial}
+    </div>
+  );
+};
+
 export const BookmarksPage: React.FC<BookmarksPageProps> = ({ currentUser, onNavigate }) => {
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -478,17 +547,20 @@ export const BookmarksPage: React.FC<BookmarksPageProps> = ({ currentUser, onNav
                   .split(',')
                   .map((t) => t.trim())
                   .filter(Boolean);
+                const domainTheme = getDomainTheme(b.url);
                 return (
                   <div
                     key={b.id}
-                    className={`rounded-xl border p-4 bg-white dark:bg-dark-surface transition-all flex flex-col justify-between gap-3 ${
+                    className={`rounded-xl border overflow-hidden bg-white dark:bg-dark-surface transition-all flex flex-col justify-between ${
                       b.is_pinned
                         ? 'border-emerald-500/40 ring-1 ring-emerald-500/15'
                         : 'border-gray-200 dark:border-dark-border hover:border-gray-300 dark:hover:border-gray-600'
                     }`}
                   >
-                    <div className="space-y-2">
-                      <div className="flex items-start justify-between gap-2">
+                    {/* Visual URL Header Banner */}
+                    <div className={`px-4 pt-3.5 pb-2.5 bg-gradient-to-r ${domainTheme.gradient} border-b border-gray-100 dark:border-dark-border/50 flex items-center justify-between gap-2`}>
+                      <div className="flex items-center space-x-3 min-w-0">
+                        <BookmarkIconBadge url={b.url} title={b.title} />
                         <div className="min-w-0">
                           <a
                             href={safeBookmarkHref(b.url)}
@@ -507,76 +579,82 @@ export const BookmarksPage: React.FC<BookmarksPageProps> = ({ currentUser, onNav
                             }}
                             className="inline-flex items-center space-x-1.5 text-sm font-bold text-gray-900 dark:text-dark-text hover:text-emerald-600 dark:hover:text-emerald-400 truncate max-w-full"
                           >
-                            <Globe className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                             <span className="truncate">{b.title}</span>
-                            <ExternalLink className="w-3 h-3 opacity-50 shrink-0" />
+                            <ExternalLink className="w-3 h-3 opacity-60 shrink-0" />
                           </a>
-                          <div className="text-[11px] text-gray-400 font-mono truncate mt-0.5" title={b.url}>
-                            {getHostname(b.url)} — {b.url}
+                          <div className="text-[11px] text-gray-500 dark:text-dark-muted font-mono truncate" title={b.url}>
+                            {getHostname(b.url)}
                           </div>
-                        </div>
-
-                        <div className="flex items-center space-x-1 shrink-0">
-                          <button
-                            onClick={() => handleTogglePin(b)}
-                            title={b.is_pinned ? 'Unpin' : 'Pin to top'}
-                            className={`p-1.5 rounded-lg transition-colors ${
-                              b.is_pinned
-                                ? 'text-emerald-600 bg-emerald-500/10'
-                                : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100 dark:hover:bg-dark-bg'
-                            }`}
-                          >
-                            <Pin className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleCopyUrl(b)}
-                            title="Copy URL"
-                            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-bg"
-                          >
-                            {copiedId === b.id ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-500" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                          <button
-                            onClick={() => openEditModal(b)}
-                            title="Edit"
-                            className="p-1.5 rounded-lg text-gray-400 hover:text-sky-600 hover:bg-gray-100 dark:hover:bg-dark-bg"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(b)}
-                            title="Delete"
-                            className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-gray-100 dark:hover:bg-dark-bg"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
                         </div>
                       </div>
 
-                      {b.description && (
-                        <p className="text-xs text-gray-600 dark:text-dark-muted line-clamp-2">
-                          {b.description}
-                        </p>
-                      )}
+                      <div className="flex items-center space-x-1 shrink-0">
+                        <button
+                          onClick={() => handleTogglePin(b)}
+                          title={b.is_pinned ? 'Unpin' : 'Pin to top'}
+                          className={`p-1.5 rounded-lg transition-colors ${
+                            b.is_pinned
+                              ? 'text-emerald-600 bg-emerald-500/15'
+                              : 'text-gray-400 hover:text-gray-600 hover:bg-white/60 dark:hover:bg-dark-bg'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleCopyUrl(b)}
+                          title="Copy URL"
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-dark-text hover:bg-white/60 dark:hover:bg-dark-bg"
+                        >
+                          {copiedId === b.id ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          onClick={() => openEditModal(b)}
+                          title="Edit"
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-sky-600 hover:bg-white/60 dark:hover:bg-dark-bg"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleDelete(b)}
+                          title="Delete"
+                          className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-white/60 dark:hover:bg-dark-bg"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100 dark:border-dark-border/60">
-                      <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md bg-gray-100 dark:bg-dark-bg text-[11px] font-medium text-gray-600 dark:text-dark-muted">
-                        <Folder className="w-3 h-3" />
-                        <span>{b.folder || 'General'}</span>
-                      </span>
-                      <div className="flex flex-wrap gap-1">
-                        {tagList.map((t) => (
-                          <span
-                            key={t}
-                            className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold"
-                          >
-                            #{t}
-                          </span>
-                        ))}
+                    <div className="p-4 pt-3 space-y-3 flex-1 flex flex-col justify-between">
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] text-gray-400 font-mono truncate" title={b.url}>
+                          {b.url}
+                        </div>
+                        {b.description && (
+                          <p className="text-xs text-gray-600 dark:text-dark-muted line-clamp-2">
+                            {b.description}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100 dark:border-dark-border/60">
+                        <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-md bg-gray-100 dark:bg-dark-bg text-[11px] font-medium text-gray-600 dark:text-dark-muted">
+                          <Folder className="w-3 h-3" />
+                          <span>{b.folder || 'General'}</span>
+                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          {tagList.map((t) => (
+                            <span
+                              key={t}
+                              className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold"
+                            >
+                              #{t}
+                            </span>
+                          ))}
+                        </div>
                       </div>
                     </div>
                   </div>
