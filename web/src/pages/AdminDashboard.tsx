@@ -80,8 +80,14 @@ export const AdminDashboard: React.FC = () => {
   const [repoSearch, setRepoSearch] = useState('');
   const [repoFilter, setRepoFilter] = useState<'all' | 'public' | 'private' | 'archived' | 'active'>('all');
   const [repoSearching, setRepoSearching] = useState(false);
+  const [repoPage, setRepoPage] = useState(1);
+  const [repoPageSize, setRepoPageSize] = useState(20);
+  const [repoTotal, setRepoTotal] = useState(0);
+  const [archivingRepoId, setArchivingRepoId] = useState<number | null>(null);
   const repoSearchRef = useRef('');
   const repoFilterRef = useRef<'all' | 'public' | 'private' | 'archived' | 'active'>('all');
+  const repoPageRef = useRef(1);
+  const repoPageSizeRef = useRef(20);
   const repoSearchSeqRef = useRef(0);
 
   const hasMountedRef = useRef(false);
@@ -172,13 +178,14 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  const fetchAdminRepos = async (query: string, visibility: string) => {
+  const fetchAdminRepos = async (query: string, visibility: string, page = repoPageRef.current, pageSize = repoPageSizeRef.current) => {
     const seq = ++repoSearchSeqRef.current;
     setRepoSearching(true);
     try {
-      const rList = await api.getAdminRepos(query, visibility, 200, 0);
+      const { repos: rList, total } = await api.getAdminReposPage(query, visibility, pageSize, (page - 1) * pageSize);
       if (seq === repoSearchSeqRef.current) {
         setRepos(rList || []);
+        setRepoTotal(total);
       }
     } catch (err: any) {
       if (seq === repoSearchSeqRef.current) {
@@ -309,16 +316,17 @@ export const AdminDashboard: React.FC = () => {
 
   const loadData = async () => {
     try {
-      const [s, uList, rList, gData, oidcData] = await Promise.all([
+      const [s, uList, rPageData, gData, oidcData] = await Promise.all([
         api.getAdminStats(),
         api.getAdminUsers(userSearchRef.current),
-        api.getAdminRepos(repoSearchRef.current, repoFilterRef.current, 200, 0),
+        api.getAdminReposPage(repoSearchRef.current, repoFilterRef.current, repoPageSizeRef.current, (repoPageRef.current - 1) * repoPageSizeRef.current),
         api.getAdminGitOverview().catch(() => null),
         api.getAdminOIDCConfig().catch(() => null),
       ]);
       setStats(s);
       setUsers(uList || []);
-      setRepos(rList || []);
+      setRepos(rPageData.repos || []);
+      setRepoTotal(rPageData.total);
       if (gData) setGitOverview(gData);
       if (oidcData) applyOIDCResponse(oidcData);
     } catch (err: any) {
@@ -347,11 +355,49 @@ export const AdminDashboard: React.FC = () => {
     repoSearchRef.current = repoSearch;
     repoFilterRef.current = repoFilter;
     if (!hasMountedRef.current) return;
+    setRepoPage(1);
+    repoPageRef.current = 1;
     const timer = window.setTimeout(() => {
-      fetchAdminRepos(repoSearch, repoFilter);
+      fetchAdminRepos(repoSearch, repoFilter, 1, repoPageSizeRef.current);
     }, 200);
     return () => window.clearTimeout(timer);
   }, [repoSearch, repoFilter]);
+
+  const handleRepoPageChange = (nextPage: number, nextPageSize = repoPageSize) => {
+    setRepoPage(nextPage);
+    setRepoPageSize(nextPageSize);
+    repoPageRef.current = nextPage;
+    repoPageSizeRef.current = nextPageSize;
+    fetchAdminRepos(repoSearchRef.current, repoFilterRef.current, nextPage, nextPageSize);
+  };
+
+  const handleToggleArchiveRepo = async (r: Repository) => {
+    const nextArchived = !r.is_archived;
+    const confirmed = await showModalConfirm({
+      title: nextArchived ? 'Archive Repository' : 'Unarchive Repository',
+      message: nextArchived
+        ? `Archive "${r.owner_name}/${r.name}"? Archived repositories become read-only.`
+        : `Unarchive "${r.owner_name}/${r.name}" to restore write access?`,
+      confirmText: nextArchived ? 'Archive Repo' : 'Unarchive Repo',
+      cancelText: 'Cancel',
+      isDanger: nextArchived,
+    });
+    if (!confirmed) return;
+
+    setArchivingRepoId(r.id);
+    try {
+      const updated = await api.adminArchiveRepo(r.id, nextArchived);
+      setRepos(prev => prev.map(item => (item.id === r.id ? updated : item)));
+      setStatusMsg({
+        type: 'success',
+        text: `${r.owner_name}/${r.name} has been ${nextArchived ? 'archived' : 'unarchived'}.`,
+      });
+    } catch (err: any) {
+      setStatusMsg({ type: 'error', text: err.message || 'Failed to update archive status.' });
+    } finally {
+      setArchivingRepoId(null);
+    }
+  };
 
   const handleToggleAdmin = async (u: User) => {
     const action = u.is_admin ? 'revoke' : 'grant';
@@ -1524,7 +1570,7 @@ export const AdminDashboard: React.FC = () => {
               />
 
               <span className="text-xs text-gray-500 dark:text-dark-muted whitespace-nowrap px-2">
-                {repoSearching ? 'Searching...' : `${repos.length} repo${repos.length === 1 ? '' : 's'}`}
+                {repoSearching ? 'Searching...' : `${repoTotal} repo${repoTotal === 1 ? '' : 's'}`}
               </span>
             </div>
           </div>
@@ -1599,6 +1645,20 @@ export const AdminDashboard: React.FC = () => {
                       <span>{gitBusyKey === `gc:${r.id}` ? 'Running GC...' : 'Git GC'}</span>
                     </button>
                     <button
+                      type="button"
+                      onClick={() => handleToggleArchiveRepo(r)}
+                      disabled={archivingRepoId === r.id}
+                      title={r.is_archived ? 'Unarchive repository (restore writes)' : 'Archive inactive repository (make read-only)'}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center space-x-1.5 transition-colors cursor-pointer disabled:opacity-40 ${
+                        r.is_archived
+                          ? 'border-emerald-200 dark:border-emerald-900/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                          : 'border-amber-200 dark:border-amber-900/60 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+                      }`}
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>{archivingRepoId === r.id ? 'Updating...' : r.is_archived ? 'Unarchive' : 'Archive'}</span>
+                    </button>
+                    <button
                       onClick={() => handleDeleteRepo(r)}
                       title="Permanently delete repository from disk"
                       className="px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold flex items-center space-x-1.5 transition-colors cursor-pointer"
@@ -1611,6 +1671,56 @@ export const AdminDashboard: React.FC = () => {
               ))
             )}
           </div>
+
+          {/* Repository Pagination */}
+          {repoTotal > 0 && (() => {
+            const totalPages = Math.max(1, Math.ceil(repoTotal / repoPageSize));
+            const startIdx = (repoPage - 1) * repoPageSize + 1;
+            const endIdx = Math.min(repoPage * repoPageSize, repoTotal);
+            return (
+              <div className="px-4 py-3 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface flex flex-wrap items-center justify-between gap-3 text-xs text-gray-600 dark:text-dark-muted">
+                <div className="flex items-center space-x-3">
+                  <span>
+                    Showing <strong className="text-gray-900 dark:text-white">{startIdx}</strong>–<strong className="text-gray-900 dark:text-white">{endIdx}</strong> of <strong className="text-gray-900 dark:text-white">{repoTotal}</strong> repositories
+                  </span>
+                  <div className="w-28">
+                    <ThemedSelect
+                      value={String(repoPageSize)}
+                      onChange={v => handleRepoPageChange(1, Number(v))}
+                      ariaLabel="Repositories per page"
+                      options={[
+                        { value: '10', label: '10 / page' },
+                        { value: '20', label: '20 / page' },
+                        { value: '50', label: '50 / page' },
+                        { value: '100', label: '100 / page' },
+                      ]}
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center space-x-1.5">
+                  <button
+                    type="button"
+                    disabled={repoPage <= 1 || repoSearching}
+                    onClick={() => handleRepoPageChange(Math.max(1, repoPage - 1))}
+                    className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg hover:bg-gray-100 dark:hover:bg-dark-hover font-semibold disabled:opacity-40 cursor-pointer"
+                  >
+                    Previous
+                  </button>
+                  <span className="px-2.5 font-semibold text-gray-800 dark:text-dark-text">
+                    Page {repoPage} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={repoPage >= totalPages || repoSearching}
+                    onClick={() => handleRepoPageChange(Math.min(totalPages, repoPage + 1))}
+                    className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg hover:bg-gray-100 dark:hover:bg-dark-hover font-semibold disabled:opacity-40 cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 

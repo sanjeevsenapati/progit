@@ -1241,6 +1241,33 @@ export const api = {
     return fetchJSON<Repository[]>(`/api/v1/admin/repos${qs ? `?${qs}` : ''}`);
   },
 
+  async getAdminReposPage(q?: string, visibility?: string, limit = 20, offset = 0): Promise<{ repos: Repository[]; total: number }> {
+    const params = new URLSearchParams();
+    if (q && q.trim()) params.set('q', q.trim());
+    if (visibility && visibility !== 'all') params.set('visibility', visibility);
+    params.set('limit', String(limit));
+    params.set('offset', String(offset));
+    const token = localStorage.getItem('progit_token');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const res = await fetch(`/api/v1/admin/repos?${params.toString()}`, { headers, credentials: 'include' });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error((errData as any).error || `Request failed: ${res.status}`);
+    }
+    const repos: Repository[] = await res.json();
+    const totalHeader = res.headers.get('X-Total-Count');
+    const total = totalHeader !== null ? parseInt(totalHeader, 10) : repos.length;
+    return { repos: repos || [], total: isNaN(total) ? repos.length : total };
+  },
+
+  async adminArchiveRepo(id: number, isArchived: boolean) {
+    return fetchJSON<Repository>(`/api/v1/admin/repos/${id}/archive`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_archived: isArchived }),
+    });
+  },
+
   async adminDeleteRepo(id: number) {
     return fetchJSON<{ message: string }>(`/api/v1/admin/repos/${id}`, {
       method: 'DELETE',

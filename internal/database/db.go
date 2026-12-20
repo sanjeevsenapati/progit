@@ -1693,31 +1693,11 @@ func CountRepositories() (int, error) {
 }
 
 // SearchReposAdmin searches repositories globally for administrators with optional visibility/archive filtering.
-func SearchReposAdmin(query, visibility string, limit, offset int) ([]*Repository, error) {
-	if limit <= 0 {
-		limit = 100
-	}
-	if limit > 500 {
-		limit = 500
-	}
-	if offset < 0 {
-		offset = 0
-	}
-
+func buildAdminRepoWhere(query, visibility string) (whereSQL string, args []any, orderBy string, orderArgs []any) {
 	query = strings.TrimSpace(query)
 	visibility = strings.ToLower(strings.TrimSpace(visibility))
 
-	baseQuery := `
-		SELECT r.id, r.owner_id, u.username, r.name, r.description, r.is_private, r.is_fork, r.fork_parent_id,
-		       r.default_branch, r.num_stars, r.num_forks, r.num_watches, r.num_issues, r.num_pulls, r.size_bytes, r.is_archived,
-		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, COALESCE(r.repo_type, 'development'), r.created_at, r.updated_at
-		FROM repositories r
-		JOIN users u ON u.id = r.owner_id
-	`
-
 	var whereClauses []string
-	var args []any
-
 	switch visibility {
 	case "public":
 		whereClauses = append(whereClauses, "r.is_private = ?")
@@ -1733,7 +1713,6 @@ func SearchReposAdmin(query, visibility string, limit, offset int) ([]*Repositor
 		args = append(args, false)
 	}
 
-	var orderBy string
 	if query != "" && query != "/" {
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(query)
 		containsPattern := "%" + escaped + "%"
@@ -1752,16 +1731,51 @@ func SearchReposAdmin(query, visibility string, limit, offset int) ([]*Repositor
 			WHEN LOWER(r.name) LIKE LOWER(?) ESCAPE '\' THEN 2
 			ELSE 3
 		END, r.updated_at DESC, r.id DESC`
-		args = append(args, query, query, prefixPattern)
+		orderArgs = append(orderArgs, query, query, prefixPattern)
 	} else {
 		orderBy = " ORDER BY r.updated_at DESC, r.id DESC"
 	}
 
-	fullQuery := baseQuery
 	if len(whereClauses) > 0 {
-		fullQuery += " WHERE " + strings.Join(whereClauses, " AND ")
+		whereSQL = " WHERE " + strings.Join(whereClauses, " AND ")
 	}
-	fullQuery += orderBy + " LIMIT ? OFFSET ?"
+	return whereSQL, args, orderBy, orderArgs
+}
+
+func CountReposAdmin(query, visibility string) (int, error) {
+	whereSQL, args, _, _ := buildAdminRepoWhere(query, visibility)
+	var total int
+	err := DB.QueryRow(`SELECT COUNT(*) FROM repositories r JOIN users u ON u.id = r.owner_id`+whereSQL, args...).Scan(&total)
+	return total, err
+}
+
+func SetRepositoryArchived(repoID int64, archived bool) error {
+	_, err := DB.Exec(`UPDATE repositories SET is_archived = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, archived, repoID)
+	return err
+}
+
+func SearchReposAdmin(query, visibility string, limit, offset int) ([]*Repository, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	baseQuery := `
+		SELECT r.id, r.owner_id, u.username, r.name, r.description, r.is_private, r.is_fork, r.fork_parent_id,
+		       r.default_branch, r.num_stars, r.num_forks, r.num_watches, r.num_issues, r.num_pulls, r.size_bytes, r.is_archived,
+		       r.enable_wiki, r.enable_pages, r.enable_packages, r.enable_projects, r.enable_actions, r.pages_branch, r.pages_folder, r.allow_download_and_pulls, r.secret_scan_enabled, r.secret_scan_severity, r.secret_scan_block, COALESCE(r.repo_type, 'development'), r.created_at, r.updated_at
+		FROM repositories r
+		JOIN users u ON u.id = r.owner_id
+	`
+
+	whereSQL, args, orderBy, orderArgs := buildAdminRepoWhere(query, visibility)
+	fullQuery := baseQuery + whereSQL + orderBy + " LIMIT ? OFFSET ?"
+	args = append(args, orderArgs...)
 	args = append(args, limit, offset)
 
 	rows, err := DB.Query(fullQuery, args...)

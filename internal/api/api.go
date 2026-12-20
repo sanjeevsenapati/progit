@@ -702,6 +702,7 @@ func (r *Router) registerRoutes() {
 	r.mux.HandleFunc("PATCH /api/v1/admin/users/{id}", r.handleAdminUpdateUser)
 	r.mux.HandleFunc("DELETE /api/v1/admin/users/{id}", r.handleAdminDeleteUser)
 	r.mux.HandleFunc("GET /api/v1/admin/repos", r.handleAdminRepos)
+	r.mux.HandleFunc("PATCH /api/v1/admin/repos/{id}/archive", r.handleAdminArchiveRepo)
 	r.mux.HandleFunc("DELETE /api/v1/admin/repos/{id}", r.handleAdminDeleteRepo)
 	r.mux.HandleFunc("GET /api/v1/admin/git", r.handleAdminGitOverview)
 	r.mux.HandleFunc("GET /api/v1/admin/git/repos/{id}", r.handleAdminGitInspectRepo)
@@ -5665,6 +5666,9 @@ func (r *Router) handleAdminRepos(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if total, cErr := database.CountReposAdmin(query, visibility); cErr == nil {
+		w.Header().Set("X-Total-Count", strconv.Itoa(total))
+	}
 	if repos == nil {
 		repos = []*database.Repository{}
 	}
@@ -5983,6 +5987,50 @@ func (r *Router) handleAdminGitMaintenance(w http.ResponseWriter, req *http.Requ
 		"size_bytes": newSize,
 		"output":     output,
 	})
+}
+
+func (r *Router) handleAdminArchiveRepo(w http.ResponseWriter, req *http.Request) {
+	currentAdmin := auth.AuthenticateRequest(req)
+	if currentAdmin == nil || !currentAdmin.IsAdmin {
+		jsonError(w, http.StatusForbidden, "Administrator privileges required")
+		return
+	}
+
+	repoID, err := strconv.ParseInt(req.PathValue("id"), 10, 64)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, "Invalid repository ID")
+		return
+	}
+
+	repo, err := database.GetRepositoryByID(repoID)
+	if err != nil || repo == nil {
+		jsonError(w, http.StatusNotFound, "Repository not found")
+		return
+	}
+
+	var body struct {
+		IsArchived *bool `json:"is_archived"`
+	}
+	_ = json.NewDecoder(req.Body).Decode(&body)
+	targetArchived := !repo.IsArchived
+	if body.IsArchived != nil {
+		targetArchived = *body.IsArchived
+	}
+
+	if err := database.SetRepositoryArchived(repoID, targetArchived); err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to update archive status")
+		return
+	}
+	repo.IsArchived = targetArchived
+
+	action := "admin_archive_repo"
+	msg := fmt.Sprintf("Admin archived repository %s/%s", repo.OwnerName, repo.Name)
+	if !targetArchived {
+		action = "admin_unarchive_repo"
+		msg = fmt.Sprintf("Admin unarchived repository %s/%s", repo.OwnerName, repo.Name)
+	}
+	database.CreateActivity(currentAdmin.ID, currentAdmin.Username, &repo.ID, repo.OwnerName+"/"+repo.Name, action, msg)
+	jsonResponse(w, http.StatusOK, repo)
 }
 
 func (r *Router) handleAdminDeleteRepo(w http.ResponseWriter, req *http.Request) {
