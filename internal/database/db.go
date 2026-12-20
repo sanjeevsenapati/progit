@@ -858,6 +858,38 @@ func runMigrations(db *sql.DB) error {
 	`)
 	_, _ = db.Exec(`ALTER TABLE sprints ADD COLUMN org_id INTEGER NOT NULL DEFAULT 0`)
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_sprints_org ON sprints(org_id, status, id DESC)`)
+	// Migrate older sprints table if repo_id had a strict FOREIGN KEY to repositories(id)
+	var sprintsSQL string
+	if err := db.QueryRow(`SELECT COALESCE(sql, '') FROM sqlite_master WHERE type='table' AND name='sprints'`).Scan(&sprintsSQL); err == nil {
+		if strings.Contains(sprintsSQL, "REFERENCES repositories") {
+			_, _ = db.Exec(`
+				PRAGMA foreign_keys = OFF;
+				BEGIN TRANSACTION;
+				CREATE TABLE sprints_migrated (
+					id INTEGER PRIMARY KEY AUTOINCREMENT,
+					repo_id INTEGER NOT NULL DEFAULT 0,
+					org_id INTEGER NOT NULL DEFAULT 0,
+					name TEXT NOT NULL,
+					goal TEXT NOT NULL DEFAULT '',
+					status TEXT NOT NULL DEFAULT 'planning',
+					start_date TEXT NOT NULL DEFAULT '',
+					end_date TEXT NOT NULL DEFAULT '',
+					created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+					completed_at DATETIME,
+					created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+					updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+				);
+				INSERT INTO sprints_migrated (id, repo_id, org_id, name, goal, status, start_date, end_date, created_by, completed_at, created_at, updated_at)
+				SELECT id, repo_id, COALESCE(org_id, 0), name, goal, status, start_date, end_date, created_by, completed_at, created_at, updated_at FROM sprints;
+				DROP TABLE sprints;
+				ALTER TABLE sprints_migrated RENAME TO sprints;
+				CREATE INDEX IF NOT EXISTS idx_sprints_repo ON sprints(repo_id, status, id DESC);
+				CREATE INDEX IF NOT EXISTS idx_sprints_org ON sprints(org_id, status, id DESC);
+				COMMIT;
+				PRAGMA foreign_keys = ON;
+			`)
+		}
+	}
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN issue_type TEXT NOT NULL DEFAULT 'task'`)
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'`)
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN story_points INTEGER NOT NULL DEFAULT 0`)

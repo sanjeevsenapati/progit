@@ -85,7 +85,7 @@ func (r *Router) handleCreateSprint(w http.ResponseWriter, req *http.Request) {
 
 	sprint, err := database.CreateSprint(repo.ID, name, body.Goal, body.StartDate, body.EndDate, user.ID)
 	if err != nil {
-		jsonError(w, http.StatusInternalServerError, "Failed to create sprint")
+		jsonError(w, http.StatusInternalServerError, "Failed to create sprint: "+err.Error())
 		return
 	}
 
@@ -455,7 +455,7 @@ func (r *Router) handleCreateOrgSprint(w http.ResponseWriter, req *http.Request)
 
 	sprint, err := database.CreateOrgSprint(org.ID, name, body.Goal, body.StartDate, body.EndDate, user.ID)
 	if err != nil {
-		jsonError(w, http.StatusInternalServerError, "Failed to create organization sprint")
+		jsonError(w, http.StatusInternalServerError, "Failed to create organization sprint: "+err.Error())
 		return
 	}
 
