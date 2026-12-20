@@ -27,6 +27,7 @@ type FeaturesConfig struct {
 	EnableToolbox        bool
 	EnableToolboxDNS     bool
 	DisabledToolboxTools []string
+	EnableVault          bool
 	EnableRegistry       bool
 	EnableArtifactory bool
 	EnablePages       bool
@@ -180,6 +181,7 @@ func DefaultConfig() *Config {
 			EnableMessaging:   true,
 			EnableToolbox:     true,
 			EnableToolboxDNS:  true,
+			EnableVault:       true,
 			EnableRegistry:    true,
 			EnableArtifactory: true,
 			EnablePages:       true,
@@ -370,6 +372,11 @@ func Load(configPath string) (*Config, error) {
 		cfg.Features.DisabledToolboxTools = parseCSVList(val)
 	} else if val := os.Getenv("PROGIT_FEATURES_DISABLED_TOOLBOX_TOOLS"); val != "" {
 		cfg.Features.DisabledToolboxTools = parseCSVList(val)
+	}
+	if val := os.Getenv("PROGIT_ENABLE_VAULT"); val != "" {
+		cfg.Features.EnableVault = strings.ToLower(val) == "true" || val == "1"
+	} else if val := os.Getenv("PROGIT_FEATURES_ENABLE_VAULT"); val != "" {
+		cfg.Features.EnableVault = strings.ToLower(val) == "true" || val == "1"
 	}
 	if val := os.Getenv("PROGIT_ENABLE_REGISTRY"); val != "" {
 		cfg.Features.EnableRegistry = strings.ToLower(val) == "true" || val == "1"
@@ -637,6 +644,8 @@ func parseINIFile(path string, cfg *Config) error {
 				cfg.Features.EnableToolboxDNS = val == "true" || val == "1"
 			case "DISABLED_TOOLBOX_TOOLS":
 				cfg.Features.DisabledToolboxTools = parseCSVList(val)
+			case "ENABLE_VAULT", "VAULT_ENABLED":
+				cfg.Features.EnableVault = val == "true" || val == "1"
 			case "ENABLE_REGISTRY", "REGISTRY_ENABLED":
 				cfg.Features.EnableRegistry = val == "true" || val == "1"
 			case "ENABLE_ARTIFACTORY", "ARTIFACTORY_ENABLED":
@@ -738,6 +747,7 @@ func Save(configPath string, cfg *Config) error {
 	sb.WriteString(fmt.Sprintf("ENABLE_TOOLBOX = %v\n", cfg.Features.EnableToolbox))
 	sb.WriteString(fmt.Sprintf("ENABLE_TOOLBOX_DNS = %v\n", cfg.Features.EnableToolboxDNS))
 	sb.WriteString(fmt.Sprintf("DISABLED_TOOLBOX_TOOLS = %s\n", strings.Join(cfg.Features.DisabledToolboxTools, ",")))
+	sb.WriteString(fmt.Sprintf("ENABLE_VAULT = %v\n", cfg.Features.EnableVault))
 	sb.WriteString(fmt.Sprintf("ENABLE_REGISTRY = %v\n", cfg.Features.EnableRegistry))
 	sb.WriteString(fmt.Sprintf("ENABLE_ARTIFACTORY = %v\n", cfg.Features.EnableArtifactory))
 	sb.WriteString(fmt.Sprintf("ENABLE_PAGES = %v\n", cfg.Features.EnablePages))

@@ -11,6 +11,10 @@ import (
 )
 
 func (r *Router) handleListVaultItems(w http.ResponseWriter, req *http.Request) {
+	if !r.cfg.Features.EnableVault {
+		jsonError(w, http.StatusForbidden, "Certificate Manager & Vault is disabled by administrator")
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	if user == nil {
 		jsonError(w, http.StatusUnauthorized, "Authentication required")
@@ -26,6 +30,10 @@ func (r *Router) handleListVaultItems(w http.ResponseWriter, req *http.Request) 
 }
 
 func (r *Router) handleCreateVaultItem(w http.ResponseWriter, req *http.Request) {
+	if !r.cfg.Features.EnableVault {
+		jsonError(w, http.StatusForbidden, "Certificate Manager & Vault is disabled by administrator")
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	if user == nil {
 		jsonError(w, http.StatusUnauthorized, "Authentication required")
@@ -94,6 +102,10 @@ func (r *Router) handleCreateVaultItem(w http.ResponseWriter, req *http.Request)
 }
 
 func (r *Router) handleRevealVaultItem(w http.ResponseWriter, req *http.Request) {
+	if !r.cfg.Features.EnableVault {
+		jsonError(w, http.StatusForbidden, "Certificate Manager & Vault is disabled by administrator")
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	if user == nil {
 		jsonError(w, http.StatusUnauthorized, "Authentication required")
@@ -131,6 +143,10 @@ func (r *Router) handleRevealVaultItem(w http.ResponseWriter, req *http.Request)
 }
 
 func (r *Router) handleDeleteVaultItem(w http.ResponseWriter, req *http.Request) {
+	if !r.cfg.Features.EnableVault {
+		jsonError(w, http.StatusForbidden, "Certificate Manager & Vault is disabled by administrator")
+		return
+	}
 	user := auth.AuthenticateRequest(req)
 	if user == nil {
 		jsonError(w, http.StatusUnauthorized, "Authentication required")

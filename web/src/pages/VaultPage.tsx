@@ -18,6 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api, User, VaultItem } from '../lib/api';
+import { usePlatformFeatures } from '../lib/useFeatures';
 
 interface VaultPageProps {
   currentUser: User | null;
@@ -56,6 +57,7 @@ function generateStrongPassword(length = 20): string {
 }
 
 export const VaultPage: React.FC<VaultPageProps> = ({ currentUser, onNavigate }) => {
+  const { loaded: featuresLoaded, vaultEnabled } = usePlatformFeatures();
   const [items, setItems] = useState<VaultItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -211,6 +213,18 @@ export const VaultPage: React.FC<VaultPageProps> = ({ currentUser, onNavigate })
       setError(err?.message || 'Failed to delete vault item');
     }
   };
+
+  if (featuresLoaded && !vaultEnabled) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-16 text-center">
+        <ShieldCheck className="w-12 h-12 mx-auto text-amber-500 mb-3" />
+        <h1 className="text-2xl font-bold text-gray-900 dark:text-dark-text">Certificate Manager &amp; Vault is Disabled</h1>
+        <p className="text-sm text-gray-500 dark:text-dark-muted mt-2 mb-6">
+          Your administrator has disabled Certs &amp; Vault from the Admin Configuration panel.
+        </p>
+      </div>
+    );
+  }
 
   if (!currentUser) {
     return (

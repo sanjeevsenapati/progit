@@ -1272,6 +1272,7 @@ export const api = {
       enable_toolbox?: boolean;
       enable_toolbox_dns?: boolean;
       disabled_toolbox_tools?: string[];
+      enable_vault?: boolean;
       enable_registry?: boolean;
       enable_artifactory?: boolean;
       enable_pages?: boolean;
@@ -1303,6 +1304,7 @@ export const api = {
     enable_toolbox?: boolean;
     enable_toolbox_dns?: boolean;
     disabled_toolbox_tools?: string[];
+    enable_vault?: boolean;
     enable_registry?: boolean;
     enable_artifactory?: boolean;
     enable_pages?: boolean;
@@ -1324,6 +1326,7 @@ export const api = {
       enable_toolbox?: boolean;
       enable_toolbox_dns?: boolean;
       disabled_toolbox_tools?: string[];
+      enable_vault?: boolean;
       enable_registry?: boolean;
       enable_artifactory?: boolean;
       enable_pages?: boolean;
@@ -1788,6 +1791,7 @@ export const api = {
       toolbox_enabled?: boolean;
       toolbox_dns_enabled?: boolean;
       disabled_toolbox_tools?: string[];
+      vault_enabled?: boolean;
       registry_enabled?: boolean;
       artifactory_enabled?: boolean;
       pages_enabled?: boolean;

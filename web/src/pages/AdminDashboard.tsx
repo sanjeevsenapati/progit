@@ -124,6 +124,7 @@ export const AdminDashboard: React.FC = () => {
   const [cfgEnableToolbox, setCfgEnableToolbox] = useState(true);
   const [cfgDisabledToolboxTools, setCfgDisabledToolboxTools] = useState<string[]>([]);
   const [cfgToolboxToolFilter, setCfgToolboxToolFilter] = useState('');
+  const [cfgEnableVault, setCfgEnableVault] = useState(true);
   const [cfgEnableRegistry, setCfgEnableRegistry] = useState(true);
   const [cfgEnableArtifactory, setCfgEnableArtifactory] = useState(true);
   const [cfgEnablePages, setCfgEnablePages] = useState(true);
@@ -548,6 +549,7 @@ export const AdminDashboard: React.FC = () => {
       setCfgEnableToolbox(stats.enable_toolbox !== false);
       setCfgDisabledToolboxTools(Array.isArray(stats.disabled_toolbox_tools) ? stats.disabled_toolbox_tools : []);
       setCfgToolboxToolFilter('');
+      setCfgEnableVault(stats.enable_vault !== false);
       setCfgEnableRegistry(stats.enable_registry !== false);
       setCfgEnableArtifactory(stats.enable_artifactory !== false);
       setCfgEnablePages(stats.enable_pages !== false);
@@ -574,6 +576,7 @@ export const AdminDashboard: React.FC = () => {
         enable_toolbox: cfgEnableToolbox,
         enable_toolbox_dns: cfgEnableToolbox && !cfgDisabledToolboxTools.includes('dns'),
         disabled_toolbox_tools: cfgDisabledToolboxTools,
+        enable_vault: cfgEnableVault,
         enable_registry: cfgEnableRegistry,
         enable_artifactory: cfgEnableArtifactory,
         enable_pages: cfgEnablePages,
@@ -2523,6 +2526,17 @@ export const AdminDashboard: React.FC = () => {
                     checked={cfgEnableToolbox}
                     onChange={setCfgEnableToolbox}
                     ariaLabel="Enable Developer Toolbox"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">
+                  <span className="text-xs">
+                    <span className="block font-bold text-gray-900 dark:text-white">Certs &amp; Vault</span>
+                    <span className="text-[11px] text-gray-500 dark:text-dark-muted">Encrypted secrets &amp; TLS certificates</span>
+                  </span>
+                  <ToggleSwitch
+                    checked={cfgEnableVault}
+                    onChange={setCfgEnableVault}
+                    ariaLabel="Enable Certs & Vault"
                   />
                 </label>
                 <label className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg cursor-pointer">

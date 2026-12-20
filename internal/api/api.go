@@ -5392,6 +5392,7 @@ func (r *Router) handleInstallStatus(w http.ResponseWriter, req *http.Request) {
 		"enable_toolbox":         r.cfg.Features.EnableToolbox,
 		"enable_toolbox_dns":     r.cfg.Features.EnableToolboxDNS,
 		"disabled_toolbox_tools": nonNilStringSlice(r.cfg.Features.DisabledToolboxTools),
+		"enable_vault":           r.cfg.Features.EnableVault,
 		"enable_registry":        r.cfg.Features.EnableRegistry,
 		"enable_artifactory":  r.cfg.Features.EnableArtifactory,
 		"enable_pages":        r.cfg.Features.EnablePages,
@@ -5422,6 +5423,7 @@ func (r *Router) handleInstall(w http.ResponseWriter, req *http.Request) {
 		EnableToolbox        *bool     `json:"enable_toolbox"`
 		EnableToolboxDNS     *bool     `json:"enable_toolbox_dns"`
 		DisabledToolboxTools *[]string `json:"disabled_toolbox_tools"`
+		EnableVault          *bool     `json:"enable_vault"`
 		EnableRegistry       *bool     `json:"enable_registry"`
 		EnableArtifactory *bool  `json:"enable_artifactory"`
 		EnablePages       *bool  `json:"enable_pages"`
@@ -5492,6 +5494,9 @@ func (r *Router) handleInstall(w http.ResponseWriter, req *http.Request) {
 			}
 			r.cfg.Features.EnableToolboxDNS = !dnsDisabled
 		}
+	}
+	if body.EnableVault != nil {
+		r.cfg.Features.EnableVault = *body.EnableVault
 	}
 	if body.EnableRegistry != nil {
 		r.cfg.Features.EnableRegistry = *body.EnableRegistry
@@ -5604,6 +5609,7 @@ func (r *Router) handleAdminStats(w http.ResponseWriter, req *http.Request) {
 		"enable_toolbox":                  r.cfg.Features.EnableToolbox,
 		"enable_toolbox_dns":              r.cfg.Features.EnableToolboxDNS,
 		"disabled_toolbox_tools":          nonNilStringSlice(r.cfg.Features.DisabledToolboxTools),
+		"enable_vault":                    r.cfg.Features.EnableVault,
 		"enable_registry":                 r.cfg.Features.EnableRegistry,
 		"enable_artifactory":              r.cfg.Features.EnableArtifactory,
 		"enable_pages":                    r.cfg.Features.EnablePages,
@@ -6324,6 +6330,7 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 		EnableToolbox               *bool     `json:"enable_toolbox"`
 		EnableToolboxDNS            *bool     `json:"enable_toolbox_dns"`
 		DisabledToolboxTools        *[]string `json:"disabled_toolbox_tools"`
+		EnableVault                 *bool     `json:"enable_vault"`
 		EnableRegistry              *bool     `json:"enable_registry"`
 		EnableArtifactory           *bool   `json:"enable_artifactory"`
 		EnablePages                 *bool   `json:"enable_pages"`
@@ -6394,6 +6401,9 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 			r.cfg.Features.EnableToolboxDNS = !dnsDisabled
 		}
 	}
+	if body.EnableVault != nil {
+		r.cfg.Features.EnableVault = *body.EnableVault
+	}
 	if body.EnableRegistry != nil {
 		r.cfg.Features.EnableRegistry = *body.EnableRegistry
 	}
@@ -6451,6 +6461,7 @@ func (r *Router) handleAdminUpdateConfig(w http.ResponseWriter, req *http.Reques
 		"enable_toolbox":                  r.cfg.Features.EnableToolbox,
 		"enable_toolbox_dns":              r.cfg.Features.EnableToolboxDNS,
 		"disabled_toolbox_tools":          nonNilStringSlice(r.cfg.Features.DisabledToolboxTools),
+		"enable_vault":                    r.cfg.Features.EnableVault,
 		"enable_registry":                 r.cfg.Features.EnableRegistry,
 		"enable_artifactory":              r.cfg.Features.EnableArtifactory,
 		"enable_pages":                    r.cfg.Features.EnablePages,
@@ -8631,7 +8642,8 @@ func (r *Router) handleGetFeatures(w http.ResponseWriter, req *http.Request) {
 		"toolbox_enabled":        r.cfg.Features.EnableToolbox,
 		"toolbox_dns_enabled":    r.cfg.Features.EnableToolbox && r.cfg.Features.EnableToolboxDNS && !dnsDisabled,
 		"disabled_toolbox_tools": nonNilStringSlice(r.cfg.Features.DisabledToolboxTools),
-		"registry_enabled":    r.cfg.Features.EnableRegistry,
+		"vault_enabled":          r.cfg.Features.EnableVault,
+		"registry_enabled":       r.cfg.Features.EnableRegistry,
 		"artifactory_enabled": r.cfg.Features.EnableArtifactory,
 		"pages_enabled":        r.cfg.Features.EnablePages,
 		"forms_enabled":        r.cfg.Features.EnableForms,

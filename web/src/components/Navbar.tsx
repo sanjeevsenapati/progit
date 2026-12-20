@@ -232,7 +232,7 @@ export const Navbar: React.FC = () => {
 
                 const isDevToolsActive = isPackages || isToolbox || isVault;
                 const isWorkspaceActive = isForms || isStudio || isBookmarks;
-                const showDevTools = packagesVisible || toolboxEnabled || Boolean(user);
+                const showDevTools = packagesVisible || toolboxEnabled || (Boolean(user) && features.vaultEnabled);
                 const showWorkspace = Boolean(user);
 
                 const linkCls = (active: boolean) =>
@@ -305,7 +305,7 @@ export const Navbar: React.FC = () => {
                                 </div>
                               </a>
                             )}
-                            {user && (
+                            {user && features.vaultEnabled && (
                               <a
                                 href="/vault"
                                 aria-current={isVault ? 'page' : undefined}

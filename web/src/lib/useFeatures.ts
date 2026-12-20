@@ -7,6 +7,7 @@ export interface PlatformFeatures {
   toolboxEnabled: boolean;
   toolboxDnsEnabled: boolean;
   disabledToolboxTools: string[];
+  vaultEnabled: boolean;
   registryEnabled: boolean;
   artifactoryEnabled: boolean;
   pagesEnabled: boolean;
@@ -22,6 +23,7 @@ const DEFAULT_FEATURES: PlatformFeatures = {
   toolboxEnabled: true,
   toolboxDnsEnabled: true,
   disabledToolboxTools: [],
+  vaultEnabled: true,
   registryEnabled: true,
   artifactoryEnabled: true,
   pagesEnabled: true,
@@ -44,6 +46,7 @@ export function usePlatformFeatures(): PlatformFeatures {
           toolboxEnabled: res.toolbox_enabled !== false,
           toolboxDnsEnabled: res.toolbox_dns_enabled !== false,
           disabledToolboxTools: Array.isArray(res.disabled_toolbox_tools) ? res.disabled_toolbox_tools : [],
+          vaultEnabled: res.vault_enabled !== false,
           registryEnabled: res.registry_enabled !== false,
           artifactoryEnabled: res.artifactory_enabled !== false,
           pagesEnabled: res.pages_enabled !== false,
