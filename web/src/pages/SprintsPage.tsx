@@ -100,6 +100,7 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
   const [dragOverSprintId, setDragOverSprintId] = useState<number | null>(null);
   const [dragOverBacklog, setDragOverBacklog] = useState(false);
   const [backlogSearch, setBacklogSearch] = useState('');
+  const [backlogPage, setBacklogPage] = useState(1);
 
   // Create Sprint Modal
   const [showSprintModal, setShowSprintModal] = useState(false);
@@ -894,71 +895,118 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                     <div className="p-8 text-center text-xs text-gray-400">
                       All open tickets are assigned to a sprint.
                     </div>
-                  ) : (
-                    <div className="divide-y divide-gray-100 dark:divide-dark-border">
-                      {backlogIssues
-                        .filter((iss) => {
-                          const q = backlogSearch.trim().toLowerCase();
-                          if (!q) return true;
-                          return iss.title.toLowerCase().includes(q) || `#${iss.index_number}`.includes(q);
-                        })
-                        .map((iss) => {
-                        const issOwner = iss.repo_owner || (isOrgMode ? org : owner);
-                        const issRepo = iss.repo_name || repoName;
-                        const openSprints = sprints.filter((s) => s.status !== 'completed');
-                        return (
-                          <div
-                            key={iss.id}
-                            draggable={canWrite}
-                            onDragStart={() => setDraggedIssue(iss)}
-                            onDragEnd={() => {
-                              setDraggedIssue(null);
-                              setDragOverSprintId(null);
-                              setDragOverBacklog(false);
-                            }}
-                            className={`p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:bg-gray-50/70 dark:hover:bg-dark-hover/40 transition-colors ${
-                              canWrite ? 'cursor-grab active:cursor-grabbing' : ''
-                            }`}
-                          >
-                            <div className="flex items-center space-x-2 min-w-0">
-                              {canWrite && <GripVertical className="w-3.5 h-3.5 text-gray-300 dark:text-gray-600 shrink-0 hidden sm:block" />}
-                              <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase shrink-0 ${TYPE_BADGE[iss.issue_type || 'task'] || TYPE_BADGE.task}`}>
-                                {iss.issue_type || 'task'}
-                              </span>
-                              {isOrgMode && issRepo && (
-                                <span className="px-2 py-0.5 rounded bg-gray-100 dark:bg-dark-bg text-[10px] font-mono text-gray-600 dark:text-dark-muted shrink-0">
-                                  {issRepo}
-                                </span>
-                              )}
-                              <a
-                                href={`/${issOwner}/${issRepo}/issues/${iss.index_number}`}
-                                className="text-xs sm:text-sm font-semibold text-gray-900 dark:text-white hover:text-emerald-600 truncate"
+                  ) : (() => {
+                    const filteredBacklog = backlogIssues.filter((iss) => {
+                      const q = backlogSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return iss.title.toLowerCase().includes(q) || `#${iss.index_number}`.includes(q);
+                    });
+                    const pageSize = 15;
+                    const totalPages = Math.max(1, Math.ceil(filteredBacklog.length / pageSize));
+                    const safePage = Math.min(backlogPage, totalPages);
+                    const pageItems = filteredBacklog.slice((safePage - 1) * pageSize, safePage * pageSize);
+                    const openSprints = sprints.filter((s) => s.status !== 'completed');
+                    return (
+                      <>
+                        <div className="divide-y divide-gray-100 dark:divide-dark-border">
+                          {pageItems.map((iss) => {
+                            const issOwner = iss.repo_owner || (isOrgMode ? org : owner);
+                            const issRepo = iss.repo_name || repoName;
+                            return (
+                              <div
+                                key={iss.id}
+                                draggable={canWrite}
+                                onDragStart={() => setDraggedIssue(iss)}
+                                onDragEnd={() => {
+                                  setDraggedIssue(null);
+                                  setDragOverSprintId(null);
+                                  setDragOverBacklog(false);
+                                }}
+                                className={`px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 hover:bg-gray-50/70 dark:hover:bg-dark-hover/40 transition-colors ${
+                                  canWrite ? 'cursor-grab active:cursor-grabbing' : ''
+                                }`}
                               >
-                                <span className="font-mono text-gray-400 mr-1.5">#{iss.index_number}</span>
-                                {iss.title}
-                              </a>
-                              <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-dark-bg text-[10px] font-mono font-bold text-gray-600 dark:text-dark-muted shrink-0">
-                                {iss.story_points || 0} pts
-                              </span>
-                            </div>
+                                <div className="flex items-center space-x-2 min-w-0 flex-1">
+                                  {canWrite && <GripVertical className="w-3.5 h-3.5 text-gray-300 dark:text-gray-600 shrink-0 hidden sm:block" />}
+                                  <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase shrink-0 ${TYPE_BADGE[iss.issue_type || 'task'] || TYPE_BADGE.task}`}>
+                                    {iss.issue_type || 'task'}
+                                  </span>
+                                  {isOrgMode && issRepo && (
+                                    <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-dark-bg text-[10px] font-mono text-gray-600 dark:text-dark-muted shrink-0">
+                                      {issRepo}
+                                    </span>
+                                  )}
+                                  <a
+                                    href={`/${issOwner}/${issRepo}/issues/${iss.index_number}`}
+                                    className="text-xs font-semibold text-gray-900 dark:text-white hover:text-emerald-600 truncate"
+                                    title={iss.title}
+                                  >
+                                    <span className="font-mono text-gray-400 mr-1">#{iss.index_number}</span>
+                                    {iss.title}
+                                  </a>
+                                </div>
 
-                            {canWrite && openSprints.length > 0 && (
-                              <div className="w-full sm:w-44 shrink-0">
-                                <ThemedSelect
-                                  value=""
-                                  onChange={(v) => handleAssignSprint(iss, v)}
-                                  options={[
-                                    { value: '', label: 'Move to Sprint...' },
-                                    ...openSprints.map((s) => ({ value: String(s.id), label: `${s.name} (${s.status})` })),
-                                  ]}
-                                />
+                                <div className="flex items-center justify-end space-x-2 shrink-0">
+                                  <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-dark-bg text-[10px] font-mono font-bold text-gray-600 dark:text-dark-muted">
+                                    {iss.story_points || 0}p
+                                  </span>
+                                  {canWrite && openSprints.length === 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAssignSprint(iss, String(openSprints[0].id))}
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-600 text-emerald-700 dark:text-emerald-400 hover:text-white text-[11px] font-semibold transition-colors"
+                                    >
+                                      + {openSprints[0].name}
+                                    </button>
+                                  )}
+                                  {canWrite && openSprints.length > 1 && (
+                                    <div className="w-36">
+                                      <ThemedSelect
+                                        fullWidth
+                                        buttonClassName="py-1 text-[11px] rounded-lg"
+                                        value=""
+                                        onChange={(v) => handleAssignSprint(iss, v)}
+                                        options={[
+                                          { value: '', label: '+ Sprint...' },
+                                          ...openSprints.map((s) => ({ value: String(s.id), label: s.name })),
+                                        ]}
+                                      />
+                                    </div>
+                                  )}
+                                </div>
                               </div>
-                            )}
+                            );
+                          })}
+                        </div>
+                        {totalPages > 1 && (
+                          <div className="px-4 py-2.5 bg-gray-50 dark:bg-dark-bg/50 border-t border-gray-200 dark:border-dark-border flex items-center justify-between text-xs text-gray-500">
+                            <span>
+                              Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredBacklog.length)} of {filteredBacklog.length}
+                            </span>
+                            <div className="flex items-center space-x-1.5">
+                              <button
+                                type="button"
+                                disabled={safePage <= 1}
+                                onClick={() => setBacklogPage(safePage - 1)}
+                                className="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface disabled:opacity-40 text-[11px] font-semibold"
+                              >
+                                Prev
+                              </button>
+                              <span className="px-2 text-[11px] font-mono">{safePage}/{totalPages}</span>
+                              <button
+                                type="button"
+                                disabled={safePage >= totalPages}
+                                onClick={() => setBacklogPage(safePage + 1)}
+                                className="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-surface disabled:opacity-40 text-[11px] font-semibold"
+                              >
+                                Next
+                              </button>
+                            </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
 
                 {/* Right: Sprint Drop Zones (Active & Future Sprints only) */}
