@@ -31,7 +31,7 @@ COPY . .
 COPY --from=frontend-builder /build/web/dist ./internal/ui/dist
 
 # Build static pure-Go binary with embedded UI for target architecture
-ARG VERSION=4.0.0
+ARG VERSION=5.0.0
 ENV CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH}
 RUN go build -trimpath -ldflags="-s -w -X main.Version=${VERSION} -X progit.io/progit/internal/api.Version=${VERSION}" -o /progit ./cmd/progit
 

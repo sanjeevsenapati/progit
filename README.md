@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Latest-v4.0.0-emerald.svg?style=flat" alt="Latest v4.0.0" />
+  <img src="https://img.shields.io/badge/Latest-v5.0.0-emerald.svg?style=flat" alt="Latest v5.0.0" />
   <img src="https://img.shields.io/badge/LTS-v2.0.1--LTS-blue.svg?style=flat" alt="LTS v2.0.1-LTS" />
   <img src="https://img.shields.io/badge/Go-1.22+-00ADD8?style=flat&logo=go" alt="Go Version" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat&logo=react" alt="React 19" />
@@ -23,7 +23,7 @@
 
 ## Highlights
 
-- **Dual Release Tracks (`v4.0.0` Latest & `v2.0.1-LTS` Long-Term Support)**: Track `v4.0.0` (`ghcr.io/sanjeevsenapati/progit:4.0.0` / `:latest`) for ProGit Forms, Secret Scanning, Actions CI/CD, Container Registry, Native Artifactory, Releases, and scheduled hot backups, or standardize on the frozen `2.0-LTS` enterprise track (`v2.0.1-LTS` / `v2.0.0-LTS`, 36-month support lifecycle).
+- **Dual Release Tracks (`v5.0.0` Latest & `v2.0.1-LTS` Long-Term Support)**: Track `v5.0.0` (`ghcr.io/sanjeevsenapati/progit:5.0.0` / `:latest`) for Organization Sprints & Standup, Gantt & Agile Boards, Certificate Manager & Vault, Admin Feature & Per-Tool Controls, ProGit Forms, Secret Scanning, Actions CI/CD, Container Registry, Native Artifactory, Releases, and scheduled hot backups, or standardize on the frozen `2.0-LTS` enterprise track (`v2.0.1-LTS` / `v2.0.0-LTS`, 36-month support lifecycle).
 - **Single Static Binary**: Built with pure Go (`modernc.org/sqlite`, zero CGO) and embedded modern React single-page application using `embed.FS`.
 - **Full Git Engine**: Native Git Smart HTTP (`git-upload-pack`, `git-receive-pack`) and integrated pure-Go SSH server on port 2222.
 - **Built-in ProGit Actions CI/CD Runner**: YAML workflows in `.progit/workflows/*.yml` with host & Podman/Docker container jobs, encrypted AES-256-GCM repository secrets, workflow artifacts, `progit/deploy-pages@v1`, pure-Go `progit/ssh-deploy@v1` (SCP/systemd/Ansible-lite), `progit/container-deploy@v1`, `progit/k8s-deploy@v1`, and `progit/publish-package@v1`.

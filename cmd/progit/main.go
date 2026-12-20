@@ -32,7 +32,7 @@ import (
 	"progit.io/progit/internal/ui"
 )
 
-var Version = "4.0.0"
+var Version = "5.0.0"
 
 func main() {
 	maybeReapPID1()
