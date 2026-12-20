@@ -1388,6 +1388,8 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
               <div>
                 <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">Sprint Duration</label>
                 <ThemedSelect
+                  fullWidth
+                  buttonClassName="rounded-xl py-2 text-xs"
                   value={modalCadence}
                   onChange={(val) => {
                     const next = val as '7' | '14' | '15' | '30' | 'custom';
@@ -1459,6 +1461,8 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                   Automatically calculates the end date whenever you create a new sprint.
                 </p>
                 <ThemedSelect
+                  fullWidth
+                  buttonClassName="rounded-xl py-2 text-xs"
                   value={sprintCadence}
                   onChange={(val) => {
                     const next = val as '7' | '14' | '15' | '30' | 'custom';
@@ -1499,18 +1503,35 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
               <button onClick={() => setShowTicketModal(false)} className="text-gray-400 hover:text-gray-600"><X className="w-4 h-4" /></button>
             </div>
             <form onSubmit={handleCreateTicket} className="p-4 sm:p-5 space-y-3.5">
-              {isOrgMode && orgRepos.length > 0 && (
+              <div className={`grid grid-cols-1 ${isOrgMode && orgRepos.length > 0 ? 'sm:grid-cols-2' : ''} gap-3`}>
+                {isOrgMode && orgRepos.length > 0 && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Target Repository *</label>
+                    <ThemedSelect
+                      fullWidth
+                      buttonClassName="rounded-xl py-2 text-xs"
+                      value={tRepoName || orgRepos[0]?.name || ''}
+                      onChange={setTRepoName}
+                      options={orgRepos.map((rp) => ({ value: rp.name, label: `${org}/${rp.name}` }))}
+                    />
+                  </div>
+                )}
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Target Repository *</label>
+                  <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Reviewer (optional)</label>
                   <ThemedSelect
-                    value={tRepoName || orgRepos[0]?.name || ''}
-                    onChange={setTRepoName}
-                    options={orgRepos.map((rp) => ({ value: rp.name, label: `${org}/${rp.name}` }))}
+                    fullWidth
+                    buttonClassName="rounded-xl py-2 text-xs"
+                    value={tReviewer}
+                    onChange={setTReviewer}
+                    options={[
+                      { value: '', label: 'Unassigned Reviewer' },
+                      ...eligibleReviewers.map((u) => ({ value: u.username, label: `@${u.username}` })),
+                    ]}
                   />
                 </div>
-              )}
+              </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">Summary / Title *</label>
+                <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Summary / Title *</label>
                 <input
                   type="text"
                   required
@@ -1520,10 +1541,12 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                   className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
                 />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">Type</label>
+                  <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Type</label>
                   <ThemedSelect
+                    fullWidth
+                    buttonClassName="rounded-xl py-2 text-xs"
                     value={tType}
                     onChange={setTType}
                     options={[
@@ -1536,8 +1559,10 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">Priority</label>
+                  <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Priority</label>
                   <ThemedSelect
+                    fullWidth
+                    buttonClassName="rounded-xl py-2 text-xs"
                     value={tPriority}
                     onChange={setTPriority}
                     options={[
@@ -1549,8 +1574,10 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">Story Points</label>
+                  <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Story Points</label>
                   <ThemedSelect
+                    fullWidth
+                    buttonClassName="rounded-xl py-2 text-xs"
                     value={tPoints}
                     onChange={setTPoints}
                     options={[
@@ -1564,10 +1591,12 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Sprint</label>
                   <ThemedSelect
+                    fullWidth
+                    buttonClassName="rounded-xl py-2 text-xs"
                     value={tSprintId}
                     onChange={setTSprintId}
                     options={[
@@ -1584,19 +1613,8 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                 </div>
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Reviewer (optional)</label>
-                <ThemedSelect
-                  value={tReviewer}
-                  onChange={setTReviewer}
-                  options={[
-                    { value: '', label: 'Unassigned Reviewer' },
-                    ...eligibleReviewers.map((u) => ({ value: u.username, label: `@${u.username}` })),
-                  ]}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1">Description</label>
-                <textarea rows={3} value={tContent} onChange={(e) => setTContent(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm" />
+                <label className="block text-[11px] font-semibold text-gray-700 dark:text-dark-text mb-1">Description</label>
+                <textarea rows={3} value={tContent} onChange={(e) => setTContent(e.target.value)} placeholder="Add acceptance criteria, links, or notes..." className="w-full px-3 py-2 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm" />
               </div>
               <div className="flex justify-end space-x-2 pt-2">
                 <button type="button" onClick={() => setShowTicketModal(false)} className="px-4 py-2 rounded-xl border border-gray-200 dark:border-dark-border text-xs font-semibold">Cancel</button>
