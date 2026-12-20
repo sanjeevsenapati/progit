@@ -1173,7 +1173,7 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 9v12"/><path d="M18 9a9 9 0 0 0-9 9"/></svg>
         </div>
         <span class="brand-title">ProGit</span>
-        <span class="version-pill">v3.8.0 / 2.0.1-LTS</span>
+        <span class="version-pill">v5.0.0 / 2.0.1-LTS</span>
       </a>
     </div>
 
@@ -1517,7 +1517,7 @@
                 </div>
                 <div class="dropdown-content">
                   <div class="dropdown-title">
-                    <span>v3.8.0</span>
+                    <span>v5.0.0</span>
                     <span class="dropdown-badge badge-accent">LATEST</span>
                   </div>
                   <div class="dropdown-desc">Actions CI/CD, Container Registry, Artifactory, Releases &amp; Scheduled Backups</div>
@@ -2213,7 +2213,7 @@ git push -u origin main</code><button class="copy-btn" onclick="copyCode(this)">
         <p>ProGit publishes official multi-architecture container images to GitHub Container Registry (<code>ghcr.io</code>), verified for <strong>Linux x86_64</strong> (AMD64) and <strong>ARM64</strong> (Apple Silicon &amp; AWS Graviton):</p>
         <pre><code># Pull the official multi-architecture image (auto-selects amd64 or arm64)
 podman pull ghcr.io/sanjeevsenapati/progit:latest
-podman pull ghcr.io/sanjeevsenapati/progit:3.8.0
+podman pull ghcr.io/sanjeevsenapati/progit:5.0.0
 podman pull ghcr.io/sanjeevsenapati/progit:2.0.1-LTS
 podman pull ghcr.io/sanjeevsenapati/progit:2.0-lts
 
@@ -2270,7 +2270,7 @@ docker run -d --name progit --restart=unless-stopped \
   -v progit-repositories:/data/repositories \
   -v progit-config:/data/config \
   -v progit-logs:/data/logs \
-  ghcr.io/sanjeevsenapati/progit:3.8.0
+  ghcr.io/sanjeevsenapati/progit:5.0.0
 
 # Verify health and enabled feature flags
 curl -sk https://progit.local:3443/api/health
@@ -4192,31 +4192,6 @@ curl -s -X POST "http://localhost:3000/api/v1/repos/localtester/orders-app/relea
           <li><strong>Platform Control (<code>ENABLE_FORMS</code>)</strong>: Toggleable at install time, via <code>PROGIT_ENABLE_FORMS</code>, in <code>conf/app.ini</code>, and live in Admin &rarr; Configuration.</li>
         </ul>
 
-        <h2 style="margin-top: 2rem;">v4.4.0 Highlights: Studio, Vault, Bookmarks, CSV Query &amp; OTP PR Merge</h2>
-        <ul>
-          <li><strong>Docs &amp; Decks Studio (<code>/studio</code>)</strong>: Offline-ready Markdown docs, Marp presentation slides, and PDF/SVG viewer with Git history.</li>
-          <li><strong>Certificate Manager &amp; Password Vault (<code>/vault</code>)</strong>: AES-256-GCM encrypted passwords/keys and X.509 PEM certificate expiry tracking with audited reveals.</li>
-          <li><strong>Bookmark Links (<code>/bookmarks</code>)</strong>: Folder &amp; tag organized links with pinning and IndexedDB offline cache.</li>
-          <li><strong>CSV Query Table Viewer</strong>: Expression-based query filtering (<code>status == "Active"</code>), column filters, and CSV export in Toolbox, Repo FileView, and Studio.</li>
-          <li><strong>OTP-Protected PR Merge</strong>: Branch protection <code>Require OTP</code> gate with Email/Mobile 6-digit OTP verification and 5-attempt lockout.</li>
-        </ul>
-
-        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
-          <img src="assets/images/progit-docs-studio.png" alt="ProGit Docs &amp; Decks Studio" style="width: 100%; display: block;" />
-        </div>
-        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
-          <img src="assets/images/progit-vault-certs.png" alt="ProGit Certificate Manager &amp; Password Vault" style="width: 100%; display: block;" />
-        </div>
-        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
-          <img src="assets/images/progit-bookmarks.png" alt="ProGit Bookmark Links" style="width: 100%; display: block;" />
-        </div>
-        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
-          <img src="assets/images/progit-csv-query-viewer.png" alt="ProGit CSV Table Viewer with Query &amp; Filter" style="width: 100%; display: block;" />
-        </div>
-        <div style="margin: 1.25rem 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0,0,0,0.08);">
-          <img src="assets/images/progit-otp-pr-merge.png" alt="ProGit OTP-Protected Pull Request Merge" style="width: 100%; display: block;" />
-        </div>
-
         <div class="page-nav-buttons">
           <a href="#feature-releases" class="nav-btn" onclick="navigate('feature-releases')">
             <span class="dir">&larr; Previous</span>
@@ -5836,7 +5811,7 @@ sudo systemctl start progit</code><button class="copy-btn" onclick="copyCode(thi
               <tr><td><strong>Scope of Changes</strong></td><td>Strictly bug fixes, security backports, perf tuning</td><td>New capabilities, UI overhauls, additive APIs</td></tr>
               <tr><td><strong>API Stability Guarantee</strong></td><td>100% frozen; zero breaking changes for 36 months</td><td>Backward compatible; deprecation notice for 2 minors</td></tr>
               <tr><td><strong>Security SLA</strong></td><td>Critical: <strong>&lt; 48 hours</strong> &bull; High: <strong>&lt; 7 days</strong></td><td>Next scheduled monthly or minor release</td></tr>
-              <tr><td><strong>Container Tags</strong></td><td><code>progit:2.0.1-LTS</code>, <code>progit:2.0-lts</code></td><td><code>progit:3.8.0</code>, <code>progit:latest</code></td></tr>
+              <tr><td><strong>Container Tags</strong></td><td><code>progit:2.0.1-LTS</code>, <code>progit:2.0-lts</code></td><td><code>progit:5.0.0</code>, <code>progit:latest</code></td></tr>
             </tbody>
           </table>
         </div>
@@ -5845,7 +5820,7 @@ sudo systemctl start progit</code><button class="copy-btn" onclick="copyCode(thi
         <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; margin: 1.5rem 0;">
           <h3 style="margin-top: 0;">Multi-Year Support Roadmap</h3>
           <ul>
-            <li><strong>v3.8.0 (Latest Feature Release)</strong> &mdash; Released Dec 14, 2026: Built-in Actions CI/CD Runner, OCI Container Registry, Native Artifactory, Releases UI, Feature Toggles, Left-Sidebar Admin Console, and Scheduled Hot Backups.</li>
+            <li><strong>v5.0.0 (Latest Feature Release)</strong> &mdash; Released Dec 21, 2026: Organization Sprints &amp; Dedicated Standup, Gantt / Timeline, Reports &amp; Charts, Review Approval Gate, Certs &amp; Vault Toggle, Granular Toolbox Per-Tool Admin Controls, ISO/IEC 18004 QR Generator, and Actions CI/CD.</li>
             <li><strong>v2.0.1-LTS / v2.0.0-LTS (Enterprise LTS)</strong> &mdash; <em>Active Support:</em> Nov 2026 &ndash; Nov 2028 | <em>Maintenance:</em> Nov 2028 &ndash; Nov 2029 | <em>EOL:</em> Nov 2029</li>
             <li><strong>v2.1.0 &ndash; v3.x (Standard)</strong> &mdash; 6-month support window per minor version on the active feature track.</li>
             <li><strong>v4.0.0-LTS (Next LTS)</strong> &mdash; Scheduled following conclusion of <code>v3.9.x</code> cycle.</li>
@@ -5875,7 +5850,7 @@ sudo systemctl start progit</code><button class="copy-btn" onclick="copyCode(thi
         <p class="page-subtitle">Complete version release history for ProGit adhering to Semantic Versioning.</p>
 
         <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; margin: 1.5rem 0;">
-          <h2 style="margin-top: 0; color: var(--accent);">v3.8.0 &mdash; Actions CI/CD, Container Registry, Artifactory, Releases &amp; Scheduled Backups <span style="font-size: 0.8rem; background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 12px; margin-left: 8px;">LATEST</span></h2>
+          <h2 style="margin-top: 0; color: var(--accent);">v5.0.0 &mdash; Organization Sprints, Standup, Vault &amp; Admin Controls <span style="font-size: 0.8rem; background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 12px; margin-left: 8px;">LATEST</span></h2>
           <p><strong>Release Date:</strong> December 14, 2026</p>
           <ul>
             <li><strong>Built-in ProGit Actions CI/CD Runner</strong>: Zero-agent workflow execution (<code>.progit/workflows/*.yml</code>) with host and Podman/Docker container runners, AES-256-GCM encrypted secrets, downloadable artifacts, starter templates (<code>quickstart</code>, <code>go-ci</code>, <code>java-ci</code>), <code>progit/deploy-pages@v1</code>, pure-Go <code>progit/ssh-deploy@v1</code>, <code>progit/container-deploy@v1</code>, <code>progit/k8s-deploy@v1</code>, and <code>progit/publish-package@v1</code>.</li>
