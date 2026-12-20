@@ -797,16 +797,22 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                                       <MessageSquare className="w-3 h-3" />
                                       <span>History &amp; Review ({iss.num_comments || 0})</span>
                                     </button>
-                                    {canWrite && (col.id === 'in_review' || col.id === 'in_progress') && user?.username === iss.reviewer_name && !iss.review_approved && (
-                                      <button
-                                        type="button"
-                                        disabled={reviewActionBusy}
-                                        onClick={() => handleReviewDecision(iss, 'approve')}
-                                        className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold"
-                                      >
-                                        ✓ Mark Reviewed
-                                      </button>
-                                    )}
+                                    {canWrite &&
+                                      (col.id === 'in_review' || col.id === 'in_progress') &&
+                                      !iss.review_approved &&
+                                      user &&
+                                      user.username !== iss.poster_name &&
+                                      user.username !== iss.assignee_name &&
+                                      (!iss.reviewer_name || user.username === iss.reviewer_name || user.is_admin) && (
+                                        <button
+                                          type="button"
+                                          disabled={reviewActionBusy}
+                                          onClick={() => handleReviewDecision(iss, 'approve')}
+                                          className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold"
+                                        >
+                                          ✓ Mark Reviewed
+                                        </button>
+                                      )}
                                   </div>
 
                                   {canWrite && (
@@ -1689,7 +1695,10 @@ export const SprintsPage: React.FC<SprintsPageProps> = ({ owner = '', repo: repo
                         ]}
                       />
                     </div>
-                    {user && user.username === selectedTicket.reviewer_name && (
+                    {user &&
+                      user.username !== selectedTicket.poster_name &&
+                      user.username !== selectedTicket.assignee_name &&
+                      (!selectedTicket.reviewer_name || user.username === selectedTicket.reviewer_name || user.is_admin) && (
                       <>
                         {!selectedTicket.review_approved && (
                           <button

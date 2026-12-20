@@ -405,12 +405,20 @@ func (r *Router) handleReviewIssueTicket(w http.ResponseWriter, req *http.Reques
 		jsonError(w, http.StatusNotFound, "Issue not found")
 		return
 	}
-	if issue.ReviewerID == nil {
-		jsonError(w, http.StatusBadRequest, "No reviewer is assigned to this task")
+	// Block self-review: creator or assignee cannot review/approve their own task
+	if user.ID == issue.PosterID || (issue.AssigneeID != nil && user.ID == *issue.AssigneeID) {
+		jsonError(w, http.StatusForbidden, "Self-review is not allowed: you cannot review a task you created or are assigned to")
 		return
 	}
-	if user.ID != *issue.ReviewerID {
-		jsonError(w, http.StatusForbidden, fmt.Sprintf("Only the assigned reviewer (@%s) can review this task", issue.ReviewerName))
+	// Any eligible org member / collaborator / project lead can review if no specific reviewer is assigned,
+	// or if a reviewer is assigned, that reviewer or a project lead/admin can review.
+	isProjectLead := user.IsAdmin || user.ID == repo.OwnerID
+	if !isProjectLead && !database.IsEligibleAssignee(repo, user) {
+		jsonError(w, http.StatusForbidden, "Only organization members, repository collaborators, or project leads can review this task")
+		return
+	}
+	if issue.ReviewerID != nil && user.ID != *issue.ReviewerID && !isProjectLead {
+		jsonError(w, http.StatusForbidden, fmt.Sprintf("Only the assigned reviewer (@%s) or a project lead can review this task", issue.ReviewerName))
 		return
 	}
 

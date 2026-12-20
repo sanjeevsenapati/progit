@@ -352,9 +352,9 @@ func ApproveIssueReview(issueID, reviewerID int64) (*Issue, error) {
 	now := time.Now().UTC()
 	_, err := DB.Exec(`
 		UPDATE issues
-		SET review_approved = 1, review_approved_by = ?, review_approved_at = ?, updated_at = ?
+		SET reviewer_id = COALESCE(reviewer_id, ?), review_approved = 1, review_approved_by = ?, review_approved_at = ?, updated_at = ?
 		WHERE id = ?
-	`, reviewerID, now, now, issueID)
+	`, reviewerID, reviewerID, now, now, issueID)
 	if err != nil {
 		return nil, err
 	}

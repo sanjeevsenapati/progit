@@ -517,7 +517,10 @@ export const IssueDetail: React.FC<IssueDetailProps> = ({ owner, repo: repoName,
                     )}
                   </div>
 
-                  {user && user.username === issue.reviewer_name && (
+                  {user &&
+                    user.username !== issue.poster_name &&
+                    user.username !== issue.assignee_name &&
+                    (user.username === issue.reviewer_name || user.is_admin) && (
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {!issue.review_approved && (
                         <button
@@ -546,17 +549,39 @@ export const IssueDetail: React.FC<IssueDetailProps> = ({ owner, repo: repoName,
                   )}
                 </div>
               ) : (
-                <p className="text-xs text-gray-400 pt-1">
-                  No reviewer assigned.{' '}
-                  {user && (
-                    <button
-                      onClick={() => setReviewerMenuOpen(true)}
-                      className="text-amber-600 dark:text-amber-400 hover:underline font-semibold"
-                    >
-                      Assign reviewer
-                    </button>
+                <div className="space-y-2 pt-1">
+                  <p className="text-xs text-gray-400">
+                    No reviewer assigned.{' '}
+                    {user && (
+                      <button
+                        onClick={() => setReviewerMenuOpen(true)}
+                        className="text-amber-600 dark:text-amber-400 hover:underline font-semibold"
+                      >
+                        Assign reviewer
+                      </button>
+                    )}
+                  </p>
+                  {user && user.username !== issue.poster_name && user.username !== issue.assignee_name && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {!issue.review_approved && (
+                        <button
+                          onClick={() => handleReviewDecision('approve')}
+                          disabled={reviewing}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-semibold"
+                        >
+                          Approve Review
+                        </button>
+                      )}
+                      <button
+                        onClick={() => handleReviewDecision('request_changes', 'in_progress')}
+                        disabled={reviewing}
+                        className="px-2.5 py-1 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[11px] font-semibold"
+                      >
+                        Send to In Progress
+                      </button>
+                    </div>
                   )}
-                </p>
+                </div>
               )}
             </div>
           </div>

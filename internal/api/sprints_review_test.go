@@ -222,4 +222,28 @@ func TestSprintReviewGateAndClosedRules(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 creating ticket in closed sprint, got %d: %s", rec.Code, rec.Body.String())
 	}
+
+	// Ticket without pre-assigned reviewer: self-review blocked (403), collaborator review succeeds (200)
+	rec = doReq(http.MethodPost, "/api/v1/repos/rev_alice/sprint-app/issues", aliceTok, map[string]any{
+		"title":         "Unassigned reviewer task",
+		"status_column": "in_review",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create unassigned reviewer issue: %d %s", rec.Code, rec.Body.String())
+	}
+	var noRevIss database.Issue
+	_ = json.Unmarshal(rec.Body.Bytes(), &noRevIss)
+
+	rec = doReq(http.MethodPost, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/review", noRevIss.IndexNumber), aliceTok, map[string]any{
+		"action": "approve",
+	})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for self-review without assigned reviewer, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(http.MethodPost, fmt.Sprintf("/api/v1/repos/rev_alice/sprint-app/issues/%d/review", noRevIss.IndexNumber), bobTok, map[string]any{
+		"action": "approve",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for collaborator review without pre-assigned reviewer, got %d: %s", rec.Code, rec.Body.String())
+	}
 }
