@@ -34,8 +34,8 @@ func (r *Router) handleListSprints(w http.ResponseWriter, req *http.Request) {
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
-	if !database.CanUserAccessRepo(user, repo, false) {
-		jsonError(w, http.StatusNotFound, "Repository not found")
+	if user == nil || !database.IsUserPartOfRepo(user, repo) {
+		jsonError(w, http.StatusForbidden, "Organization or repository membership required to access sprints")
 		return
 	}
 
@@ -504,8 +504,8 @@ func (r *Router) handleGetSprintReport(w http.ResponseWriter, req *http.Request)
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
-	if !database.CanUserAccessRepo(user, repo, false) {
-		jsonError(w, http.StatusNotFound, "Repository not found")
+	if user == nil || !database.IsUserPartOfRepo(user, repo) {
+		jsonError(w, http.StatusForbidden, "Organization or repository membership required to access sprints")
 		return
 	}
 
@@ -536,8 +536,8 @@ func (r *Router) handleExportSprintReport(w http.ResponseWriter, req *http.Reque
 		jsonError(w, http.StatusNotFound, "Repository not found")
 		return
 	}
-	if !database.CanUserAccessRepo(user, repo, false) {
-		jsonError(w, http.StatusNotFound, "Repository not found")
+	if user == nil || !database.IsUserPartOfRepo(user, repo) {
+		jsonError(w, http.StatusForbidden, "Organization or repository membership required to access sprints")
 		return
 	}
 
