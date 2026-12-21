@@ -198,9 +198,10 @@ export const RepoSettings: React.FC<RepoSettingsProps> = ({ owner, repo: repoNam
       setAddingCollab(true);
       setCollabMsg('');
       setCollabError('');
-      await api.addCollaborator(owner, repoName, newCollabUser.trim(), newCollabMode);
-      setCollabMsg(`Collaborator @${newCollabUser} added with ${newCollabMode} permissions`);
-      showToast(`Collaborator @${newCollabUser} added successfully`);
+      const res = await api.addCollaborator(owner, repoName, newCollabUser.trim(), newCollabMode);
+      const msg = res?.message || `Invitation sent to @${newCollabUser}`;
+      setCollabMsg(msg);
+      showToast(msg);
       setNewCollabUser('');
       const collabs = await api.getCollaborators(owner, repoName);
       setCollaborators(collabs || []);

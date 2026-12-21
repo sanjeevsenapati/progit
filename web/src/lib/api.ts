@@ -410,6 +410,9 @@ export interface Message {
   subject: string;
   content: string;
   status: 'pending' | 'accepted' | 'rejected';
+  invite_type?: '' | 'org_invite' | 'repo_invite';
+  invite_target_id?: number;
+  invite_role?: string;
   is_read: boolean;
   read_at?: string;
   created_at: string;
@@ -1543,7 +1546,7 @@ export const api = {
   },
 
   async addCollaborator(owner: string, repo: string, username: string, mode: string = 'write') {
-    return fetchJSON<{ message: string; username: string; mode: string }>(
+    return fetchJSON<{ message: string; username: string; mode: string; invited?: boolean }>(
       `/api/v1/repos/${owner}/${repo}/collaborators/${username}`,
       {
         method: 'PUT',
@@ -1666,7 +1669,7 @@ export const api = {
   },
 
   async addOrgMember(orgName: string, username: string, role: string = 'member') {
-    return fetchJSON<{ message: string; username: string; role: string }>(`/api/v1/orgs/${orgName}/members`, {
+    return fetchJSON<{ message: string; username: string; role: string; invited?: boolean }>(`/api/v1/orgs/${orgName}/members`, {
       method: 'POST',
       body: JSON.stringify({ username, role }),
     });

@@ -129,9 +129,10 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
     try {
       setAddingMember(true);
       setMemberMsg('');
-      await api.addOrgMember(orgName, newMemberUser.trim(), newMemberRole);
-      setMemberMsg(`Added @${newMemberUser} to organization`);
-      showToast(`Added @${newMemberUser} to organization`, 'success');
+      const res = await api.addOrgMember(orgName, newMemberUser.trim(), newMemberRole);
+      const msg = res?.message || `Invitation sent to @${newMemberUser}`;
+      setMemberMsg(msg);
+      showToast(msg, 'success');
       setNewMemberUser('');
       const mList = await api.listOrgMembers(orgName);
       setMembers(mList || []);

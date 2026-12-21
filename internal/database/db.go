@@ -465,6 +465,9 @@ func runMigrations(db *sql.DB) error {
 		subject TEXT NOT NULL DEFAULT '',
 		content TEXT NOT NULL,
 		status TEXT NOT NULL DEFAULT 'pending',
+		invite_type TEXT NOT NULL DEFAULT '',
+		invite_target_id INTEGER NOT NULL DEFAULT 0,
+		invite_role TEXT NOT NULL DEFAULT '',
 		is_read BOOLEAN NOT NULL DEFAULT 0,
 		read_at DATETIME,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -899,6 +902,9 @@ func runMigrations(db *sql.DB) error {
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN labels TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN reviewer_id INTEGER REFERENCES users(id) ON DELETE SET NULL`)
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN review_approved INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN invite_type TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN invite_target_id INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN invite_role TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN review_approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL`)
 	_, _ = db.Exec(`ALTER TABLE issues ADD COLUMN review_approved_at DATETIME`)
 
@@ -2305,6 +2311,13 @@ func CanUserAccessRepo(user *User, repo *Repository, writeRequired bool) bool {
 	return perms.Read
 }
 
+// IsCollaborator returns true if the user is a direct collaborator on the repository.
+func IsCollaborator(repoID, userID int64) bool {
+	var dummy int
+	err := DB.QueryRow(`SELECT 1 FROM collaborators WHERE repo_id = ? AND user_id = ? LIMIT 1`, repoID, userID).Scan(&dummy)
+	return err == nil
+}
+
 // IsUserPartOfRepo returns true only if user is a site admin, repo owner, direct collaborator, or member of the owning organization.
 func IsUserPartOfRepo(user *User, repo *Repository) bool {
 	if user == nil || repo == nil {
@@ -3657,11 +3670,41 @@ func SendMessage(senderID, recipientID int64, subject, content string) (*Message
 	return GetMessageByID(msgID, senderID)
 }
 
+func CreateInvitationMessage(senderID, recipientID int64, subject, content, inviteType string, targetID int64, role string) (*Message, error) {
+	var existingID int64
+	err := DB.QueryRow(`
+		SELECT id FROM messages
+		WHERE recipient_id = ? AND invite_type = ? AND invite_target_id = ? AND status = 'pending'
+		LIMIT 1
+	`, recipientID, inviteType, targetID).Scan(&existingID)
+	if err == nil && existingID > 0 {
+		_, err = DB.Exec(`
+			UPDATE messages
+			SET sender_id = ?, subject = ?, content = ?, invite_role = ?, is_read = 0, read_at = NULL, created_at = CURRENT_TIMESTAMP
+			WHERE id = ?
+		`, senderID, subject, content, role, existingID)
+		if err != nil {
+			return nil, err
+		}
+		return GetMessageByID(existingID, senderID)
+	}
+
+	res, err := DB.Exec(`
+		INSERT INTO messages (sender_id, recipient_id, subject, content, status, invite_type, invite_target_id, invite_role, is_read)
+		VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, 0)
+	`, senderID, recipientID, subject, content, inviteType, targetID, role)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	return GetMessageByID(id, senderID)
+}
+
 func ListInboxMessages(userID int64) ([]Message, error) {
 	rows, err := DB.Query(`
 		SELECT m.id, m.sender_id, su.username, su.full_name, su.avatar_url,
 		       m.recipient_id, ru.username, ru.full_name, ru.avatar_url,
-		       m.subject, m.content, m.status, m.is_read, m.read_at, m.created_at
+		       m.subject, m.content, m.status, COALESCE(m.invite_type, ''), COALESCE(m.invite_target_id, 0), COALESCE(m.invite_role, ''), m.is_read, m.read_at, m.created_at
 		FROM messages m
 		JOIN users su ON su.id = m.sender_id
 		JOIN users ru ON ru.id = m.recipient_id
@@ -3678,7 +3721,7 @@ func ListInboxMessages(userID int64) ([]Message, error) {
 		var m Message
 		if err := rows.Scan(&m.ID, &m.SenderID, &m.SenderUsername, &m.SenderFullName, &m.SenderAvatarURL,
 			&m.RecipientID, &m.RecipientUsername, &m.RecipientFullName, &m.RecipientAvatarURL,
-			&m.Subject, &m.Content, &m.Status, &m.IsRead, &m.ReadAt, &m.CreatedAt); err != nil {
+			&m.Subject, &m.Content, &m.Status, &m.InviteType, &m.InviteTargetID, &m.InviteRole, &m.IsRead, &m.ReadAt, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, m)
@@ -3691,7 +3734,7 @@ func ListSentMessages(userID int64) ([]Message, error) {
 	rows, err := DB.Query(`
 		SELECT m.id, m.sender_id, su.username, su.full_name, su.avatar_url,
 		       m.recipient_id, ru.username, ru.full_name, ru.avatar_url,
-		       m.subject, m.content, m.status, m.is_read, m.read_at, m.created_at
+		       m.subject, m.content, m.status, COALESCE(m.invite_type, ''), COALESCE(m.invite_target_id, 0), COALESCE(m.invite_role, ''), m.is_read, m.read_at, m.created_at
 		FROM messages m
 		JOIN users su ON su.id = m.sender_id
 		JOIN users ru ON ru.id = m.recipient_id
@@ -3708,7 +3751,7 @@ func ListSentMessages(userID int64) ([]Message, error) {
 		var m Message
 		if err := rows.Scan(&m.ID, &m.SenderID, &m.SenderUsername, &m.SenderFullName, &m.SenderAvatarURL,
 			&m.RecipientID, &m.RecipientUsername, &m.RecipientFullName, &m.RecipientAvatarURL,
-			&m.Subject, &m.Content, &m.Status, &m.IsRead, &m.ReadAt, &m.CreatedAt); err != nil {
+			&m.Subject, &m.Content, &m.Status, &m.InviteType, &m.InviteTargetID, &m.InviteRole, &m.IsRead, &m.ReadAt, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, m)
@@ -3722,14 +3765,14 @@ func GetMessageByID(messageID, userID int64) (*Message, error) {
 	err := DB.QueryRow(`
 		SELECT m.id, m.sender_id, su.username, su.full_name, su.avatar_url,
 		       m.recipient_id, ru.username, ru.full_name, ru.avatar_url,
-		       m.subject, m.content, m.status, m.is_read, m.read_at, m.created_at
+		       m.subject, m.content, m.status, COALESCE(m.invite_type, ''), COALESCE(m.invite_target_id, 0), COALESCE(m.invite_role, ''), m.is_read, m.read_at, m.created_at
 		FROM messages m
 		JOIN users su ON su.id = m.sender_id
 		JOIN users ru ON ru.id = m.recipient_id
 		WHERE m.id = ? AND (m.sender_id = ? OR m.recipient_id = ?)
 	`, messageID, userID, userID).Scan(&m.ID, &m.SenderID, &m.SenderUsername, &m.SenderFullName, &m.SenderAvatarURL,
 		&m.RecipientID, &m.RecipientUsername, &m.RecipientFullName, &m.RecipientAvatarURL,
-		&m.Subject, &m.Content, &m.Status, &m.IsRead, &m.ReadAt, &m.CreatedAt)
+		&m.Subject, &m.Content, &m.Status, &m.InviteType, &m.InviteTargetID, &m.InviteRole, &m.IsRead, &m.ReadAt, &m.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -3746,16 +3789,51 @@ func GetMessageByID(messageID, userID int64) (*Message, error) {
 }
 
 func AcceptMessage(messageID, recipientID int64) (*Message, error) {
-	res, err := DB.Exec(`
-		UPDATE messages SET status = 'accepted'
-		WHERE id = ? AND recipient_id = ?
-	`, messageID, recipientID)
-	if err != nil {
-		return nil, err
-	}
-	rowsAff, _ := res.RowsAffected()
-	if rowsAff == 0 {
+	msg, err := GetMessageByID(messageID, recipientID)
+	if err != nil || msg == nil || msg.RecipientID != recipientID {
 		return nil, fmt.Errorf("message not found or unauthorized")
+	}
+	if msg.Status == "rejected" {
+		return nil, fmt.Errorf("cannot accept a declined invitation")
+	}
+	if msg.Status != "accepted" {
+		res, err := DB.Exec(`
+			UPDATE messages SET status = 'accepted'
+			WHERE id = ? AND recipient_id = ?
+		`, messageID, recipientID)
+		if err != nil {
+			return nil, err
+		}
+		rowsAff, _ := res.RowsAffected()
+		if rowsAff == 0 {
+			return nil, fmt.Errorf("message not found or unauthorized")
+		}
+
+		switch msg.InviteType {
+		case "org_invite":
+			if msg.InviteTargetID > 0 {
+				role := msg.InviteRole
+				if role == "" {
+					role = "member"
+				}
+				if err := AddOrgMember(msg.InviteTargetID, recipientID, role); err != nil {
+					return nil, err
+				}
+				CreateActivity(recipientID, msg.RecipientUsername, nil, "", "org_invite_accepted", fmt.Sprintf("Accepted invitation to join organization (%s)", msg.Subject))
+			}
+		case "repo_invite":
+			if msg.InviteTargetID > 0 {
+				mode := msg.InviteRole
+				if mode == "" {
+					mode = "write"
+				}
+				if err := AddCollaborator(msg.InviteTargetID, recipientID, mode); err != nil {
+					return nil, err
+				}
+				repoID := msg.InviteTargetID
+				CreateActivity(recipientID, msg.RecipientUsername, &repoID, "", "repo_invite_accepted", fmt.Sprintf("Accepted invitation to collaborate (%s)", msg.Subject))
+			}
+		}
 	}
 	return GetMessageByID(messageID, recipientID)
 }

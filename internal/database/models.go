@@ -354,6 +354,9 @@ type Message struct {
 	Subject            string     `json:"subject"`
 	Content            string     `json:"content"`
 	Status             string     `json:"status"` // 'pending', 'accepted', 'rejected'
+	InviteType         string     `json:"invite_type,omitempty"` // '', 'org_invite', 'repo_invite'
+	InviteTargetID     int64      `json:"invite_target_id,omitempty"`
+	InviteRole         string     `json:"invite_role,omitempty"`
 	IsRead             bool       `json:"is_read"`
 	ReadAt             *time.Time `json:"read_at,omitempty"`
 	CreatedAt          time.Time  `json:"created_at"`

@@ -182,7 +182,13 @@ export const Messages: React.FC = () => {
       setActionLoading(true);
       const updated = await api.acceptMessage(msgId);
       setMessages(prev => prev.map(m => m.id === msgId ? { ...m, status: 'accepted' } : m));
-      showToast('Message request accepted. You can now reply.', 'success');
+      if (updated.invite_type === 'org_invite') {
+        showToast('Organization invitation accepted! You are now a member.', 'success');
+      } else if (updated.invite_type === 'repo_invite') {
+        showToast('Repository invitation accepted! Collaborator access granted.', 'success');
+      } else {
+        showToast('Message request accepted. You can now reply.', 'success');
+      }
     } catch (err: any) {
       showToast(err.message || 'Failed to accept message', 'error');
     } finally {
@@ -541,10 +547,18 @@ export const Messages: React.FC = () => {
                       </div>
                       <div>
                         <h4 className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                          Message Request from @{activeMessage.sender_username}
+                          {activeMessage.invite_type === 'org_invite'
+                            ? `Organization Invitation from @${activeMessage.sender_username}`
+                            : activeMessage.invite_type === 'repo_invite'
+                            ? `Repository Collaborator Invitation from @${activeMessage.sender_username}`
+                            : `Message Request from @${activeMessage.sender_username}`}
                         </h4>
                         <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">
-                          You must accept this request before you can reply. Declining will notify the sender and prevent future unsolicited messages.
+                          {activeMessage.invite_type === 'org_invite'
+                            ? `Accept this invitation to join the organization${activeMessage.invite_role ? ` as ${activeMessage.invite_role}` : ''}.`
+                            : activeMessage.invite_type === 'repo_invite'
+                            ? `Accept this invitation to join the repository${activeMessage.invite_role ? ` with ${activeMessage.invite_role} access` : ''}.`
+                            : 'You must accept this request before you can reply. Declining will notify the sender and prevent future unsolicited messages.'}
                         </p>
                       </div>
                     </div>
@@ -555,7 +569,7 @@ export const Messages: React.FC = () => {
                         className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
                       >
                         <Check className="w-3.5 h-3.5" />
-                        <span>Accept Request</span>
+                        <span>{activeMessage.invite_type ? 'Accept Invitation' : 'Accept Request'}</span>
                       </button>
                       <button
                         onClick={() => handleRejectMessage(activeMessage.id)}

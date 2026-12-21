@@ -6782,15 +6782,32 @@ func (r *Router) handleAddCollaborator(w http.ResponseWriter, req *http.Request)
 		return
 	}
 
-	if err := database.AddCollaborator(repo.ID, targetUser.ID, body.Mode); err != nil {
-		jsonError(w, http.StatusInternalServerError, err.Error())
+	if targetUser.ID == user.ID || database.IsCollaborator(repo.ID, targetUser.ID) {
+		if err := database.AddCollaborator(repo.ID, targetUser.ID, body.Mode); err != nil {
+			jsonError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		jsonResponse(w, http.StatusOK, map[string]any{
+			"message":  "Collaborator updated successfully",
+			"username": targetUser.Username,
+			"mode":     body.Mode,
+			"invited":  false,
+		})
 		return
 	}
 
-	jsonResponse(w, http.StatusOK, map[string]string{
-		"message":  "Collaborator updated successfully",
+	subject := fmt.Sprintf("Repository Invitation: %s/%s", repo.OwnerName, repo.Name)
+	content := fmt.Sprintf("@%s invited you to collaborate on %s/%s with %s access. Accept this invitation in your inbox to join the repository.", user.Username, repo.OwnerName, repo.Name, body.Mode)
+	if _, err := database.CreateInvitationMessage(user.ID, targetUser.ID, subject, content, "repo_invite", repo.ID, body.Mode); err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to send repository invitation")
+		return
+	}
+
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"message":  fmt.Sprintf("Invitation sent to @%s's inbox", targetUser.Username),
 		"username": targetUser.Username,
 		"mode":     body.Mode,
+		"invited":  true,
 	})
 }
 
@@ -7571,15 +7588,32 @@ func (r *Router) handleAddOrgMember(w http.ResponseWriter, req *http.Request) {
 		body.Role = "member"
 	}
 
-	if err := database.AddOrgMember(org.ID, targetUser.ID, body.Role); err != nil {
-		jsonError(w, http.StatusInternalServerError, err.Error())
+	if targetUser.ID == user.ID || database.IsOrgMember(org.ID, targetUser.ID) {
+		if err := database.AddOrgMember(org.ID, targetUser.ID, body.Role); err != nil {
+			jsonError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		jsonResponse(w, http.StatusOK, map[string]any{
+			"message":  "Member role updated in organization successfully",
+			"username": targetUser.Username,
+			"role":     body.Role,
+			"invited":  false,
+		})
 		return
 	}
 
-	jsonResponse(w, http.StatusOK, map[string]string{
-		"message":  "Member added to organization successfully",
+	subject := fmt.Sprintf("Organization Invitation: @%s", org.Name)
+	content := fmt.Sprintf("@%s invited you to join organization @%s as %s. Accept this invitation in your inbox to become a member.", user.Username, org.Name, body.Role)
+	if _, err := database.CreateInvitationMessage(user.ID, targetUser.ID, subject, content, "org_invite", org.ID, body.Role); err != nil {
+		jsonError(w, http.StatusInternalServerError, "Failed to send organization invitation")
+		return
+	}
+
+	jsonResponse(w, http.StatusOK, map[string]any{
+		"message":  fmt.Sprintf("Invitation sent to @%s's inbox", targetUser.Username),
 		"username": targetUser.Username,
 		"role":     body.Role,
+		"invited":  true,
 	})
 }
 
