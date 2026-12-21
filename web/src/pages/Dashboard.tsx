@@ -35,7 +35,7 @@ export const Dashboard: React.FC = () => {
   const [starred, setStarred] = useState<Repository[]>(() => cached?.starred || []);
   const [loading, setLoading] = useState(() => !cached);
   const [filter, setFilter] = useState('');
-  const [feedFilter, setFeedFilter] = useState<'all' | 'commits' | 'issues'>('all');
+  const [feedFilter, setFeedFilter] = useState<'all' | 'commits' | 'issues'>('issues');
 
   // Pagination states
   const [activityPage, setActivityPage] = useState(1);

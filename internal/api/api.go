@@ -1150,10 +1150,9 @@ func (r *Router) handleUserDashboard(w http.ResponseWriter, req *http.Request) {
 	if repos == nil {
 		repos = []*database.Repository{}
 	}
-	allActivities, _ := database.ListActivities(200)
-	activities := filterVisibleActivities(user, allActivities, true)
-	if len(activities) > 50 {
-		activities = activities[:50]
+	activities, _ := database.ListUserActivities(user.ID, 50)
+	if activities == nil {
+		activities = []*database.Activity{}
 	}
 	orgs, _ := database.ListUserOrganizations(user.ID)
 	if orgs == nil {
