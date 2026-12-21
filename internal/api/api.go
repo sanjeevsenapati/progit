@@ -1187,7 +1187,6 @@ func (r *Router) handleUserDashboard(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Router) handleExplore(w http.ResponseWriter, req *http.Request) {
-	user := auth.AuthenticateRequest(req)
 	q := strings.TrimSpace(req.URL.Query().Get("q"))
 	if q == "" {
 		q = strings.TrimSpace(req.URL.Query().Get("query"))
@@ -1207,14 +1206,8 @@ func (r *Router) handleExplore(w http.ResponseWriter, req *http.Request) {
 	}
 	offset := (page - 1) * limit
 
-	var userID int64
-	isAdmin := false
-	if user != nil {
-		userID = user.ID
-		isAdmin = user.IsAdmin
-	}
-
-	repos, err := database.SearchRepositories(q, userID, isAdmin, limit, offset)
+	// Explore must only list public repositories regardless of caller role
+	repos, err := database.SearchRepositories(q, 0, false, limit, offset)
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1223,7 +1216,7 @@ func (r *Router) handleExplore(w http.ResponseWriter, req *http.Request) {
 		repos = []*database.Repository{}
 	}
 
-	total, err := database.CountSearchRepositories(q, userID, isAdmin)
+	total, err := database.CountSearchRepositories(q, 0, false)
 	if err != nil {
 		total = len(repos)
 	}
