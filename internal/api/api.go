@@ -1693,10 +1693,19 @@ func (r *Router) handleListRepos(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	repos, err := database.ListRepositories(50, 0, user == nil)
+	var userID int64
+	isAdmin := false
+	if user != nil {
+		userID = user.ID
+		isAdmin = user.IsAdmin
+	}
+	repos, err := database.SearchRepositories("", userID, isAdmin, 50, 0)
 	if err != nil {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if repos == nil {
+		repos = []*database.Repository{}
 	}
 	jsonResponse(w, http.StatusOK, repos)
 }
