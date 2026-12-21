@@ -614,19 +614,10 @@ func writeSprintReportExport(w http.ResponseWriter, scopeName string, sprintID i
 // ============================================================================
 
 func canAccessOrgSprints(user *database.User, org *database.Organization, write bool) bool {
-	if org == nil {
+	if user == nil || org == nil {
 		return false
 	}
-	if write {
-		if user == nil {
-			return false
-		}
-		return user.IsAdmin || database.IsOrgAdmin(org.ID, user.ID) || database.IsOrgMember(org.ID, user.ID)
-	}
-	if user != nil && (user.IsAdmin || database.IsOrgMember(org.ID, user.ID)) {
-		return true
-	}
-	return true
+	return user.IsAdmin || database.IsOrgAdmin(org.ID, user.ID) || database.IsOrgMember(org.ID, user.ID)
 }
 
 func (r *Router) handleListOrgSprints(w http.ResponseWriter, req *http.Request) {
@@ -634,10 +625,18 @@ func (r *Router) handleListOrgSprints(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Authentication required")
+		return
+	}
 	orgName := req.PathValue("org")
 	org, err := database.GetOrgByName(orgName)
 	if err != nil || org == nil {
 		jsonError(w, http.StatusNotFound, "Organization not found")
+		return
+	}
+	if !canAccessOrgSprints(user, org, false) {
+		jsonError(w, http.StatusForbidden, "Organization membership required to view sprints")
 		return
 	}
 
@@ -819,11 +818,20 @@ func (r *Router) handleGetOrgSprintReport(w http.ResponseWriter, req *http.Reque
 	if !r.requireSprintsEnabled(w) {
 		return
 	}
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Authentication required")
+		return
+	}
 	orgName := req.PathValue("org")
 	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
 	org, err := database.GetOrgByName(orgName)
 	if err != nil || org == nil {
 		jsonError(w, http.StatusNotFound, "Organization not found")
+		return
+	}
+	if !canAccessOrgSprints(user, org, false) {
+		jsonError(w, http.StatusForbidden, "Organization membership required to view sprint report")
 		return
 	}
 
@@ -840,6 +848,11 @@ func (r *Router) handleExportOrgSprintReport(w http.ResponseWriter, req *http.Re
 	if !r.requireSprintsEnabled(w) {
 		return
 	}
+	user := auth.AuthenticateRequest(req)
+	if user == nil {
+		jsonError(w, http.StatusUnauthorized, "Authentication required")
+		return
+	}
 	orgName := req.PathValue("org")
 	sprintID, _ := strconv.ParseInt(req.PathValue("id"), 10, 64)
 	format := strings.ToLower(strings.TrimSpace(req.URL.Query().Get("format")))
@@ -849,6 +862,10 @@ func (r *Router) handleExportOrgSprintReport(w http.ResponseWriter, req *http.Re
 	org, err := database.GetOrgByName(orgName)
 	if err != nil || org == nil {
 		jsonError(w, http.StatusNotFound, "Organization not found")
+		return
+	}
+	if !canAccessOrgSprints(user, org, false) {
+		jsonError(w, http.StatusForbidden, "Organization membership required to export sprint report")
 		return
 	}
 

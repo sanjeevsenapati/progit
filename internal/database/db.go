@@ -2305,6 +2305,27 @@ func CanUserAccessRepo(user *User, repo *Repository, writeRequired bool) bool {
 	return perms.Read
 }
 
+// IsUserPartOfRepo returns true only if user is a site admin, repo owner, direct collaborator, or member of the owning organization.
+func IsUserPartOfRepo(user *User, repo *Repository) bool {
+	if user == nil || repo == nil {
+		return false
+	}
+	if user.IsAdmin || user.ID == repo.OwnerID {
+		return true
+	}
+	var dummy int
+	if err := DB.QueryRow(`SELECT 1 FROM collaborators WHERE repo_id = ? AND user_id = ? LIMIT 1`, repo.ID, user.ID).Scan(&dummy); err == nil {
+		return true
+	}
+	var orgID int64
+	if err := DB.QueryRow(`SELECT id FROM organizations WHERE name = ? COLLATE NOCASE`, repo.OwnerName).Scan(&orgID); err == nil {
+		if IsOrgMember(orgID, user.ID) {
+			return true
+		}
+	}
+	return false
+}
+
 // Issue Methods
 
 func CreateIssue(repoID, posterID int64, title, content string, isPull bool, assigneeID *int64) (*Issue, error) {

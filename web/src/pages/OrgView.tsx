@@ -287,7 +287,7 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
               </span>
             </button>
 
-            {sprintsEnabled && (
+            {sprintsEnabled && (isMember || isAdmin) && (
               <button
                 onClick={() => setActiveTab('sprints')}
                 className={`flex items-center space-x-1.5 py-2 px-3 rounded-lg transition-colors cursor-pointer ${
@@ -589,7 +589,7 @@ export const OrgView: React.FC<OrgViewProps> = ({ orgName }) => {
         )}
 
         {/* Sprints & Projects Tab */}
-        {activeTab === 'sprints' && sprintsEnabled && (
+        {activeTab === 'sprints' && sprintsEnabled && (isMember || isAdmin) && (
           <SprintsPage org={orgName} embedded />
         )}
 

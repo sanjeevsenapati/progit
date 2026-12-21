@@ -22,10 +22,7 @@ export const SprintsHubPage: React.FC<SprintsHubPageProps> = ({ currentUser, ini
     async function load() {
       setLoading(true);
       try {
-        let list = currentUser ? await api.listUserOrgs().catch(() => []) : [];
-        if (!list || list.length === 0) {
-          list = await api.listOrgs().catch(() => []);
-        }
+        const list = currentUser ? await api.listUserOrgs().catch(() => []) : [];
         if (cancelled) return;
         const safeList = list || [];
         setOrgs(safeList);

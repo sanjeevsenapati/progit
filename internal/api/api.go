@@ -1150,9 +1150,10 @@ func (r *Router) handleUserDashboard(w http.ResponseWriter, req *http.Request) {
 	if repos == nil {
 		repos = []*database.Repository{}
 	}
-	activities, _ := database.ListActivities(100)
-	if activities == nil {
-		activities = []*database.Activity{}
+	allActivities, _ := database.ListActivities(200)
+	activities := filterVisibleActivities(user, allActivities, true)
+	if len(activities) > 50 {
+		activities = activities[:50]
 	}
 	orgs, _ := database.ListUserOrganizations(user.ID)
 	if orgs == nil {
@@ -1456,9 +1457,10 @@ func (r *Router) handleGetUserProfile(w http.ResponseWriter, req *http.Request) 
 	if repos == nil {
 		repos = []*database.Repository{}
 	}
-	activities, _ := database.ListUserActivities(targetUser.ID, 30)
-	if activities == nil {
-		activities = []*database.Activity{}
+	rawActivities, _ := database.ListUserActivities(targetUser.ID, 60)
+	activities := filterVisibleActivities(currentUser, rawActivities, false)
+	if len(activities) > 30 {
+		activities = activities[:30]
 	}
 	orgs, _ := database.ListUserOrganizations(targetUser.ID)
 	if orgs == nil {
@@ -8603,6 +8605,79 @@ func (r *Router) handleListDevelopers(w http.ResponseWriter, req *http.Request) 
 	}
 
 	jsonResponse(w, http.StatusOK, developers)
+}
+
+func isSensitiveGlobalOp(opType string) bool {
+	switch opType {
+	case "auth_login", "auth_register", "auth_logout",
+		"vault_create", "vault_reveal", "vault_delete",
+		"message_declined", "install",
+		"admin_create_user", "admin_update_user", "admin_delete_user",
+		"admin_git_maintenance", "admin_delete_repo", "admin_config",
+		"admin_oidc", "admin_backup", "admin_restore":
+		return true
+	}
+	return false
+}
+
+func filterVisibleActivities(viewer *database.User, activities []*database.Activity, dashboardMode bool) []*database.Activity {
+	if len(activities) == 0 {
+		return []*database.Activity{}
+	}
+	if viewer != nil && viewer.IsAdmin {
+		return activities
+	}
+	repoCache := make(map[int64]*database.Repository)
+	getRepo := func(repoID int64) *database.Repository {
+		if rp, ok := repoCache[repoID]; ok {
+			return rp
+		}
+		rp, _ := database.GetRepositoryByID(repoID)
+		repoCache[repoID] = rp
+		return rp
+	}
+
+	out := make([]*database.Activity, 0, len(activities))
+	for _, act := range activities {
+		if act == nil {
+			continue
+		}
+		if act.RepoID == nil {
+			if dashboardMode {
+				// On dashboard, only show the viewer's own non-repo activities
+				if viewer != nil && act.UserID == viewer.ID {
+					out = append(out, act)
+				}
+			} else {
+				// On user profile, hide sensitive/private global operations unless viewing own profile
+				if isSensitiveGlobalOp(act.OpType) {
+					if viewer != nil && act.UserID == viewer.ID {
+						out = append(out, act)
+					}
+					continue
+				}
+				out = append(out, act)
+			}
+			continue
+		}
+
+		repo := getRepo(*act.RepoID)
+		if repo == nil {
+			continue
+		}
+		if dashboardMode {
+			// On dashboard, only show activities for repos the viewer is actually part of
+			if viewer != nil && (act.UserID == viewer.ID || database.IsUserPartOfRepo(viewer, repo)) {
+				out = append(out, act)
+			}
+		} else {
+			// On user profile, allow public repos or private repos the viewer is part of
+			if !repo.IsPrivate || (viewer != nil && database.IsUserPartOfRepo(viewer, repo)) {
+				out = append(out, act)
+			}
+		}
+	}
+	return out
 }
 
 func nonNilStringSlice(items []string) []string {
